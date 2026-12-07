@@ -1354,6 +1354,51 @@ test("a duplicate id names the file position when an item is skipped", () => {
 	]);
 });
 
+test("an unknown item key is reported against the allow-list the serializer writes", () => {
+	for (const [field, expected] of [["reveiw: true", "features[0] (alpha): unknown field reveiw"], ["stauts: review", "features[0] (alpha): unknown field stauts"]] as const) {
+		assert.deepEqual(checkLedger(itemLedger([`      ${field}`])), [expected], field);
+	}
+	// One line per key, in the order the keys were written.
+	assert.deepEqual(checkLedger(itemLedger(["      notes: Extra.", "      reveiw: true"])), [
+		"features[0] (alpha): unknown field notes",
+		"features[0] (alpha): unknown field reveiw",
+	]);
+	// Sub-shapes stay out of scope here: a key inside files or commits is not reported, only item-level and
+	// ledger-level keys are. The documentation states the same.
+	assert.deepEqual(checkLedger([
+		"ledger:",
+		"  features:",
+		"    - id: alpha",
+		"      status: todo",
+		"      short_goal: Do the thing.",
+		"      files: { inn: [], out: [] }",
+		"      commits: { statsh: 'abc' }",
+	].join("\n")), []);
+});
+
+test("the same rule reads the ledger-level key list", () => {
+	const text = [
+		"ledger:",
+		"  branch: alpha",
+		"  descryption: A typo at the ledger level.",
+		"  features:",
+		"    - id: alpha",
+		"      status: todo",
+		"      short_goal: Do the thing.",
+	].join("\n");
+	assert.deepEqual(checkLedger(text), ["ledger: unknown field descryption"]);
+});
+
+test("a value under an unknown key is lost on write, which is why the gate reports it", () => {
+	const parsed = parseLedger(itemLedger(["      sumary: Written but never stored."]));
+	assert.deepEqual(parsed.problems, ["features[0] (alpha): unknown field sumary"]);
+	// Nothing holds the value, so writing the file back drops it. Read with the problem line above, the loss
+	// is never silent: reading what was written gives no copy of it.
+	const written = serializeLedger(parsed.ledger!);
+	assert.ok(!written.includes("sumary"), written);
+	assert.equal(parseLedger(written).ledger!.features[0].summary, "");
+});
+
 // An item written by hand for the workspace tests. Fields go after short_goal, the order
 // serializeLedger uses.
 function itemLedger(fields: string[]): string {

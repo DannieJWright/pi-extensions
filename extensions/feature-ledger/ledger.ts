@@ -347,6 +347,13 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 	const raw = doc.ledger;
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ledger: null, problems: ["no ledger block"], indexes };
 	const ledger = raw as Record<string, unknown>;
+	// The allow-list check for keys nothing can keep. Both levels share one phrase, `unknown field X`, so a
+	// consumer matching its own parsing sees the same shape for the same kind of mistake. Only these two levels
+	// are checked; keys inside sub-shapes such as files, commits, findings and assignment are left to their own
+	// field rules, and the documentation states item and ledger level only.
+	for (const key of Object.keys(ledger)) {
+		if (!LEDGER_KEYS.includes(key)) problems.push(`ledger: unknown field ${key}`);
+	}
 	validateReviewFields(ledger, problems);
 	if (!Array.isArray(ledger.features)) problems.push("ledger.features is not a list");
 	const features = (Array.isArray(ledger.features) ? ledger.features : []) as Record<string, unknown>[];
@@ -358,6 +365,12 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 		// One index per parsed item, so indexes[i] is the file position of features[i].
 		// An item skipped here is not in the parsed list, so it must not be in indexes.
 		indexes.push(n);
+		// An item is reported against the same list serializeLedger writes, so a misspelled field cannot pass
+		// the gate and then lose its content on the next write. An item skipped above reports only its own
+		// structural problem, so this runs after that guard.
+		for (const key of Object.keys(item)) {
+			if (!ITEM_KEYS.includes(key)) problems.push(problemTarget(n, item.id, `unknown field ${key}`));
+		}
 		if (!STATUSES.includes(item.status as ItemStatus)) problems.push(`features[${n}] (${item.id}): status must be ${allowedValues(STATUSES)}, got ${String(item.status)}`);
 		if (blankValue(item.short_goal)) problems.push(`features[${n}] (${item.id}): missing short_goal`);
 		const at = (field: string) => problemTarget(n, item.id, field);
@@ -520,27 +533,30 @@ export async function releaseClaim(ledger: Ledger, path: string, id: string, age
 	return item;
 }
 
+// One key list per level, read by both the serializer and the allow-list check in parseLedger, so the two
+// cannot drift apart. A key outside these lists is not stored anywhere, so writing the file back drops it:
+// that is why an unknown key is reported as a problem instead of being accepted silently.
 const ITEM_KEYS = ["id", "status", "goal", "short_goal", "workspace", "branch", "route", "review", "max_failed_reviews", "failed_reviews", "assignment", "findings", "acceptance_criteria", "constraints", "validation_scripts", "files", "tests", "limitations", "summary", "commits"];
+const LEDGER_KEYS = ["description", "workspace", "branch", "max_failed_reviews", "validation_scripts", "features"];
 
 // No invariant check here. Every write path reaches this from a model the shared gate already accepted,
 // so re-checking at the last step would be the same rule stated twice with different wording.
 export function serializeLedger(ledger: Ledger): string {
-	const ordered: Record<string, unknown> = {
-		description: ledger.description,
-		workspace: ledger.workspace,
-		branch: ledger.branch,
-		...(ledger.max_failed_reviews !== undefined ? { max_failed_reviews: ledger.max_failed_reviews } : {}),
-		validation_scripts: ledger.validation_scripts,
-		features: ledger.features.map((item) => {
-			const record: Record<string, unknown> = {};
-			for (const key of ITEM_KEYS) {
-				const value = (item as Record<string, unknown>)[key];
-				if (value === undefined) continue;
-				record[key] = value;
-			}
-			return record;
-		}),
-	};
+	const itemRecords = ledger.features.map((item) => {
+		const record: Record<string, unknown> = {};
+		for (const key of ITEM_KEYS) {
+			const value = (item as Record<string, unknown>)[key];
+			if (value === undefined) continue;
+			record[key] = value;
+		}
+		return record;
+	});
+	const values = ledger as Record<string, unknown>;
+	const ordered: Record<string, unknown> = {};
+	for (const key of LEDGER_KEYS) {
+		if (values[key] === undefined) continue;
+		ordered[key] = key === "features" ? itemRecords : values[key];
+	}
 	return serializeYaml({ ledger: ordered });
 }
 
