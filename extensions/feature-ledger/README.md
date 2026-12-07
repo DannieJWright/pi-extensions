@@ -18,6 +18,14 @@ One entry point serves every action: resolve the path, read the file once, run `
 
 Because `release` shares the gate, recovery after an interrupted run needs the file fixed first: release refuses a file with state problems even though it changes nothing but the matching claim. This supersedes the earlier carve-out where release kept only the parse gate.
 
+Beyond parsing, the gate decides three things about values. Each violation produces a problem line naming the field, with its position where the model has one:
+
+- **Emptiness.** A value required non-empty is refused when it is not a string or is blank in whole or part. Presence stays optional for what an author may leave empty on a new item (`goal`, `summary`, `limitations`): an absent value or an empty list is accepted, while a blank entry inside one is reported naming the field and index, such as `features[0] (alpha): tests[1] must be a non-empty string`.
+- **Unknown keys.** Item-level and ledger-level keys are compared against the key lists the serializer writes (`ITEM_KEYS`, `LEDGER_KEYS`). Nothing stores a key outside them, so writing the file back drops its value; that is why the gate refuses it rather than accepting it quietly. One problem line per key, in written order: `features[n] (id): unknown field X` and `ledger: unknown field X`. Keys inside sub-shapes such as `files`, `commits`, `findings` and `assignment` stay with their own field rules.
+- **Commit values.** A present commit value must be a string, checked by shape at the gate — `features[n] (id): commits.start must be a string, got 6576964` — and reported as it was written. Absent and null remain allowed, and no format pattern is applied, so nothing here depends on git.
+
+Strict checking means a consuming project's live ledger can newly fail the gate: a file accepted before these rules landed now reports problems for a blank list entry, a stray key, or a commit value written as a number, and every tool refuses it before doing any work.
+
 ## Path and workspace
 
 Every tool resolves the ledger path in order: explicit `path`, `PI_LEDGER_PATH`, first line of `plan/ledger.path` in the session root, then `plan/ledger.yaml`. Relative paths are relative to the original session root; any extension is accepted. Workspace is resolved from item, then ledger, then session root. Optional item branch is checked on role starts and submissions, not used to locate the ledger. The orchestrator pins the user-selected path for all calls.

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compile } from "@earendil-works/pi-schema";
 import { addablePaths, badValueProblem, checkLedger, ensureParent, isAddableEntry, isAddableStatus, isInside, missingInputWarning, missingPlanProblem, missingWorkspaceProblem, generateClaimToken, nextFindingId, orchestrateList, orchestrateNext, outsideRepoProblem, parseLedger, parsePorcelain, planReference, problemTarget, prefixFromRoot, resolveLedgerPath, resolveRepoRoot, resolveWorkspace, serializeLedger, releaseClaim, startReview, startWork, submitReview, submitWork } from "./ledger.ts";
 import { effectiveReviewConfig, type Finding } from "./ledger.ts";
 import featureLedger from "./index.ts";
@@ -231,15 +232,27 @@ test("role writes reject invalid review data and leave the ledger unchanged", as
 	} finally { await cleanup(); }
 });
 
-test("commit hashes that look numeric stay strings", () => {
-	const { ledger, problems } = parseLedger("ledger:\n  branch: alpha\n  features:\n    - id: alpha\n      status: done\n      short_goal: Do the thing.\n      commits:\n        start: 6576964\n        end: 1048321\n");
-	assert.deepEqual(problems, []);
-	assert.equal(ledger!.features[0].commits.start, "6576964");
-	assert.equal(ledger!.features[0].commits.end, "1048321");
-	// A hash with leading zeros keeps them: a value with a leading zero is not read as a number.
-	const zeros = parseLedger("ledger:\n  branch: alpha\n  features:\n    - id: alpha\n      status: done\n      short_goal: Do the thing.\n      commits:\n        start: 0092502\n        end: 1048321\n");
+test("a commit value that is not a string is reported as written, not turned into text", () => {
+	// A bare integer reads as a number here, so it cannot be a commit value; String() used to make it pass
+	// the gate and only fail later inside a git call.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        start: 6576964")), [
+		"features[0] (alpha): commits.start must be a string, got 6576964",
+	]);
+	// A flow sequence stays a list and a boolean stays a boolean, each naming its own field.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        end: [abc]")), [
+		'features[0] (alpha): commits.end must be a string, got ["abc"]',
+	]);
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        start: true")), [
+		"features[0] (alpha): commits.start must be a string, got true",
+	]);
+	// The projection reports what was written and keeps it unchanged, so the two cannot disagree.
+	assert.deepEqual(parseLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        end: [abc]")).ledger!.features[0].commits.end, ["abc"]);
+	// A hash that only looks numeric is still a string: a value with a leading zero is not read as a number,
+	// so such an item has no problems and its values round-trip unchanged.
+	const zeros = parseLedger("ledger:\n  branch: alpha\n  features:\n    - id: alpha\n      status: done\n      short_goal: Do the thing.\n      commits:\n        start: 0092502\n        end: 1f2e3d4\n");
 	assert.deepEqual(zeros.problems, []);
 	assert.equal(zeros.ledger!.features[0].commits.start, "0092502");
+	assert.equal(zeros.ledger!.features[0].commits.end, "1f2e3d4");
 });
 
 test("a null commit value is dropped, so the round-trip stays value-clean", () => {
@@ -635,8 +648,8 @@ test("orchestrateList keeps file order and reports each item as the file records
 		"      status: done",
 		"      short_goal: Third item.",
 		"      commits:",
-		"        start: 1111111",
-		"        end: 2222222",
+		"        start: '1111111'",
+		"        end: '2222222'",
 	].join("\n"));
 	const result = orchestrateList(ledger!);
 	// The branch is echoed only because the file has it.
@@ -802,6 +815,82 @@ test("a bullet that parses as a mapping is reported as a problem line", () => {
 	const { ledger } = parseLedger(mapping);
 	assert.deepEqual(orchestrateList(ledger!).items[0].id, "alpha");
 	assert.equal(orchestrateNext(ledger!).next!.id, "alpha");
+});
+
+test("a blank entry inside a list names its field and index", () => {
+	// An absent value or an empty list stays accepted because an author may leave these fields empty on a
+	// new item. A blank entry inside one is reported with its position, so a stray bullet cannot reach a
+	// reader as nothing.
+	for (const field of ["acceptance_criteria", "constraints", "tests", "limitations"]) {
+		assert.deepEqual(checkLedger(itemLedger([]).replace(`      ${field}: [],`, `      ${field}: [ok, " "]`)), [
+			`features[0] (alpha): ${field}[1] must be a non-empty string`,
+		], field);
+	}
+	// Both lists inside the mapping are reported, in the order the projection reads them.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      files: { in: [], out: [] }", '      files: { in: [src/a.ts, " "], out: [b.ts, " "] }')), [
+		'features[0] (alpha): files.in[1] must be a non-empty string',
+		'features[0] (alpha): files.out[1] must be a non-empty string',
+	]);
+	assert.deepEqual(checkLedger(itemLedger(["      validation_scripts:", "        - echo ok", '        - " "'])), [
+		"features[0] (alpha): validation_scripts[1] must be a non-empty string",
+	]);
+	// A list at the ledger level is reported against the root, not against an item.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("  branch: feature-x", '  validation_scripts:\n    - echo ok\n    - " "\n  branch: feature-x')), [
+		"ledger.validation_scripts[1] must be a non-empty string",
+	]);
+	// The same rule serves the review model, where each check is read on its own.
+	assert.deepEqual(checkLedger(itemLedger([
+		"      findings:", "        - id: finding-1", "          status: open", "          details: Detail", "          rationale: Reason",
+		"          severity: minor", "          first_found_iteration: 0", '          required_checks: [ok, " "]',
+	]).replace("status: todo", "status: in-progress")), [
+		"features[0] (alpha): findings[0].required_checks[1] must be a non-empty string",
+	]);
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits: {submissions: ['abc', ' ']}")), [
+		"features[0] (alpha): commits.submissions[1] must be a non-empty string",
+	]);
+	// Only genuinely valid input is accepted here.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      limitations: [],", "      limitations:\n        - No focus ring.")), []);
+});
+
+test("a whitespace-only id produces a problem through both paths", async () => {
+	// The model gate reports a blank id like a missing one and reads nothing further from the item.
+	const text = itemLedger([]).replace("- id: alpha", '- id: "   "');
+	assert.deepEqual(checkLedger(text), ["features[0]: missing id"]);
+	// Pi's argument validator counts characters only, so a schema minLength accepts " " and cannot decide
+	// emptiness; the tool's own check does. This proves the runtime check is the stricter one.
+	const api = createFakeApi();
+	featureLedger(api);
+	assert.ok(compile(api.tools.ledger_get_feature.parameters).check({ id: "   " }), "the schema accepts a whitespace-only id");
+	const { dir, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		const result = await invoke(api.tools.ledger_get_feature, { id: "   ", path }, createFakeContext(dir));
+		assert.ok(result.isError);
+		assert.equal(result.content[0].text, "ledger_get_feature: id: must be a non-empty string");
+	} finally { await cleanup(); }
+});
+
+test("an empty limitations list is accepted while a blank entry inside it is refused by the tool", async () => {
+	// Presence alone is not a problem: a new item leaves these fields empty.
+	assert.deepEqual(checkLedger(itemLedger([])), []);
+	const api = createFakeApi();
+	featureLedger(api);
+	const example = { action: "submit", id: "alpha", agent_id: "worker", claim_token: "t", commit_message: "m", summary: "s" };
+	// The added guard rejects an empty entry but still accepts a whitespace-only one, which is why the
+	// shared rule decides at call time.
+	const schema = compile(api.tools.ledger_work.parameters);
+	assert.ok(!schema.check({ ...example, limitations: [""] }));
+	assert.ok(schema.check({ ...example, limitations: [" "] }));
+	const { dir, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		const ctx = createFakeContext(dir);
+		const started = JSON.parse((await invoke(api.tools.ledger_work, { action: "start", id: "alpha", agent_id: "worker", path }, ctx)).content[0].text);
+		const args = { ...example, claim_token: started.item.assignment.claim_token, commit_message: "feat: alpha", summary: "Done.", path };
+		const before = await readFile(path, "utf8");
+		const refused = await invoke(api.tools.ledger_work, { ...args, limitations: [" "] }, ctx);
+		assert.ok(refused.isError);
+		assert.equal(refused.content[0].text, "ledger_work: limitations[0]: must be a non-empty string");
+		assert.equal(await readFile(path, "utf8"), before, "a refused submission wrote nothing");
+	} finally { await cleanup(); }
 });
 
 test("the default target is plan/ledger.yaml in the session root", async () => {
@@ -1283,6 +1372,51 @@ test("a duplicate id names the file position when an item is skipped", () => {
 	]);
 });
 
+test("an unknown item key is reported against the allow-list the serializer writes", () => {
+	for (const [field, expected] of [["reveiw: true", "features[0] (alpha): unknown field reveiw"], ["stauts: review", "features[0] (alpha): unknown field stauts"]] as const) {
+		assert.deepEqual(checkLedger(itemLedger([`      ${field}`])), [expected], field);
+	}
+	// One line per key, in the order the keys were written.
+	assert.deepEqual(checkLedger(itemLedger(["      notes: Extra.", "      reveiw: true"])), [
+		"features[0] (alpha): unknown field notes",
+		"features[0] (alpha): unknown field reveiw",
+	]);
+	// Sub-shapes stay out of scope here: a key inside files or commits is not reported, only item-level and
+	// ledger-level keys are. The documentation states the same.
+	assert.deepEqual(checkLedger([
+		"ledger:",
+		"  features:",
+		"    - id: alpha",
+		"      status: todo",
+		"      short_goal: Do the thing.",
+		"      files: { inn: [], out: [] }",
+		"      commits: { statsh: 'abc' }",
+	].join("\n")), []);
+});
+
+test("the same rule reads the ledger-level key list", () => {
+	const text = [
+		"ledger:",
+		"  branch: alpha",
+		"  descryption: A typo at the ledger level.",
+		"  features:",
+		"    - id: alpha",
+		"      status: todo",
+		"      short_goal: Do the thing.",
+	].join("\n");
+	assert.deepEqual(checkLedger(text), ["ledger: unknown field descryption"]);
+});
+
+test("a value under an unknown key is lost on write, which is why the gate reports it", () => {
+	const parsed = parseLedger(itemLedger(["      sumary: Written but never stored."]));
+	assert.deepEqual(parsed.problems, ["features[0] (alpha): unknown field sumary"]);
+	// Nothing holds the value, so writing the file back drops it. Read with the problem line above, the loss
+	// is never silent: reading what was written gives no copy of it.
+	const written = serializeLedger(parsed.ledger!);
+	assert.ok(!written.includes("sumary"), written);
+	assert.equal(parseLedger(written).ledger!.features[0].summary, "");
+});
+
 // An item written by hand for the workspace tests. Fields go after short_goal, the order
 // serializeLedger uses.
 function itemLedger(fields: string[]): string {
@@ -1527,6 +1661,15 @@ test("startWork, releaseClaim, startWork issues a different token and rejects th
 		const first = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		const staleToken = first.item.assignment!.claim_token;
 		const ledger = parseLedger(await readFile(path, "utf8")).ledger!;
+		// A blank value is refused by the same rule as a wrong one, so these messages name the requirement
+		// rather than the mismatch, and nothing is written while the claim is still held. The tool path catches
+		// blanks earlier, so the core guards are reached directly here.
+		const blankAgent = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "   " })).catch((error) => error as Error);
+		assert.match(blankAgent.message, /agent_id: must be a non-empty string/);
+		const blankMessage = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", claimToken: staleToken, commitMessage: "   ", summary: "Done.", limitations: [], logDir: dir })).catch((error) => error as Error);
+		assert.match(blankMessage.message, /commit_message and summary must be non-empty strings/);
+		const blankPair = await releaseClaim(ledger, path, "alpha", "", staleToken).catch((error) => error as Error);
+		assert.match(blankPair.message, /has no matching claim \(agent_id and claim_token required\)/);
 		await releaseClaim(ledger, path, "alpha", "worker", staleToken);
 		const second = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		assert.notEqual(second.item.assignment!.claim_token, staleToken);

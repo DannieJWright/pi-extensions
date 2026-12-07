@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No release tags exist yet, so entries
+accumulate under Unreleased. Each entry names an observable behaviour, because problem wording is part
+of that behaviour: consumers match these lines against their own parsing, so they stay stable.
+
+## [Unreleased]
+
+### Changed
+
+Behaviour changes to the feature-ledger validation gate. One shared gate serves every action and runs
+before any work, reads included, so a file with problems is refused by every tool and by the CLI. A
+consuming project's existing ledger can newly fail here: a file accepted before these rules landed now
+reports problems for the same content.
+
+- **Emptiness is decided once, in the model module.** A value required non-empty (`id`, `short_goal`,
+  `required_checks` entries, assignment fields, plain-value fields such as `workspace` and `branch`) is
+  refused when it is blank in whole or part, so a whitespace-only value no longer passes. A blank entry
+  inside a list is reported naming field and index — `features[0] (alpha): tests[1] must be a non-empty
+  string`, and the same form for `acceptance_criteria`, `constraints`, `files.in` and `files.out`,
+  `limitations`, `validation_scripts` and `commits.submissions`. Before, only an empty string was caught
+  and `"   "` read as a usable value. Presence itself stays optional for what an author may leave empty on
+  a new item (`goal`, `summary`, `limitations`): an absent value or an empty list is still accepted, so a
+  new ledger is not affected. Tool arguments follow the same rule through their own wording —
+  `ledger_get_feature: id: must be a non-empty string`, `ledger_work: limitations[0]: must be a
+  non-empty string`; Pi's argument validator counts characters only, so a schema `minLength` accepts `" "`
+  and remains a coarse guard rather than the authority. Effect on an existing ledger: a stray blank list
+  entry or a whitespace-only `id` now fails every call instead of being read normally.
+
+- **Unknown item-level and ledger-level keys are refused as problems**, checked against the key lists the
+  serializer writes (`ITEM_KEYS`, `LEDGER_KEYS`). One line per key, in written order:
+  `features[n] (id): unknown field X` and `ledger: unknown field X`. Keys inside sub-shapes such as
+  `files`, `commits`, `findings` and `assignment` keep their own field rules and are not reported by this
+  check. Nothing stores a key outside those lists, so writing the file back drops its value; that is why
+  the gate refuses it instead of accepting it quietly. Effect on an existing ledger: a misspelled field
+  such as `reveiw:` or `sumary:`, which previously produced no problem line at all and lost its content on
+  the next write, now reports one before any tool works with the file.
+
+- **A present commit value must be a string**, checked by type at the gate and reported as it was written:
+  `features[n] (id): commits.start must be a string, got 6576964`, `... commits.end must be a string, got
+  ["abc"]`, `... commits.start must be a string, got true`. Absent and null remain allowed, because a new
+  item leaves `commits` empty, and no format pattern is applied, so nothing here depends on git. String
+  values round-trip unchanged. Before, `String()` turned a YAML integer, boolean, or flow sequence into text
+  that passed the gate and failed later inside a git call. Effect on an existing ledger: a hand-written
+  numeric, boolean, or list-shaped commit value now fails every call naming the field, instead of reaching
+  git as coerced text.

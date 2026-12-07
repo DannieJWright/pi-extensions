@@ -22,6 +22,17 @@ export const FINDING_SEVERITIES = ["blocker", "major", "minor", "nit"] as const;
 export const ASSIGNMENT_ROLES = ["worker", "reviewer"] as const;
 export const DEFAULT_MAX_FAILED_REVIEWS = 5;
 
+// The delegate return contract vocabulary. This module owns these sets once; the skill documents state
+// them once and its tests tie each documented value list back here.
+export const RETURN_FIELDS = ["item_id", "outcome", "known_state", "tests", "commit", "warnings", "blocker"] as const;
+export const OUTCOME_VALUES = ["submitted", "blocked", "failed"] as const;
+// Sentinels name cases, so they are never members of a field's set. Their meaning is read per field.
+export const SENTINELS = ["none", "unknown"] as const;
+// Per-role known-state sets derived from STATUSES above: each role reports only what its own submit
+// produces. unknown layers on top of a reported state instead of being a state, so it stays in SENTINELS.
+export const WORKER_KNOWN_STATE = STATUSES.filter((status) => status === "review" || status === "done");
+export const REVIEWER_KNOWN_STATE = STATUSES.filter((status) => status === "in-progress" || status === "done");
+
 export interface Finding {
 	id: string;
 	status: (typeof FINDING_STATUSES)[number];
@@ -167,14 +178,24 @@ export function allowedValues(values: readonly string[]): string {
 	return values.join(", ");
 }
 
+// One emptiness rule serves the model gate: a value required non-empty is refused when it is not a string
+// or is blank in whole or part. Presence stays optional for what an author leaves empty on a new item
+// (goal, summary, limitations), so an absent value or an empty list is accepted while a blank entry inside
+// a list is reported naming its field and index. Pi's argument validator counts characters only, so a
+// schema minLength is a coarse guard and this rule decides.
+export function blankValue(value: unknown): boolean {
+	return typeof value !== "string" || value.trim() === "";
+}
+
 // A field that must be a plain value is shown as it was written, so a flow sequence such as
 // [sub-repo-1] reads as a list and not as its joined text.
 export function badValueProblem(at: string, value: unknown): string {
 	return `${at} must be a non-empty string, got ${JSON.stringify(value)}`;
 }
 
-// A value that passed schema validation but fails a runtime check names the field, the expected shape and
-// a short preview of what arrived. Pi's validator keeps its own message for hard failures.
+// A value that is not the shape its field expects names the field, the expected shape and a short preview of
+// what arrived: the model gate reports one here, and Pi's argument validator keeps its own message for hard
+// failures.
 export function badShapeProblem(field: string, expected: string, value: unknown): string {
 	return `${field} must be ${expected}, got ${preview(JSON.stringify(value) ?? String(value))}`;
 }
@@ -279,7 +300,7 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 			else {
 				const assignment = raw.assignment;
 				for (const key of ["id", "agent_id", "claim_token"]) {
-					if (typeof assignment[key] !== "string" || assignment[key].trim() === "") problems.push(`${at(`assignment.${key}`)} must be a non-empty string`);
+					if (blankValue(assignment[key])) problems.push(`${at(`assignment.${key}`)} must be a non-empty string`);
 				}
 				if (!ASSIGNMENT_ROLES.includes(assignment.role as Assignment["role"])) problems.push(`${at("assignment.role")} must be ${allowedValues(ASSIGNMENT_ROLES)}`);
 				else {
@@ -297,9 +318,9 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 					const location = `findings[${i}]`;
 					if (!isRecord(finding)) { problems.push(`${at(location)} must be a mapping`); continue; }
 					for (const key of ["id", "details", "rationale"]) {
-						if (typeof finding[key] !== "string" || finding[key].trim() === "") problems.push(`${at(`${location}.${key}`)} must be a non-empty string`);
+						if (blankValue(finding[key])) problems.push(`${at(`${location}.${key}`)} must be a non-empty string`);
 					}
-					if (typeof finding.id === "string" && finding.id !== "") {
+					if (!blankValue(finding.id)) {
 						if (ids.has(finding.id)) problems.push(`${at(`${location}.id`)} is a duplicate`);
 						ids.add(finding.id);
 					}
@@ -307,12 +328,16 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 					if (!FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) problems.push(`${at(`${location}.severity`)} must be ${allowedValues(FINDING_SEVERITIES)}`);
 					if (!nonnegativeInteger(finding.first_found_iteration)) problems.push(`${at(`${location}.first_found_iteration`)} must be a nonnegative integer`);
 					else if (finding.first_found_iteration > iteration) problems.push(`${at(`${location}.first_found_iteration`)} exceeds failed_reviews`);
-					if (!Array.isArray(finding.required_checks) || finding.required_checks.some((check: unknown) => typeof check !== "string" || check.trim() === "")) problems.push(`${at(`${location}.required_checks`)} must be a list of non-empty strings`);
+					if (!Array.isArray(finding.required_checks)) problems.push(`${at(`${location}.required_checks`)} must be a list of non-empty strings`);
+					else for (const [i, check] of finding.required_checks.entries()) if (blankValue(check)) problems.push(`${at(`${location}.required_checks[${i}]`)} must be a non-empty string`);
 					if (raw.status === "done" && finding.status === "open") problems.push(`${at(location)} cannot be open when done`);
 				}
 			}
 		}
-		if (isRecord(raw.commits) && "submissions" in raw.commits && (!Array.isArray(raw.commits.submissions) || raw.commits.submissions.some((commit: unknown) => typeof commit !== "string" || commit.trim() === ""))) problems.push(`${at("commits.submissions")} must be a list of non-empty strings`);
+		if (isRecord(raw.commits) && "submissions" in raw.commits) {
+			if (!Array.isArray(raw.commits.submissions)) problems.push(`${at("commits.submissions")} must be a list of non-empty strings`);
+			else for (const [i, commit] of raw.commits.submissions.entries()) if (blankValue(commit)) problems.push(`${at(`commits.submissions[${i}]`)} must be a non-empty string`);
+		}
 	}
 }
 
@@ -323,6 +348,13 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 	const raw = doc.ledger;
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ledger: null, problems: ["no ledger block"], indexes };
 	const ledger = raw as Record<string, unknown>;
+	// The allow-list check for keys nothing can keep. Both levels share one phrase, `unknown field X`, so a
+	// consumer matching its own parsing sees the same shape for the same kind of mistake. Only these two levels
+	// are checked; keys inside sub-shapes such as files, commits, findings and assignment are left to their own
+	// field rules, and the documentation states item and ledger level only.
+	for (const key of Object.keys(ledger)) {
+		if (!LEDGER_KEYS.includes(key)) problems.push(`ledger: unknown field ${key}`);
+	}
 	validateReviewFields(ledger, problems);
 	if (!Array.isArray(ledger.features)) problems.push("ledger.features is not a list");
 	const features = (Array.isArray(ledger.features) ? ledger.features : []) as Record<string, unknown>[];
@@ -330,27 +362,43 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 	for (const [n, feature] of features.entries()) {
 		if (!feature || typeof feature !== "object" || Array.isArray(feature)) { problems.push(`features[${n}] is not an item`); continue; }
 		const item = feature as Record<string, unknown>;
-		if (typeof item.id !== "string" || item.id === "") { problems.push(`features[${n}]: missing id`); continue; }
+		if (blankValue(item.id)) { problems.push(`features[${n}]: missing id`); continue; }
 		// One index per parsed item, so indexes[i] is the file position of features[i].
 		// An item skipped here is not in the parsed list, so it must not be in indexes.
 		indexes.push(n);
+		// An item is reported against the same list serializeLedger writes, so a misspelled field cannot pass
+		// the gate and then lose its content on the next write. An item skipped above reports only its own
+		// structural problem, so this runs after that guard.
+		for (const key of Object.keys(item)) {
+			if (!ITEM_KEYS.includes(key)) problems.push(problemTarget(n, item.id, `unknown field ${key}`));
+		}
 		if (!STATUSES.includes(item.status as ItemStatus)) problems.push(`features[${n}] (${item.id}): status must be ${allowedValues(STATUSES)}, got ${String(item.status)}`);
-		if (typeof item.short_goal !== "string" || item.short_goal === "") problems.push(`features[${n}] (${item.id}): missing short_goal`);
+		if (blankValue(item.short_goal)) problems.push(`features[${n}] (${item.id}): missing short_goal`);
 		const at = (field: string) => problemTarget(n, item.id, field);
 		// A workspace or branch that is not a plain value is reported, not dropped: a typo would otherwise
 		// make the item fall back to the session root with no problem line.
-		if (item.workspace !== undefined && (typeof item.workspace !== "string" || item.workspace === "")) problems.push(badValueProblem(at("workspace"), item.workspace));
-		if (item.branch !== undefined && (typeof item.branch !== "string" || item.branch === "")) problems.push(badValueProblem(at("branch"), item.branch));
+		if (item.workspace !== undefined && blankValue(item.workspace)) problems.push(badValueProblem(at("workspace"), item.workspace));
+		if (item.branch !== undefined && blankValue(item.branch)) problems.push(badValueProblem(at("branch"), item.branch));
 		// One lookup for the value, so the report and the projection cannot disagree about what is allowed.
 		const route = item.route === undefined ? undefined : ITEM_ROUTES.find(value => value === item.route);
 		if (item.route !== undefined && route === undefined) problems.push(`${at("route")} must be ${allowedValues(ITEM_ROUTES)}, got ${String(item.route)}`);
+		// Commit values are checked by type here rather than coerced later: String() turned a YAML integer,
+		// boolean, or flow sequence into text that passed the gate and only failed inside a git call. Absent
+		// and null stay allowed because writing-flow requires leaving commits empty on a new item, and a present
+		// non-string is reported as written, not dropped, the same rule as workspace and branch. No format
+		// pattern is applied, so nothing here depends on git; tools own these fields. Submissions has its own
+		// list rule above.
+		for (const [key, value] of Object.entries((item.commits as Record<string, unknown>) ?? {})) {
+			if (value === null || value === undefined || key === "submissions") continue;
+			if (typeof value !== "string") problems.push(badShapeProblem(at(`commits.${key}`), "a string", value));
+		}
 		items.push({
 			id: item.id,
 			status: (STATUSES.includes(item.status as ItemStatus) ? item.status : "todo") as ItemStatus,
 			goal: typeof item.goal === "string" ? item.goal : "",
 			short_goal: typeof item.short_goal === "string" ? item.short_goal : "",
-			...(typeof item.workspace === "string" && item.workspace !== "" ? { workspace: item.workspace } : {}),
-			...(typeof item.branch === "string" && item.branch !== "" ? { branch: item.branch } : {}),
+			...(!blankValue(item.workspace) ? { workspace: item.workspace as string } : {}),
+			...(!blankValue(item.branch) ? { branch: item.branch as string } : {}),
 			...(route !== undefined ? { route } : {}),
 			...Object.fromEntries(["review", "max_failed_reviews", "failed_reviews", "assignment", "findings"].filter((key) => key in item).map((key) => [key, item[key]])),
 			acceptance_criteria: list(item.acceptance_criteria, at("acceptance_criteria"), problems),
@@ -361,11 +409,10 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 			limitations: list(item.limitations, at("limitations"), problems),
 			summary: typeof item.summary === "string" ? item.summary : "",
 			// A null or undefined commit is dropped, not kept: serializeLedger writes nothing for it, so a
-			// value parse kept would never come back through the round-trip.
+			// value parse kept would never come back through the round-trip. Every other value is kept exactly as
+			// written, which is what the check above reports against, so nothing here turns a shape into text.
 			commits: Object.fromEntries(
-				Object.entries((item.commits as Record<string, unknown>) ?? {})
-					.map(([key, value]) => [key, value === null || value === undefined ? undefined : key === "submissions" ? value : String(value)])
-					.filter(([, value]) => value !== undefined),
+				Object.entries((item.commits as Record<string, unknown>) ?? {}).filter(([, value]) => value !== null && value !== undefined),
 			) as LedgerItem["commits"],
 		});
 	}
@@ -383,10 +430,15 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 	};
 }
 
+// An absent value or an empty list is accepted here: a new item may leave these lists empty. A blank entry
+// inside one is reported naming its field and index through the same rule as everywhere else.
 function list(value: unknown, field: string, problems: string[]): string[] {
 	if (!Array.isArray(value)) return [];
 	return value.map((entry, index) => {
-		if (typeof entry === "string") return entry;
+		if (typeof entry === "string") {
+			if (blankValue(entry)) problems.push(`${field}[${index}] must be a non-empty string`);
+			return entry;
+		}
 		// A bullet such as "- Read-only: the tool never writes the ledger." parses as a mapping,
 		// so it reaches a reader as [object Object]. Writers must quote such a line.
 		problems.push(`${field}[${index}] is not a string (a bullet that starts with "key: value" reads as a mapping)`);
@@ -479,7 +531,7 @@ export function orchestrateNext(ledger: Ledger) {
 // Release changes nothing but the matching claim: exact item id, agent_id and claim_token, status unchanged.
 export async function releaseClaim(ledger: Ledger, path: string, id: string, agentId: string, claimToken: string): Promise<LedgerItem> {
 	const item = findItem(ledger, id, path);
-	if (!agentId?.trim() || !claimToken?.trim() || !item.assignment || item.assignment.agent_id !== agentId || item.assignment.claim_token !== claimToken) {
+	if (blankValue(agentId) || blankValue(claimToken) || !item.assignment || item.assignment.agent_id !== agentId || item.assignment.claim_token !== claimToken) {
 		throw new Error(`item ${id} has no matching claim (agent_id and claim_token required)`);
 	}
 	delete item.assignment;
@@ -491,27 +543,30 @@ export async function releaseClaim(ledger: Ledger, path: string, id: string, age
 	return item;
 }
 
+// One key list per level, read by both the serializer and the allow-list check in parseLedger, so the two
+// cannot drift apart. A key outside these lists is not stored anywhere, so writing the file back drops it:
+// that is why an unknown key is reported as a problem instead of being accepted silently.
 const ITEM_KEYS = ["id", "status", "goal", "short_goal", "workspace", "branch", "route", "review", "max_failed_reviews", "failed_reviews", "assignment", "findings", "acceptance_criteria", "constraints", "validation_scripts", "files", "tests", "limitations", "summary", "commits"];
+const LEDGER_KEYS = ["description", "workspace", "branch", "max_failed_reviews", "validation_scripts", "features"];
 
 // No invariant check here. Every write path reaches this from a model the shared gate already accepted,
 // so re-checking at the last step would be the same rule stated twice with different wording.
 export function serializeLedger(ledger: Ledger): string {
-	const ordered: Record<string, unknown> = {
-		description: ledger.description,
-		workspace: ledger.workspace,
-		branch: ledger.branch,
-		...(ledger.max_failed_reviews !== undefined ? { max_failed_reviews: ledger.max_failed_reviews } : {}),
-		validation_scripts: ledger.validation_scripts,
-		features: ledger.features.map((item) => {
-			const record: Record<string, unknown> = {};
-			for (const key of ITEM_KEYS) {
-				const value = (item as Record<string, unknown>)[key];
-				if (value === undefined) continue;
-				record[key] = value;
-			}
-			return record;
-		}),
-	};
+	const itemRecords = ledger.features.map((item) => {
+		const record: Record<string, unknown> = {};
+		for (const key of ITEM_KEYS) {
+			const value = (item as Record<string, unknown>)[key];
+			if (value === undefined) continue;
+			record[key] = value;
+		}
+		return record;
+	});
+	const values = ledger as Record<string, unknown>;
+	const ordered: Record<string, unknown> = {};
+	for (const key of LEDGER_KEYS) {
+		if (values[key] === undefined) continue;
+		ordered[key] = key === "features" ? itemRecords : values[key];
+	}
 	return serializeYaml({ ledger: ordered });
 }
 
@@ -645,7 +700,7 @@ export async function startWork(opts: ItemContext & { agentId: string; artifactD
 	latest_diff: DiffView | null;
 }> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (!opts.agentId?.trim()) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
 	if (item.status !== "todo" && item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker start requires todo or in-progress`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerStartEligibility(opts.ledger, item);
@@ -682,8 +737,8 @@ export async function submitWork(opts: ItemContext & {
 }): Promise<SubmitResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	if (item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker submit requires in-progress`);
-	if (!opts.agentId?.trim() || !opts.claimToken?.trim() || !item.assignment || item.assignment.role !== "worker" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching worker claim (agent_id and claim_token required)`);
-	if (!opts.commitMessage?.trim() || !opts.summary?.trim()) throw new Error("commit_message and summary must be non-empty strings");
+	if (blankValue(opts.agentId) || blankValue(opts.claimToken) || !item.assignment || item.assignment.role !== "worker" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching worker claim (agent_id and claim_token required)`);
+	if (blankValue(opts.commitMessage) || blankValue(opts.summary)) throw new Error("commit_message and summary must be non-empty strings");
 	if (opts.emptyCommit && (item.failed_reviews ?? 0) === 0) throw new Error("an empty commit is allowed only for a review-fix iteration");
 	requireWorkerBranch(opts, item);
 	if (!item.commits.start || !item.commits.expected) throw new Error(`item ${item.id} lacks the feature base or expected HEAD`);
@@ -770,7 +825,7 @@ export type NewFinding = Pick<Finding, "details" | "rationale" | "severity" | "r
 // A review claim uses the same workspace and diff context as a worker claim.
 export async function startReview(opts: ItemContext & { agentId: string; artifactDir?: string; newClaimToken?: () => string }): ReturnType<typeof startWork> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (!opts.agentId?.trim()) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer start requires review`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerBranch(opts, item);
@@ -841,19 +896,19 @@ export async function submitReview(opts: ItemContext & {
 }): Promise<{ status: ItemStatus; failed_reviews: number; open_findings: Finding[]; ledger_commit: string | null; ledger_commit_note: string }> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer submit requires review`);
-	if (!opts.agentId?.trim() || !opts.claimToken?.trim() || !item.assignment || item.assignment.role !== "reviewer" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching reviewer claim (agent_id and claim_token required)`);
+	if (blankValue(opts.agentId) || blankValue(opts.claimToken) || !item.assignment || item.assignment.role !== "reviewer" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching reviewer claim (agent_id and claim_token required)`);
 	// The supplied message is used unchanged so the project's commit conventions apply. Checked here,
 	// before the first Git call, so a rejected submission does not inspect or write the repository.
-	if (!opts.commitMessage?.trim()) throw new Error("commit_message must be a non-empty string");
+	if (blankValue(opts.commitMessage)) throw new Error("commit_message must be a non-empty string");
 	requireWorkerBranch(opts, item);
-	if (!Array.isArray(opts.closeFindings) || opts.closeFindings.some((id) => typeof id !== "string" || !id.trim())) throw new Error(badShapeProblem("close_findings", "a list of non-empty IDs", opts.closeFindings));
+	if (!Array.isArray(opts.closeFindings) || opts.closeFindings.some((id) => blankValue(id))) throw new Error(badShapeProblem("close_findings", "a list of non-empty IDs", opts.closeFindings));
 	if (new Set(opts.closeFindings).size !== opts.closeFindings.length) throw new Error("close_findings contains duplicate IDs");
 	const findings = item.findings ?? [];
 	for (const id of opts.closeFindings) if (!findings.some((finding) => finding.id === id)) throw new Error(`unknown finding ID ${id}`);
 	if (!Array.isArray(opts.newFindings)) throw new Error(badShapeProblem("new_findings", "a list of finding objects", opts.newFindings));
 	for (const [index, finding] of opts.newFindings.entries()) {
-		if (!isRecord(finding) || Object.keys(finding).some((key) => !["details", "rationale", "severity", "required_checks"].includes(key)) || typeof finding.details !== "string" || !finding.details.trim() || typeof finding.rationale !== "string" || !finding.rationale.trim() || !FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) throw new Error(badShapeProblem(`new_findings[${index}]`, `an object with non-empty details and rationale, severity ${FINDING_SEVERITIES.join(", ")} and a required_checks list`, finding));
-		if (!Array.isArray(finding.required_checks) || finding.required_checks.some((check: unknown) => typeof check !== "string" || !check.trim())) throw new Error(badShapeProblem(`new_findings[${index}].required_checks`, "a list of non-empty strings", finding.required_checks));
+		if (!isRecord(finding) || Object.keys(finding).some((key) => !["details", "rationale", "severity", "required_checks"].includes(key)) || blankValue(finding.details) || blankValue(finding.rationale) || !FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) throw new Error(badShapeProblem(`new_findings[${index}]`, `an object with non-empty details and rationale, severity ${FINDING_SEVERITIES.join(", ")} and a required_checks list`, finding));
+		if (!Array.isArray(finding.required_checks) || finding.required_checks.some((check: unknown) => blankValue(check))) throw new Error(badShapeProblem(`new_findings[${index}].required_checks`, "a list of non-empty strings", finding.required_checks));
 	}
 	const iteration = item.failed_reviews ?? 0;
 	const ids = new Set(findings.map((finding) => finding.id));

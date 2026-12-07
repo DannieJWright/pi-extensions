@@ -10,7 +10,7 @@ import { join, isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { normalizeJsonEncoded } from "../../lib/args.ts";
-import { allowedValues, badShapeProblem, checkParsed, effectiveReviewConfig, FINDING_SEVERITIES, findItem, orchestrateList, orchestrateNext, releaseClaim, missingInputWarning, missingPlanProblem, missingWorkspaceProblem, outsideRepoProblem, parseLedger, problemTarget, planReference, resolveLedgerPath, resolveRepoRoot, resolveWorkspace, startWork, submitWork, startReview, submitReview, type Exec, type ExecResult, type ItemContext, type Ledger, type LedgerItem } from "./ledger.ts";
+import { allowedValues, badShapeProblem, blankValue, checkParsed, effectiveReviewConfig, FINDING_SEVERITIES, findItem, orchestrateList, orchestrateNext, releaseClaim, missingInputWarning, missingPlanProblem, missingWorkspaceProblem, outsideRepoProblem, parseLedger, problemTarget, planReference, resolveLedgerPath, resolveRepoRoot, resolveWorkspace, startWork, submitWork, startReview, submitReview, type Exec, type ExecResult, type ItemContext, type Ledger, type LedgerItem } from "./ledger.ts";
 
 // The same path argument on every tool. It is never required: without it the path comes
 // from the resolution order.
@@ -55,7 +55,7 @@ const WORK_PARAMS = {
 		},
 		{
 			type: "object",
-			properties: { action: { const: WORK_SUBMIT }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, claim_token: { type: "string", minLength: 1 }, commit_message: { type: "string", minLength: 1 }, summary: { type: "string", minLength: 1 }, limitations: { type: "array", items: { type: "string" } }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
+			properties: { action: { const: WORK_SUBMIT }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, claim_token: { type: "string", minLength: 1 }, commit_message: { type: "string", minLength: 1 }, summary: { type: "string", minLength: 1 }, limitations: { type: "array", items: { type: "string", minLength: 1 } }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
 			required: ["action", "id", "agent_id", "claim_token", "commit_message", "summary"], additionalProperties: false,
 		},
 	],
@@ -134,11 +134,23 @@ function requireArguments(params: Record<string, unknown>, required: string[], a
 	const missing = missingRequired(params, required);
 	if (missing.length) throw new Error(missing.map((field) => `${field}: missing`).join(", "));
 	for (const key of Object.keys(params)) if (!allowed.includes(key)) throw new Error(`${key}: not allowed for this action`);
+	// Every argument takes the shared emptiness rule, except `path`, which keeps its own branch: firstNonEmpty
+	// treats an empty string as absent, so an explicit empty path selects the documented resolution order
+	// (PI_LEDGER_PATH, then the first line of plan/ledger.path, then plan/ledger.yaml). For path check only
+	// that the value is a string; do not refuse an empty one.
 	for (const key of [...required, "path"]) {
-		if (params[key] !== undefined && (typeof params[key] !== "string" || (key !== "path" && !(params[key] as string).trim()))) throw new Error(`${key}: must be a non-empty string`);
+		if (params[key] === undefined) continue;
+		if (key === "path") {
+			if (typeof params[key] !== "string") throw new Error(`${key}: must be a non-empty string`);
+			continue;
+		}
+		if (blankValue(params[key])) throw new Error(`${key}: must be a non-empty string`);
 	}
 	if (params.empty_commit !== undefined && typeof params.empty_commit !== "boolean") throw new Error("empty_commit: must be a boolean");
-	if (params.limitations !== undefined && (!Array.isArray(params.limitations) || params.limitations.some((value) => typeof value !== "string"))) throw new Error(badShapeProblem("limitations", "a list of strings", params.limitations));
+	if (params.limitations !== undefined) {
+		if (!Array.isArray(params.limitations)) throw new Error(badShapeProblem("limitations", "a list of strings", params.limitations));
+		for (const [i, value] of params.limitations.entries()) if (blankValue(value)) throw new Error(`limitations[${i}]: must be a non-empty string`);
+	}
 }
 
 export default function featureLedger(pi: ExtensionAPI): void {
