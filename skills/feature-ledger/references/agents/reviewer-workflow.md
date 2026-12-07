@@ -41,4 +41,10 @@ Read only when a parent directly instructs you to do so. The shared tool contrac
 
 ## Return contract
 
-Return the object defined in the Return contract of `references/agents/worker-workflow.md`, with these reviewer-specific values. Use `submitted` for a successful review submission, `blocked` or `failed` otherwise. `known_state` is `done` for a pass or `in-progress` for a failed review; report the actual state or `unknown` on error. Include open finding IDs, failed count and effective cap/config in `warnings`; use `none` only when none apply. Include checks and results in `tests`, the ledger metadata commit or `none` if no commit was made, and `none` for `blocker` on successful submission. Use `unknown` for an uncertain commit or state, and explain it; never guess.
+Return the object defined in the Return contract of `references/agents/worker-workflow.md`. Only these five fields read differently for the reviewer role; the remaining two follow the worker rules, and the form rule and the per-field sentinel meanings stay in that document rather than being copied here.
+
+- `outcome` (closed set): `submitted`, `blocked`, `failed`. Use the first value for a successful review submission.
+- `known_state` (closed set): `in-progress`, `done`. Report what the review submit produced: done when no finding stayed open, in-progress when any finding, including a nit, stayed open.
+- `commit` (prose): one exact value - the ledger metadata commit the tool recorded, or none when the file was untracked, ignored, or outside a repository and no commit was made.
+- `warnings` (prose): open finding IDs, failed count and effective cap, plus anything omitted from the reviewed changes.
+- `blocker` (prose): none on a successful submission; the precise error otherwise.

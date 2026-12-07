@@ -22,6 +22,17 @@ export const FINDING_SEVERITIES = ["blocker", "major", "minor", "nit"] as const;
 export const ASSIGNMENT_ROLES = ["worker", "reviewer"] as const;
 export const DEFAULT_MAX_FAILED_REVIEWS = 5;
 
+// The delegate return contract vocabulary. This module owns these sets once; the skill documents state
+// them once and its tests tie each documented value list back here.
+export const RETURN_FIELDS = ["item_id", "outcome", "known_state", "tests", "commit", "warnings", "blocker"] as const;
+export const OUTCOME_VALUES = ["submitted", "blocked", "failed"] as const;
+// Sentinels name cases, so they are never members of a field's set. Their meaning is read per field.
+export const SENTINELS = ["none", "unknown"] as const;
+// Per-role known-state sets derived from STATUSES above: each role reports only what its own submit
+// produces. unknown layers on top of a reported state instead of being a state, so it stays in SENTINELS.
+export const WORKER_KNOWN_STATE = STATUSES.filter((status) => status === "review" || status === "done");
+export const REVIEWER_KNOWN_STATE = STATUSES.filter((status) => status === "in-progress" || status === "done");
+
 export interface Finding {
 	id: string;
 	status: (typeof FINDING_STATUSES)[number];

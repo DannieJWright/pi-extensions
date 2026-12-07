@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
 import { parseYaml } from "../../lib/yaml.ts";
 import featureLedger from "./index.ts";
+import { OUTCOME_VALUES, REVIEWER_KNOWN_STATE, RETURN_FIELDS, SENTINELS, WORKER_KNOWN_STATE } from "./ledger.ts";
 import { createFakeApi } from "./test-harness.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../skills/feature-ledger");
@@ -16,6 +17,18 @@ const worker = read("references/agents/worker-workflow.md");
 const reviewer = read("references/agents/reviewer-workflow.md");
 const orchestrator = read("references/agents/orchestrator-workflow.md");
 const implementation = read("references/implementation-flow.md");
+
+// Each role document labels a field on its own line, and a closed-set field lists its values there.
+// These reads tie the documented value lists to the arrays the model exports.
+function fieldLine(text: string, field: string): string {
+	const line = text.split("\n").find((entry) => entry.startsWith(`- \`${field}\``));
+	assert.ok(line, `${field} is labelled on its own line`);
+	return line;
+}
+
+function documentedValues(text: string, field: string): string[] {
+	return [...fieldLine(text, field).matchAll(/`([a-z][a-z-]*)`/g)].map((match) => match[1]).filter((value) => value !== field);
+}
 
 function files(dir: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
@@ -46,7 +59,29 @@ test("feature-ledger skill frontmatter, referenced resources and template variab
 		for (const variable of ["ITEM_ID", "LEDGER_PATH", "SESSION_ROOT", "AGENT_ID"]) assert.ok(template.includes(`(${"`"}${variable}${"`"})`));
 	}
 	// The fields belong to the owner document; every template points to it.
-	for (const field of ["item_id", "outcome", "known_state", "tests", "commit", "warnings", "blocker"]) assert.ok(worker.includes(`\`${field}\``));
+	for (const field of RETURN_FIELDS) assert.ok(worker.includes(`\`${field}\``));
+});
+
+test("Given the return contract is documented, when its value lists are compared with the model vocabulary, then each list matches the exported array", () => {
+	// Field names come from the backticked list before the sentinel sentence, which is where the skill's
+	// structural test in skills/feature-ledger/orchestrator.test.mjs reads them too. Value sets sit after
+	// that anchor, one per field line, so adding a list before the anchor would change this read.
+	const contract = worker.slice(worker.indexOf("## Return contract"), worker.indexOf("Use `none`"));
+	assert.deepEqual([...contract.matchAll(/`(\w+)`/g)].map((match) => match[1]), [...RETURN_FIELDS]);
+
+	// Two form labels only: nothing checks a format pattern inside a prose field.
+	for (const field of RETURN_FIELDS) assert.match(fieldLine(worker, field), /\(closed set\)|\(prose\)/, `${field} carries one of the two form labels`);
+
+	for (const [document, knownState] of [[worker, WORKER_KNOWN_STATE], [reviewer, REVIEWER_KNOWN_STATE]] as const) {
+		assert.deepEqual(documentedValues(document, "outcome"), [...OUTCOME_VALUES]);
+		assert.deepEqual(documentedValues(document, "known_state"), [...knownState]);
+	}
+
+	// Sentinels name cases rather than values, so they stay outside every field's set and are read per field.
+	const sentinels = worker.split("\n").find((line) => line.startsWith("The two sentinels,"));
+	assert.ok(sentinels, "the sentinel definition names both sentinels on its own line");
+	assert.deepEqual([...sentinels.matchAll(/`(\w+)`/g)].map((match) => match[1]), [...SENTINELS]);
+	for (const field of RETURN_FIELDS) assert.ok(worker.includes(`| \`${field}\` |`), `sentinel table row for ${field}`);
 });
 
 test("trigger phrases and negative scope are represented in the description", () => {
