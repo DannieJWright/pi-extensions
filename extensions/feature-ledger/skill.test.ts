@@ -84,6 +84,26 @@ test("Given the return contract is documented, when its value lists are compared
 	for (const field of RETURN_FIELDS) assert.ok(worker.includes(`| \`${field}\` |`), `sentinel table row for ${field}`);
 });
 
+test("Given a dispatch prompt, when its inline value sets are compared with the owner module lists, then each set matches", () => {
+	// A parent checks a delegate's return without knowing whether the child opened the referenced workflow
+	// file, so each template repeats only its own role's closed sets inline. The workflow documents stay the
+	// owners: these reads compare the repeated values with the arrays they own, and require the form rule to be
+	// copied verbatim rather than paraphrased.
+	const formRule = "Each closed-vocabulary field holds exactly one value from its listed set, not prose.";
+	assert.ok(worker.split("\n").some((line) => line.startsWith(formRule)), "the owner document carries the form rule on its own line");
+	for (const [path, knownState] of [["subagents/worker.md", WORKER_KNOWN_STATE], ["subagents/ui-worker.md", WORKER_KNOWN_STATE], ["subagents/reviewer.md", REVIEWER_KNOWN_STATE]] as const) {
+		const template = read(path);
+		assert.ok(template.split("\n").includes(formRule), `${path} copies the owner's form rule verbatim on its own line`);
+		assert.deepEqual(documentedValues(template, "outcome"), [...OUTCOME_VALUES], `${path} outcome set`);
+		assert.deepEqual(documentedValues(template, "known_state"), [...knownState], `${path} known_state set`);
+		// Prose fields carry no value set anywhere, so a template names them by purpose only.
+		for (const field of RETURN_FIELDS) {
+			if (field === "outcome" || field === "known_state") continue;
+			assert.equal(template.split("\n").findIndex((line) => line.startsWith(`- \`${field}\``)), -1, `${path} does not give ${field} a value set`);
+		}
+	}
+});
+
 test("trigger phrases and negative scope are represented in the description", () => {
 	// Lexical coverage of representative requests; actual model skill routing requires a live comparison.
 	const description = String(parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(main)![1]).description).toLowerCase();
