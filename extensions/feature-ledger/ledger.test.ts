@@ -232,15 +232,27 @@ test("role writes reject invalid review data and leave the ledger unchanged", as
 	} finally { await cleanup(); }
 });
 
-test("commit hashes that look numeric stay strings", () => {
-	const { ledger, problems } = parseLedger("ledger:\n  branch: alpha\n  features:\n    - id: alpha\n      status: done\n      short_goal: Do the thing.\n      commits:\n        start: 6576964\n        end: 1048321\n");
-	assert.deepEqual(problems, []);
-	assert.equal(ledger!.features[0].commits.start, "6576964");
-	assert.equal(ledger!.features[0].commits.end, "1048321");
-	// A hash with leading zeros keeps them: a value with a leading zero is not read as a number.
-	const zeros = parseLedger("ledger:\n  branch: alpha\n  features:\n    - id: alpha\n      status: done\n      short_goal: Do the thing.\n      commits:\n        start: 0092502\n        end: 1048321\n");
+test("a commit value that is not a string is reported as written, not turned into text", () => {
+	// A bare integer reads as a number here, so it cannot be a commit value; String() used to make it pass
+	// the gate and only fail later inside a git call.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        start: 6576964")), [
+		"features[0] (alpha): commits.start must be a string, got 6576964",
+	]);
+	// A flow sequence stays a list and a boolean stays a boolean, each naming its own field.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        end: [abc]")), [
+		'features[0] (alpha): commits.end must be a string, got ["abc"]',
+	]);
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        start: true")), [
+		"features[0] (alpha): commits.start must be a string, got true",
+	]);
+	// The projection reports what was written and keeps it unchanged, so the two cannot disagree.
+	assert.deepEqual(parseLedger(itemLedger([]).replace("      commits: {}", "      commits:\n        end: [abc]")).ledger!.features[0].commits.end, ["abc"]);
+	// A hash that only looks numeric is still a string: a value with a leading zero is not read as a number,
+	// so such an item has no problems and its values round-trip unchanged.
+	const zeros = parseLedger("ledger:\n  branch: alpha\n  features:\n    - id: alpha\n      status: done\n      short_goal: Do the thing.\n      commits:\n        start: 0092502\n        end: 1f2e3d4\n");
 	assert.deepEqual(zeros.problems, []);
 	assert.equal(zeros.ledger!.features[0].commits.start, "0092502");
+	assert.equal(zeros.ledger!.features[0].commits.end, "1f2e3d4");
 });
 
 test("a null commit value is dropped, so the round-trip stays value-clean", () => {
@@ -636,8 +648,8 @@ test("orchestrateList keeps file order and reports each item as the file records
 		"      status: done",
 		"      short_goal: Third item.",
 		"      commits:",
-		"        start: 1111111",
-		"        end: 2222222",
+		"        start: '1111111'",
+		"        end: '2222222'",
 	].join("\n"));
 	const result = orchestrateList(ledger!);
 	// The branch is echoed only because the file has it.

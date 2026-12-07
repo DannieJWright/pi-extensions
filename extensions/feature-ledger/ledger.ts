@@ -193,8 +193,9 @@ export function badValueProblem(at: string, value: unknown): string {
 	return `${at} must be a non-empty string, got ${JSON.stringify(value)}`;
 }
 
-// A value that passed schema validation but fails a runtime check names the field, the expected shape and
-// a short preview of what arrived. Pi's validator keeps its own message for hard failures.
+// A value that is not the shape its field expects names the field, the expected shape and a short preview of
+// what arrived: the model gate reports one here, and Pi's argument validator keeps its own message for hard
+// failures.
 export function badShapeProblem(field: string, expected: string, value: unknown): string {
 	return `${field} must be ${expected}, got ${preview(JSON.stringify(value) ?? String(value))}`;
 }
@@ -381,6 +382,16 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 		// One lookup for the value, so the report and the projection cannot disagree about what is allowed.
 		const route = item.route === undefined ? undefined : ITEM_ROUTES.find(value => value === item.route);
 		if (item.route !== undefined && route === undefined) problems.push(`${at("route")} must be ${allowedValues(ITEM_ROUTES)}, got ${String(item.route)}`);
+		// Commit values are checked by type here rather than coerced later: String() turned a YAML integer,
+		// boolean, or flow sequence into text that passed the gate and only failed inside a git call. Absent
+		// and null stay allowed because writing-flow requires leaving commits empty on a new item, and a present
+		// non-string is reported as written, not dropped, the same rule as workspace and branch. No format
+		// pattern is applied, so nothing here depends on git; tools own these fields. Submissions has its own
+		// list rule above.
+		for (const [key, value] of Object.entries((item.commits as Record<string, unknown>) ?? {})) {
+			if (value === null || value === undefined || key === "submissions") continue;
+			if (typeof value !== "string") problems.push(badShapeProblem(at(`commits.${key}`), "a string", value));
+		}
 		items.push({
 			id: item.id,
 			status: (STATUSES.includes(item.status as ItemStatus) ? item.status : "todo") as ItemStatus,
@@ -398,11 +409,10 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 			limitations: list(item.limitations, at("limitations"), problems),
 			summary: typeof item.summary === "string" ? item.summary : "",
 			// A null or undefined commit is dropped, not kept: serializeLedger writes nothing for it, so a
-			// value parse kept would never come back through the round-trip.
+			// value parse kept would never come back through the round-trip. Every other value is kept exactly as
+			// written, which is what the check above reports against, so nothing here turns a shape into text.
 			commits: Object.fromEntries(
-				Object.entries((item.commits as Record<string, unknown>) ?? {})
-					.map(([key, value]) => [key, value === null || value === undefined ? undefined : key === "submissions" ? value : String(value)])
-					.filter(([, value]) => value !== undefined),
+				Object.entries((item.commits as Record<string, unknown>) ?? {}).filter(([, value]) => value !== null && value !== undefined),
 			) as LedgerItem["commits"],
 		});
 	}
