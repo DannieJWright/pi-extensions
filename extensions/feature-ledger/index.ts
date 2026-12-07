@@ -134,8 +134,17 @@ function requireArguments(params: Record<string, unknown>, required: string[], a
 	const missing = missingRequired(params, required);
 	if (missing.length) throw new Error(missing.map((field) => `${field}: missing`).join(", "));
 	for (const key of Object.keys(params)) if (!allowed.includes(key)) throw new Error(`${key}: not allowed for this action`);
+	// Every argument takes the shared emptiness rule, except `path`, which keeps its own branch: firstNonEmpty
+	// treats an empty string as absent, so an explicit empty path selects the documented resolution order
+	// (PI_LEDGER_PATH, then the first line of plan/ledger.path, then plan/ledger.yaml). For path check only
+	// that the value is a string; do not refuse an empty one.
 	for (const key of [...required, "path"]) {
-		if (params[key] !== undefined && (typeof params[key] !== "string" || (key !== "path" && !(params[key] as string).trim()))) throw new Error(`${key}: must be a non-empty string`);
+		if (params[key] === undefined) continue;
+		if (key === "path") {
+			if (typeof params[key] !== "string") throw new Error(`${key}: must be a non-empty string`);
+			continue;
+		}
+		if (blankValue(params[key])) throw new Error(`${key}: must be a non-empty string`);
 	}
 	if (params.empty_commit !== undefined && typeof params.empty_commit !== "boolean") throw new Error("empty_commit: must be a boolean");
 	if (params.limitations !== undefined) {

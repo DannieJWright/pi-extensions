@@ -826,11 +826,17 @@ test("a blank entry inside a list names its field and index", () => {
 			`features[0] (alpha): ${field}[1] must be a non-empty string`,
 		], field);
 	}
-	assert.deepEqual(checkLedger(itemLedger([]).replace("      files: { in: [], out: [] }", '      files: { in: [src/a.ts, " "], out: [] }')), [
+	// Both lists inside the mapping are reported, in the order the projection reads them.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      files: { in: [], out: [] }", '      files: { in: [src/a.ts, " "], out: [b.ts, " "] }')), [
 		'features[0] (alpha): files.in[1] must be a non-empty string',
+		'features[0] (alpha): files.out[1] must be a non-empty string',
 	]);
 	assert.deepEqual(checkLedger(itemLedger(["      validation_scripts:", "        - echo ok", '        - " "'])), [
 		"features[0] (alpha): validation_scripts[1] must be a non-empty string",
+	]);
+	// A list at the ledger level is reported against the root, not against an item.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("  branch: feature-x", '  validation_scripts:\n    - echo ok\n    - " "\n  branch: feature-x')), [
+		"ledger.validation_scripts[1] must be a non-empty string",
 	]);
 	// The same rule serves the review model, where each check is read on its own.
 	assert.deepEqual(checkLedger(itemLedger([
@@ -1655,6 +1661,15 @@ test("startWork, releaseClaim, startWork issues a different token and rejects th
 		const first = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		const staleToken = first.item.assignment!.claim_token;
 		const ledger = parseLedger(await readFile(path, "utf8")).ledger!;
+		// A blank value is refused by the same rule as a wrong one, so these messages name the requirement
+		// rather than the mismatch, and nothing is written while the claim is still held. The tool path catches
+		// blanks earlier, so the core guards are reached directly here.
+		const blankAgent = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "   " })).catch((error) => error as Error);
+		assert.match(blankAgent.message, /agent_id: must be a non-empty string/);
+		const blankMessage = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", claimToken: staleToken, commitMessage: "   ", summary: "Done.", limitations: [], logDir: dir })).catch((error) => error as Error);
+		assert.match(blankMessage.message, /commit_message and summary must be non-empty strings/);
+		const blankPair = await releaseClaim(ledger, path, "alpha", "", staleToken).catch((error) => error as Error);
+		assert.match(blankPair.message, /has no matching claim \(agent_id and claim_token required\)/);
 		await releaseClaim(ledger, path, "alpha", "worker", staleToken);
 		const second = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		assert.notEqual(second.item.assignment!.claim_token, staleToken);

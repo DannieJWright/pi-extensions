@@ -531,7 +531,7 @@ export function orchestrateNext(ledger: Ledger) {
 // Release changes nothing but the matching claim: exact item id, agent_id and claim_token, status unchanged.
 export async function releaseClaim(ledger: Ledger, path: string, id: string, agentId: string, claimToken: string): Promise<LedgerItem> {
 	const item = findItem(ledger, id, path);
-	if (!agentId?.trim() || !claimToken?.trim() || !item.assignment || item.assignment.agent_id !== agentId || item.assignment.claim_token !== claimToken) {
+	if (blankValue(agentId) || blankValue(claimToken) || !item.assignment || item.assignment.agent_id !== agentId || item.assignment.claim_token !== claimToken) {
 		throw new Error(`item ${id} has no matching claim (agent_id and claim_token required)`);
 	}
 	delete item.assignment;
@@ -700,7 +700,7 @@ export async function startWork(opts: ItemContext & { agentId: string; artifactD
 	latest_diff: DiffView | null;
 }> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (!opts.agentId?.trim()) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
 	if (item.status !== "todo" && item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker start requires todo or in-progress`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerStartEligibility(opts.ledger, item);
@@ -737,8 +737,8 @@ export async function submitWork(opts: ItemContext & {
 }): Promise<SubmitResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	if (item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker submit requires in-progress`);
-	if (!opts.agentId?.trim() || !opts.claimToken?.trim() || !item.assignment || item.assignment.role !== "worker" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching worker claim (agent_id and claim_token required)`);
-	if (!opts.commitMessage?.trim() || !opts.summary?.trim()) throw new Error("commit_message and summary must be non-empty strings");
+	if (blankValue(opts.agentId) || blankValue(opts.claimToken) || !item.assignment || item.assignment.role !== "worker" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching worker claim (agent_id and claim_token required)`);
+	if (blankValue(opts.commitMessage) || blankValue(opts.summary)) throw new Error("commit_message and summary must be non-empty strings");
 	if (opts.emptyCommit && (item.failed_reviews ?? 0) === 0) throw new Error("an empty commit is allowed only for a review-fix iteration");
 	requireWorkerBranch(opts, item);
 	if (!item.commits.start || !item.commits.expected) throw new Error(`item ${item.id} lacks the feature base or expected HEAD`);
@@ -825,7 +825,7 @@ export type NewFinding = Pick<Finding, "details" | "rationale" | "severity" | "r
 // A review claim uses the same workspace and diff context as a worker claim.
 export async function startReview(opts: ItemContext & { agentId: string; artifactDir?: string; newClaimToken?: () => string }): ReturnType<typeof startWork> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (!opts.agentId?.trim()) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer start requires review`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerBranch(opts, item);
@@ -896,19 +896,19 @@ export async function submitReview(opts: ItemContext & {
 }): Promise<{ status: ItemStatus; failed_reviews: number; open_findings: Finding[]; ledger_commit: string | null; ledger_commit_note: string }> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer submit requires review`);
-	if (!opts.agentId?.trim() || !opts.claimToken?.trim() || !item.assignment || item.assignment.role !== "reviewer" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching reviewer claim (agent_id and claim_token required)`);
+	if (blankValue(opts.agentId) || blankValue(opts.claimToken) || !item.assignment || item.assignment.role !== "reviewer" || item.assignment.agent_id !== opts.agentId || item.assignment.claim_token !== opts.claimToken) throw new Error(`item ${item.id} has no matching reviewer claim (agent_id and claim_token required)`);
 	// The supplied message is used unchanged so the project's commit conventions apply. Checked here,
 	// before the first Git call, so a rejected submission does not inspect or write the repository.
-	if (!opts.commitMessage?.trim()) throw new Error("commit_message must be a non-empty string");
+	if (blankValue(opts.commitMessage)) throw new Error("commit_message must be a non-empty string");
 	requireWorkerBranch(opts, item);
-	if (!Array.isArray(opts.closeFindings) || opts.closeFindings.some((id) => typeof id !== "string" || !id.trim())) throw new Error(badShapeProblem("close_findings", "a list of non-empty IDs", opts.closeFindings));
+	if (!Array.isArray(opts.closeFindings) || opts.closeFindings.some((id) => blankValue(id))) throw new Error(badShapeProblem("close_findings", "a list of non-empty IDs", opts.closeFindings));
 	if (new Set(opts.closeFindings).size !== opts.closeFindings.length) throw new Error("close_findings contains duplicate IDs");
 	const findings = item.findings ?? [];
 	for (const id of opts.closeFindings) if (!findings.some((finding) => finding.id === id)) throw new Error(`unknown finding ID ${id}`);
 	if (!Array.isArray(opts.newFindings)) throw new Error(badShapeProblem("new_findings", "a list of finding objects", opts.newFindings));
 	for (const [index, finding] of opts.newFindings.entries()) {
-		if (!isRecord(finding) || Object.keys(finding).some((key) => !["details", "rationale", "severity", "required_checks"].includes(key)) || typeof finding.details !== "string" || !finding.details.trim() || typeof finding.rationale !== "string" || !finding.rationale.trim() || !FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) throw new Error(badShapeProblem(`new_findings[${index}]`, `an object with non-empty details and rationale, severity ${FINDING_SEVERITIES.join(", ")} and a required_checks list`, finding));
-		if (!Array.isArray(finding.required_checks) || finding.required_checks.some((check: unknown) => typeof check !== "string" || !check.trim())) throw new Error(badShapeProblem(`new_findings[${index}].required_checks`, "a list of non-empty strings", finding.required_checks));
+		if (!isRecord(finding) || Object.keys(finding).some((key) => !["details", "rationale", "severity", "required_checks"].includes(key)) || blankValue(finding.details) || blankValue(finding.rationale) || !FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) throw new Error(badShapeProblem(`new_findings[${index}]`, `an object with non-empty details and rationale, severity ${FINDING_SEVERITIES.join(", ")} and a required_checks list`, finding));
+		if (!Array.isArray(finding.required_checks) || finding.required_checks.some((check: unknown) => blankValue(check))) throw new Error(badShapeProblem(`new_findings[${index}].required_checks`, "a list of non-empty strings", finding.required_checks));
 	}
 	const iteration = item.failed_reviews ?? 0;
 	const ids = new Set(findings.map((finding) => finding.id));
