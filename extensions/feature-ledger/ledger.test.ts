@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compile } from "@earendil-works/pi-schema";
 import { addablePaths, badValueProblem, checkLedger, ensureParent, isAddableEntry, isAddableStatus, isInside, missingInputWarning, missingPlanProblem, missingWorkspaceProblem, generateClaimToken, nextFindingId, orchestrateList, orchestrateNext, outsideRepoProblem, parseLedger, parsePorcelain, planReference, problemTarget, prefixFromRoot, resolveLedgerPath, resolveRepoRoot, resolveWorkspace, serializeLedger, releaseClaim, startReview, startWork, submitReview, submitWork } from "./ledger.ts";
 import { effectiveReviewConfig, type Finding } from "./ledger.ts";
 import featureLedger from "./index.ts";
@@ -802,6 +803,76 @@ test("a bullet that parses as a mapping is reported as a problem line", () => {
 	const { ledger } = parseLedger(mapping);
 	assert.deepEqual(orchestrateList(ledger!).items[0].id, "alpha");
 	assert.equal(orchestrateNext(ledger!).next!.id, "alpha");
+});
+
+test("a blank entry inside a list names its field and index", () => {
+	// An absent value or an empty list stays accepted because an author may leave these fields empty on a
+	// new item. A blank entry inside one is reported with its position, so a stray bullet cannot reach a
+	// reader as nothing.
+	for (const field of ["acceptance_criteria", "constraints", "tests", "limitations"]) {
+		assert.deepEqual(checkLedger(itemLedger([]).replace(`      ${field}: [],`, `      ${field}: [ok, " "]`)), [
+			`features[0] (alpha): ${field}[1] must be a non-empty string`,
+		], field);
+	}
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      files: { in: [], out: [] }", '      files: { in: [src/a.ts, " "], out: [] }')), [
+		'features[0] (alpha): files.in[1] must be a non-empty string',
+	]);
+	assert.deepEqual(checkLedger(itemLedger(["      validation_scripts:", "        - echo ok", '        - " "'])), [
+		"features[0] (alpha): validation_scripts[1] must be a non-empty string",
+	]);
+	// The same rule serves the review model, where each check is read on its own.
+	assert.deepEqual(checkLedger(itemLedger([
+		"      findings:", "        - id: finding-1", "          status: open", "          details: Detail", "          rationale: Reason",
+		"          severity: minor", "          first_found_iteration: 0", '          required_checks: [ok, " "]',
+	]).replace("status: todo", "status: in-progress")), [
+		"features[0] (alpha): findings[0].required_checks[1] must be a non-empty string",
+	]);
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      commits: {}", "      commits: {submissions: ['abc', ' ']}")), [
+		"features[0] (alpha): commits.submissions[1] must be a non-empty string",
+	]);
+	// Only genuinely valid input is accepted here.
+	assert.deepEqual(checkLedger(itemLedger([]).replace("      limitations: [],", "      limitations:\n        - No focus ring.")), []);
+});
+
+test("a whitespace-only id produces a problem through both paths", async () => {
+	// The model gate reports a blank id like a missing one and reads nothing further from the item.
+	const text = itemLedger([]).replace("- id: alpha", '- id: "   "');
+	assert.deepEqual(checkLedger(text), ["features[0]: missing id"]);
+	// Pi's argument validator counts characters only, so a schema minLength accepts " " and cannot decide
+	// emptiness; the tool's own check does. This proves the runtime check is the stricter one.
+	const api = createFakeApi();
+	featureLedger(api);
+	assert.ok(compile(api.tools.ledger_get_feature.parameters).check({ id: "   " }), "the schema accepts a whitespace-only id");
+	const { dir, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		const result = await invoke(api.tools.ledger_get_feature, { id: "   ", path }, createFakeContext(dir));
+		assert.ok(result.isError);
+		assert.equal(result.content[0].text, "ledger_get_feature: id: must be a non-empty string");
+	} finally { await cleanup(); }
+});
+
+test("an empty limitations list is accepted while a blank entry inside it is refused by the tool", async () => {
+	// Presence alone is not a problem: a new item leaves these fields empty.
+	assert.deepEqual(checkLedger(itemLedger([])), []);
+	const api = createFakeApi();
+	featureLedger(api);
+	const example = { action: "submit", id: "alpha", agent_id: "worker", claim_token: "t", commit_message: "m", summary: "s" };
+	// The added guard rejects an empty entry but still accepts a whitespace-only one, which is why the
+	// shared rule decides at call time.
+	const schema = compile(api.tools.ledger_work.parameters);
+	assert.ok(!schema.check({ ...example, limitations: [""] }));
+	assert.ok(schema.check({ ...example, limitations: [" "] }));
+	const { dir, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		const ctx = createFakeContext(dir);
+		const started = JSON.parse((await invoke(api.tools.ledger_work, { action: "start", id: "alpha", agent_id: "worker", path }, ctx)).content[0].text);
+		const args = { ...example, claim_token: started.item.assignment.claim_token, commit_message: "feat: alpha", summary: "Done.", path };
+		const before = await readFile(path, "utf8");
+		const refused = await invoke(api.tools.ledger_work, { ...args, limitations: [" "] }, ctx);
+		assert.ok(refused.isError);
+		assert.equal(refused.content[0].text, "ledger_work: limitations[0]: must be a non-empty string");
+		assert.equal(await readFile(path, "utf8"), before, "a refused submission wrote nothing");
+	} finally { await cleanup(); }
 });
 
 test("the default target is plan/ledger.yaml in the session root", async () => {

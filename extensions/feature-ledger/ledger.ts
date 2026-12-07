@@ -178,6 +178,15 @@ export function allowedValues(values: readonly string[]): string {
 	return values.join(", ");
 }
 
+// One emptiness rule serves the model gate: a value required non-empty is refused when it is not a string
+// or is blank in whole or part. Presence stays optional for what an author leaves empty on a new item
+// (goal, summary, limitations), so an absent value or an empty list is accepted while a blank entry inside
+// a list is reported naming its field and index. Pi's argument validator counts characters only, so a
+// schema minLength is a coarse guard and this rule decides.
+export function blankValue(value: unknown): boolean {
+	return typeof value !== "string" || value.trim() === "";
+}
+
 // A field that must be a plain value is shown as it was written, so a flow sequence such as
 // [sub-repo-1] reads as a list and not as its joined text.
 export function badValueProblem(at: string, value: unknown): string {
@@ -290,7 +299,7 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 			else {
 				const assignment = raw.assignment;
 				for (const key of ["id", "agent_id", "claim_token"]) {
-					if (typeof assignment[key] !== "string" || assignment[key].trim() === "") problems.push(`${at(`assignment.${key}`)} must be a non-empty string`);
+					if (blankValue(assignment[key])) problems.push(`${at(`assignment.${key}`)} must be a non-empty string`);
 				}
 				if (!ASSIGNMENT_ROLES.includes(assignment.role as Assignment["role"])) problems.push(`${at("assignment.role")} must be ${allowedValues(ASSIGNMENT_ROLES)}`);
 				else {
@@ -308,9 +317,9 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 					const location = `findings[${i}]`;
 					if (!isRecord(finding)) { problems.push(`${at(location)} must be a mapping`); continue; }
 					for (const key of ["id", "details", "rationale"]) {
-						if (typeof finding[key] !== "string" || finding[key].trim() === "") problems.push(`${at(`${location}.${key}`)} must be a non-empty string`);
+						if (blankValue(finding[key])) problems.push(`${at(`${location}.${key}`)} must be a non-empty string`);
 					}
-					if (typeof finding.id === "string" && finding.id !== "") {
+					if (!blankValue(finding.id)) {
 						if (ids.has(finding.id)) problems.push(`${at(`${location}.id`)} is a duplicate`);
 						ids.add(finding.id);
 					}
@@ -318,12 +327,16 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 					if (!FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) problems.push(`${at(`${location}.severity`)} must be ${allowedValues(FINDING_SEVERITIES)}`);
 					if (!nonnegativeInteger(finding.first_found_iteration)) problems.push(`${at(`${location}.first_found_iteration`)} must be a nonnegative integer`);
 					else if (finding.first_found_iteration > iteration) problems.push(`${at(`${location}.first_found_iteration`)} exceeds failed_reviews`);
-					if (!Array.isArray(finding.required_checks) || finding.required_checks.some((check: unknown) => typeof check !== "string" || check.trim() === "")) problems.push(`${at(`${location}.required_checks`)} must be a list of non-empty strings`);
+					if (!Array.isArray(finding.required_checks)) problems.push(`${at(`${location}.required_checks`)} must be a list of non-empty strings`);
+					else for (const [i, check] of finding.required_checks.entries()) if (blankValue(check)) problems.push(`${at(`${location}.required_checks[${i}]`)} must be a non-empty string`);
 					if (raw.status === "done" && finding.status === "open") problems.push(`${at(location)} cannot be open when done`);
 				}
 			}
 		}
-		if (isRecord(raw.commits) && "submissions" in raw.commits && (!Array.isArray(raw.commits.submissions) || raw.commits.submissions.some((commit: unknown) => typeof commit !== "string" || commit.trim() === ""))) problems.push(`${at("commits.submissions")} must be a list of non-empty strings`);
+		if (isRecord(raw.commits) && "submissions" in raw.commits) {
+			if (!Array.isArray(raw.commits.submissions)) problems.push(`${at("commits.submissions")} must be a list of non-empty strings`);
+			else for (const [i, commit] of raw.commits.submissions.entries()) if (blankValue(commit)) problems.push(`${at(`commits.submissions[${i}]`)} must be a non-empty string`);
+		}
 	}
 }
 
@@ -341,17 +354,17 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 	for (const [n, feature] of features.entries()) {
 		if (!feature || typeof feature !== "object" || Array.isArray(feature)) { problems.push(`features[${n}] is not an item`); continue; }
 		const item = feature as Record<string, unknown>;
-		if (typeof item.id !== "string" || item.id === "") { problems.push(`features[${n}]: missing id`); continue; }
+		if (blankValue(item.id)) { problems.push(`features[${n}]: missing id`); continue; }
 		// One index per parsed item, so indexes[i] is the file position of features[i].
 		// An item skipped here is not in the parsed list, so it must not be in indexes.
 		indexes.push(n);
 		if (!STATUSES.includes(item.status as ItemStatus)) problems.push(`features[${n}] (${item.id}): status must be ${allowedValues(STATUSES)}, got ${String(item.status)}`);
-		if (typeof item.short_goal !== "string" || item.short_goal === "") problems.push(`features[${n}] (${item.id}): missing short_goal`);
+		if (blankValue(item.short_goal)) problems.push(`features[${n}] (${item.id}): missing short_goal`);
 		const at = (field: string) => problemTarget(n, item.id, field);
 		// A workspace or branch that is not a plain value is reported, not dropped: a typo would otherwise
 		// make the item fall back to the session root with no problem line.
-		if (item.workspace !== undefined && (typeof item.workspace !== "string" || item.workspace === "")) problems.push(badValueProblem(at("workspace"), item.workspace));
-		if (item.branch !== undefined && (typeof item.branch !== "string" || item.branch === "")) problems.push(badValueProblem(at("branch"), item.branch));
+		if (item.workspace !== undefined && blankValue(item.workspace)) problems.push(badValueProblem(at("workspace"), item.workspace));
+		if (item.branch !== undefined && blankValue(item.branch)) problems.push(badValueProblem(at("branch"), item.branch));
 		// One lookup for the value, so the report and the projection cannot disagree about what is allowed.
 		const route = item.route === undefined ? undefined : ITEM_ROUTES.find(value => value === item.route);
 		if (item.route !== undefined && route === undefined) problems.push(`${at("route")} must be ${allowedValues(ITEM_ROUTES)}, got ${String(item.route)}`);
@@ -360,8 +373,8 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 			status: (STATUSES.includes(item.status as ItemStatus) ? item.status : "todo") as ItemStatus,
 			goal: typeof item.goal === "string" ? item.goal : "",
 			short_goal: typeof item.short_goal === "string" ? item.short_goal : "",
-			...(typeof item.workspace === "string" && item.workspace !== "" ? { workspace: item.workspace } : {}),
-			...(typeof item.branch === "string" && item.branch !== "" ? { branch: item.branch } : {}),
+			...(!blankValue(item.workspace) ? { workspace: item.workspace as string } : {}),
+			...(!blankValue(item.branch) ? { branch: item.branch as string } : {}),
 			...(route !== undefined ? { route } : {}),
 			...Object.fromEntries(["review", "max_failed_reviews", "failed_reviews", "assignment", "findings"].filter((key) => key in item).map((key) => [key, item[key]])),
 			acceptance_criteria: list(item.acceptance_criteria, at("acceptance_criteria"), problems),
@@ -394,10 +407,15 @@ export function parseLedger(text: string): { ledger: Ledger | null; problems: st
 	};
 }
 
+// An absent value or an empty list is accepted here: a new item may leave these lists empty. A blank entry
+// inside one is reported naming its field and index through the same rule as everywhere else.
 function list(value: unknown, field: string, problems: string[]): string[] {
 	if (!Array.isArray(value)) return [];
 	return value.map((entry, index) => {
-		if (typeof entry === "string") return entry;
+		if (typeof entry === "string") {
+			if (blankValue(entry)) problems.push(`${field}[${index}] must be a non-empty string`);
+			return entry;
+		}
 		// A bullet such as "- Read-only: the tool never writes the ledger." parses as a mapping,
 		// so it reaches a reader as [object Object]. Writers must quote such a line.
 		problems.push(`${field}[${index}] is not a string (a bullet that starts with "key: value" reads as a mapping)`);

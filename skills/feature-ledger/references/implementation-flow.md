@@ -18,6 +18,8 @@ Both starts return the full item, effective config, pending findings, workspace,
 
 One shared gate serves every action: resolve the path, read once, run the model check (`checkParsed`). Every tool calls it before doing any work, reads included, so problem lines match for the same file across tools and the CLI. Invariant checking lives in the model module only, reached through that gate; no tool or write step checks again at write time, and effective configuration is resolved without re-validating what the gate already accepted. A refusal happens before anything is matched or written, so a live claim survives a refused file.
 
+Emptiness is decided once, in the model module. A blank value is a problem wherever the model reads one: `id`, `short_goal`, `required_checks` entries and the tool argument fields name the field and its position, such as `features[0] (alpha): tests[1] must be a non-empty string`. Presence itself stays optional for `goal`, `summary` and `limitations` - an absent value or an empty list is accepted, because an author may leave them empty on a new item, while a blank entry inside one is refused. Pi's argument validator counts characters only, so a schema `minLength` accepts `" "`: the schema is a coarse guard and this shared rule decides.
+
 ## Work order
 
 1. If assigned an ID, use it; otherwise select with `ledger_orchestrate` action `next` and do not claim a `review` item as a worker. If nothing is selectable, list and report complete, in-flight, capped or blocked state. For direct work choose a nonempty `agent_id` and call `ledger_work` start; keep its token for submission and recovery. Do not select another item once assigned.

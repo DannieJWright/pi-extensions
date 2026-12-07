@@ -10,7 +10,7 @@ import { join, isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { normalizeJsonEncoded } from "../../lib/args.ts";
-import { allowedValues, badShapeProblem, checkParsed, effectiveReviewConfig, FINDING_SEVERITIES, findItem, orchestrateList, orchestrateNext, releaseClaim, missingInputWarning, missingPlanProblem, missingWorkspaceProblem, outsideRepoProblem, parseLedger, problemTarget, planReference, resolveLedgerPath, resolveRepoRoot, resolveWorkspace, startWork, submitWork, startReview, submitReview, type Exec, type ExecResult, type ItemContext, type Ledger, type LedgerItem } from "./ledger.ts";
+import { allowedValues, badShapeProblem, blankValue, checkParsed, effectiveReviewConfig, FINDING_SEVERITIES, findItem, orchestrateList, orchestrateNext, releaseClaim, missingInputWarning, missingPlanProblem, missingWorkspaceProblem, outsideRepoProblem, parseLedger, problemTarget, planReference, resolveLedgerPath, resolveRepoRoot, resolveWorkspace, startWork, submitWork, startReview, submitReview, type Exec, type ExecResult, type ItemContext, type Ledger, type LedgerItem } from "./ledger.ts";
 
 // The same path argument on every tool. It is never required: without it the path comes
 // from the resolution order.
@@ -55,7 +55,7 @@ const WORK_PARAMS = {
 		},
 		{
 			type: "object",
-			properties: { action: { const: WORK_SUBMIT }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, claim_token: { type: "string", minLength: 1 }, commit_message: { type: "string", minLength: 1 }, summary: { type: "string", minLength: 1 }, limitations: { type: "array", items: { type: "string" } }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
+			properties: { action: { const: WORK_SUBMIT }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, claim_token: { type: "string", minLength: 1 }, commit_message: { type: "string", minLength: 1 }, summary: { type: "string", minLength: 1 }, limitations: { type: "array", items: { type: "string", minLength: 1 } }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
 			required: ["action", "id", "agent_id", "claim_token", "commit_message", "summary"], additionalProperties: false,
 		},
 	],
@@ -138,7 +138,10 @@ function requireArguments(params: Record<string, unknown>, required: string[], a
 		if (params[key] !== undefined && (typeof params[key] !== "string" || (key !== "path" && !(params[key] as string).trim()))) throw new Error(`${key}: must be a non-empty string`);
 	}
 	if (params.empty_commit !== undefined && typeof params.empty_commit !== "boolean") throw new Error("empty_commit: must be a boolean");
-	if (params.limitations !== undefined && (!Array.isArray(params.limitations) || params.limitations.some((value) => typeof value !== "string"))) throw new Error(badShapeProblem("limitations", "a list of strings", params.limitations));
+	if (params.limitations !== undefined) {
+		if (!Array.isArray(params.limitations)) throw new Error(badShapeProblem("limitations", "a list of strings", params.limitations));
+		for (const [i, value] of params.limitations.entries()) if (blankValue(value)) throw new Error(`limitations[${i}]: must be a non-empty string`);
+	}
 }
 
 export default function featureLedger(pi: ExtensionAPI): void {
