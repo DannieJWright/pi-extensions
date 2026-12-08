@@ -3,7 +3,9 @@ set positional-arguments
 # Repo root. Resolves correctly when run from this repo, or when imported from the ~/.pi/justfile wrapper.
 REPO := justfile_directory()
 
+# List all recipes and their groups. Running `just` with no recipe runs this one.
 [default]
+[group('meta')]
 _list-recipes:
     just --list
 
