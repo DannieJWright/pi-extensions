@@ -75,7 +75,9 @@ test:
 
     echo
     echo "summary:"
-    for line in ${summary[@]+"${summary[@]}"}; do echo "${line}"; done
+    if [ ${#summary[@]} -gt 0 ]; then
+        for line in "${summary[@]}"; do echo "${line}"; done
+    fi
 
     exit "${overall}"
 
@@ -130,10 +132,14 @@ cwd-guard action="test" *args="":
 
     case "${action}" in
         test)
-            node --test "${ext_dir}/rules.test.ts" "${ext_dir}/index.test.ts" ${extra[@]+"${extra[@]}"}
+            cmd=(node --test "${ext_dir}/rules.test.ts" "${ext_dir}/index.test.ts")
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         probe)
-            node --test "${ext_dir}/probe.integration.test.ts" ${extra[@]+"${extra[@]}"}
+            cmd=(node --test "${ext_dir}/probe.integration.test.ts")
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         probe-jiti)
             # Same contract as runtime: Pi loads extensions through jiti, so the probe must use its loader.
@@ -147,7 +153,9 @@ cwd-guard action="test" *args="":
                 echo "cannot resolve jiti's ESM register hook from this project or Pi's installed copy" >&2
                 exit 2
             fi
-            node --import "file://${hook}" --test "${ext_dir}/probe.integration.test.ts" ${extra[@]+"${extra[@]}"}
+            cmd=(node --import "file://${hook}" --test "${ext_dir}/probe.integration.test.ts")
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         *)
             echo "unknown action: ${action}" >&2
@@ -177,18 +185,25 @@ perm action="gen" force="false" *args="":
 
     case "${action}" in
         gen)
-            force_flag=""
-            if [ "${force}" = "true" ]; then force_flag="--force"; fi
-            node "${gen_dir}/generate.ts" gen ${force_flag} ${extra[@]+"${extra[@]}"}
+            cmd=(node "${gen_dir}/generate.ts" gen)
+            if [ "${force}" = "true" ]; then cmd+=("--force"); fi
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         check)
-            node "${gen_dir}/generate.ts" check ${extra[@]+"${extra[@]}"}
+            cmd=(node "${gen_dir}/generate.ts" check)
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         migrate)
-            node "${gen_dir}/generate.ts" migrate ${extra[@]+"${extra[@]}"}
+            cmd=(node "${gen_dir}/generate.ts" migrate)
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         test)
-            node --test "${gen_dir}"/*.test.ts "{{ REPO }}/lib/settings-lock.test.ts" ${extra[@]+"${extra[@]}"}
+            cmd=(node --test "${gen_dir}"/*.test.ts "{{ REPO }}/lib/settings-lock.test.ts")
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         *)
             echo "unknown action: ${action}" >&2
@@ -215,10 +230,14 @@ provider-rules action="check" *args="":
 
     case "${action}" in
         check)
-            node "${ext_dir}/check.ts" ${extra[@]+"${extra[@]}"}
+            cmd=(node "${ext_dir}/check.ts")
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         test)
-            node --test "${ext_dir}"/*.test.ts ${extra[@]+"${extra[@]}"}
+            cmd=(node --test "${ext_dir}"/*.test.ts)
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         *)
             echo "unknown action: ${action}" >&2
@@ -245,10 +264,14 @@ feature-ledger action="check" *args="":
 
     case "${action}" in
         check)
-            node "${ext_dir}/check.ts" ${extra[@]+"${extra[@]}"}
+            cmd=(node "${ext_dir}/check.ts")
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         test)
-            node --test "${ext_dir}"/*.test.ts ${extra[@]+"${extra[@]}"}
+            cmd=(node --test "${ext_dir}"/*.test.ts)
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         *)
             echo "unknown action: ${action}" >&2
@@ -268,7 +291,9 @@ ui-capture *args="":
         if [ -n "${arg}" ]; then extra+=("${arg}"); fi
     done
 
-    node --test "{{ REPO }}/extensions/ui-capture/"*.test.ts ${extra[@]+"${extra[@]}"}
+    cmd=(node --test "{{ REPO }}/extensions/ui-capture/"*.test.ts)
+    if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+    if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
 
 # Run the skill script tests. Use --skill <name> to limit the run to one skill. Pass Node options after `--` (for example `just skills -- --test-name-pattern=flow`).
 [arg('skill', long='skill', value='', help='Specify --skill <name> to limit the run to one skill')]
