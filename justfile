@@ -62,15 +62,15 @@ test:
     run_group "perm sample test" node --test "${gen_dir}/sample-integration.test.ts"
     run_group "subagent config test" node --test "{{ REPO }}/extensions/permission-mode-generator/config.test.ts"
     run_group "shared args test" node --test "{{ REPO }}/lib/args.test.ts"
-    run_group "just-tools test" just -f "${justfile}" just-tools test
-    run_group "git-tools test" just -f "${justfile}" git-tools test
+    run_group "just-tools test" just -f "${justfile}" just-tools
+    run_group "git-tools test" just -f "${justfile}" git-tools
     run_group "cwd-guard test" just -f "${justfile}" cwd-guard test
     run_group "provider-rules check" node "{{ REPO }}/extensions/provider-rules/check.ts" --config "${fixture_dir}/provider-rules.example.jsonc"
     run_group "provider-rules test" just -f "${justfile}" provider-rules test
     run_group "feature-ledger check" just -f "${justfile}" feature-ledger check
     run_group "feature-ledger test" just -f "${justfile}" feature-ledger test
-    run_group "ui-capture test" just -f "${justfile}" ui-capture test
-    run_group "skills test" just -f "${justfile}" skills test
+    run_group "ui-capture test" just -f "${justfile}" ui-capture
+    run_group "skills test" just -f "${justfile}" skills
     run_group "suite isolation" node --test "{{ REPO }}/tests/suite-isolation.test.ts"
 
     echo
@@ -79,53 +79,37 @@ test:
 
     exit "${overall}"
 
-# Run the just-tools and permission-mode generator tests. Pass Node options after `--` (for example `just just-tools test -- --test-name-pattern=grep`).
-[arg('action', pattern='test', help='test')]
+# Run the just-tools tests plus the permission-mode merge and generate tests. Pass Node options after `--` (for example `just just-tools -- --test-name-pattern=grep`).
 [group('test')]
-just-tools action="test" *args="":
+just-tools *args="":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    action="$1"
-    shift; # Shift for `action`
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
         if [ -n "${arg}" ]; then extra+=("${arg}"); fi
     done
 
-    case "${action}" in
-        test)
-            node --test "{{ REPO }}/extensions/just-tools/just-tools.test.ts" "{{ REPO }}/extensions/just-tools/execution.test.ts" "{{ REPO }}/extensions/permission-mode-generator/merge.test.ts" "{{ REPO }}/extensions/permission-mode-generator/generate.test.ts" ${extra[@]+"${extra[@]}"}
-            ;;
-        *)
-            echo "unknown action: ${action}" >&2
-            exit 2
-            ;;
-    esac
+    cmd=(node --test "{{ REPO }}/extensions/just-tools/just-tools.test.ts" "{{ REPO }}/extensions/just-tools/execution.test.ts" "{{ REPO }}/extensions/permission-mode-generator/merge.test.ts" "{{ REPO }}/extensions/permission-mode-generator/generate.test.ts")
+    if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+    if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
 
-# Run the Git inspection tool tests. Pass Node options after `--` (for example `just git-tools test -- --test-name-pattern=diff`).
-[arg('action', pattern='test', help='test')]
+# Run the Git inspection tool tests. Pass Node options after `--` (for example `just git-tools -- --test-name-pattern=diff`).
 [group('test')]
-git-tools action="test" *args="":
+git-tools *args="":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    action="$1"
-    shift; # Shift for `action`
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
         if [ -n "${arg}" ]; then extra+=("${arg}"); fi
     done
 
-    case "${action}" in
-        test)
-            node --test "{{ REPO }}/extensions/git-tools/git-tools.test.ts" "{{ REPO }}/extensions/git-tools/runtime.integration.test.ts" ${extra[@]+"${extra[@]}"}
-            ;;
-        *)
-            echo "unknown action: ${action}" >&2
-            exit 2
-            ;;
-    esac
+    cmd=(node --test "{{ REPO }}/extensions/git-tools/git-tools.test.ts" "{{ REPO }}/extensions/git-tools/runtime.integration.test.ts")
+    if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+    if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
 
 # Test the cwd-guard extension. Actions: test, probe, or probe-jiti. All probe actions run the manual integration probe against a package root. PI_CWD_GUARD_PERMISSION_MODES_ROOT is optional for the guard but required for probe. Use probe-jiti, which loads through Pi's own loader (jiti's ESM register hook); plain probe needs a source checkout with its dependencies installed. See extensions/cwd-guard/README.md for the resolution order and the loader requirement. Pass Node options after `--` (for example `just cwd-guard test -- --test-name-pattern=resolveMode`).
 [arg('action', pattern='test|probe|probe-jiti', help='test, probe, or probe-jiti')]
@@ -272,34 +256,28 @@ feature-ledger action="check" *args="":
             ;;
     esac
 
-# Run deterministic UI capture core tests.
-[arg('action', pattern='test', help='test')]
+# Run deterministic UI capture core tests. Pass Node options after `--` (for example `just ui-capture -- --test-name-pattern=capture`).
 [group('test')]
-ui-capture action="test" *args="":
+ui-capture *args="":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    shift; # Shift for `action`
-
-    # `just` passes an empty default for *args, so drop empty entries before forwarding them.
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
         if [ -n "${arg}" ]; then extra+=("${arg}"); fi
     done
 
     node --test "{{ REPO }}/extensions/ui-capture/"*.test.ts ${extra[@]+"${extra[@]}"}
 
-# Run the skill script tests. Actions: test. Use --skill <name> to limit the run to one skill. Pass Node options after `--` (for example `just skills test -- --test-name-pattern=flow`).
-[arg('action', pattern='test', help='test')]
+# Run the skill script tests. Use --skill <name> to limit the run to one skill. Pass Node options after `--` (for example `just skills -- --test-name-pattern=flow`).
 [arg('skill', long='skill', value='', help='Specify --skill <name> to limit the run to one skill')]
 [group('test')]
-skills action="test" skill="" *args="":
+skills skill="" *args="":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    action="$1"
-    skill="$2"
-    shift; # Shift for `action`
+    skill="$1"
     shift; # Shift for `skill`
 
     # `just` passes an empty default for *args, so drop empty entries before forwarding them.
@@ -308,18 +286,13 @@ skills action="test" skill="" *args="":
         if [ -n "${arg}" ]; then extra+=("${arg}"); fi
     done
 
-    case "${action}" in
-        test)
-            files=()
-            for f in $(find "{{ REPO }}/skills${skill:+/${skill}}" -name '*.test.mjs'); do files+=("${f}"); done
-            if [ ${#files[@]} -eq 0 ]; then
-                echo "no skill test files found${skill:+ in skills/${skill}}" >&2
-                exit 1
-            fi
-            node --test ${files[@]+"${files[@]}"} ${extra[@]+"${extra[@]}"}
-            ;;
-        *)
-            echo "unknown action: ${action}" >&2
-            exit 2
-            ;;
-    esac
+    files=()
+    for f in $(find "{{ REPO }}/skills${skill:+/${skill}}" -name '*.test.mjs'); do files+=("${f}"); done
+    if [ ${#files[@]} -eq 0 ]; then
+        echo "no skill test files found${skill:+ in skills/${skill}}" >&2
+        exit 1
+    fi
+    cmd=(node --test)
+    if [ ${#files[@]} -gt 0 ]; then cmd+=("${files[@]}"); fi
+    if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+    if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi

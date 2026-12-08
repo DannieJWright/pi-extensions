@@ -53,3 +53,8 @@ reports problems for the same content.
   that passed the gate and failed later inside a git call. Effect on an existing ledger: a hand-written
   numeric, boolean, or list-shaped commit value now fails every call naming the field, instead of reaching
   git as coerced text.
+
+- **A recipe with exactly one action now takes no `action` argument**, so its call form changes:
+  `just just-tools test` becomes `just just-tools`, and the same for `git-tools`, `ui-capture`, and
+  `skills`. A recipe serving several actions keeps its validated action argument and its existing call
+  form. Pass-through arguments after `--` reach the guarded command as before.
