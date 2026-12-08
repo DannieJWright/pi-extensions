@@ -7,6 +7,14 @@ of that behaviour: consumers match these lines against their own parsing, so the
 
 ## [Unreleased]
 
+### Added
+
+- The `justfile-recipes` skill. It states the recipe style used in this repository: one recipe
+  per group of related operations with a validated action argument, long-option flags with
+  defaults, pass-through arguments after `--`, groups with one-line doc comments, and a default
+  recipe that lists all recipes. A full worked recipe sits in
+  `skills/justfile-recipes/resources/example-justfile.md`.
+
 ### Changed
 
 Behaviour changes to the feature-ledger validation gate. One shared gate serves every action and runs
