@@ -90,7 +90,7 @@ just-tools *args="":
     # Drop the empty entry just supplies for an empty variadic default, and any literal --.
     forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     cmd=(node --test "{{ REPO }}/extensions/just-tools/just-tools.test.ts" "{{ REPO }}/extensions/just-tools/execution.test.ts" "{{ REPO }}/extensions/permission-mode-generator/merge.test.ts" "{{ REPO }}/extensions/permission-mode-generator/generate.test.ts")
@@ -106,7 +106,7 @@ git-tools *args="":
     # Drop the empty entry just supplies for an empty variadic default, and any literal --.
     forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     cmd=(node --test "{{ REPO }}/extensions/git-tools/git-tools.test.ts" "{{ REPO }}/extensions/git-tools/runtime.integration.test.ts")
@@ -124,10 +124,10 @@ cwd-guard action="test" *args="":
     action="$1"
     shift; # Shift for `action`
 
-    # `just` passes an empty default for *args, so drop empty entries before forwarding them.
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     case "${action}" in
@@ -177,10 +177,10 @@ perm action="gen" force="false" *args="":
     shift; # Shift for `action`
     shift; # Shift for `force`
 
-    # `just` passes an empty default for *args, so drop empty entries before forwarding them.
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     case "${action}" in
@@ -222,10 +222,10 @@ provider-rules action="check" *args="":
     action="$1"
     shift; # Shift for `action`
 
-    # `just` passes an empty default for *args, so drop empty entries before forwarding them.
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     case "${action}" in
@@ -256,10 +256,10 @@ feature-ledger action="check" *args="":
     action="$1"
     shift; # Shift for `action`
 
-    # `just` passes an empty default for *args, so drop empty entries before forwarding them.
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     case "${action}" in
@@ -288,7 +288,7 @@ ui-capture *args="":
     # Drop the empty entry just supplies for an empty variadic default, and any literal --.
     forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     cmd=(node --test "{{ REPO }}/extensions/ui-capture/"*.test.ts)
@@ -305,10 +305,10 @@ skills skill="" *args="":
     skill="$1"
     shift; # Shift for `skill`
 
-    # `just` passes an empty default for *args, so drop empty entries before forwarding them.
-    extra=()
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then extra+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     files=()
