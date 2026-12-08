@@ -42,9 +42,9 @@ Files are private to the Pi user and remain until removed or cleaned by the oper
 ## Tests
 
 ```sh
-just just-tools test
+just just-tools
 # Pass Node test options after --:
-just just-tools test -- --test-name-pattern=grep
+just just-tools -- --test-name-pattern=grep
 ```
 
 The recipe runs the just-tools tests and the permission-mode merge tests. They use temporary justfiles, require `just` on `PATH`, and use the current installed Pi release to check schema validation and Google schema conversion. Manual verification in Pi is still needed for the installed permission policy and unsandboxed execution.

@@ -39,18 +39,17 @@ repeated item:
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test("project just-tools recipe exposes the validated test action", async () => {
+test("project just-tools recipe has no action argument because it has one action", async () => {
 	const file = fileURLToPath(new URL("../../justfile", import.meta.url));
 	const json = JSON.parse((await exec("just", ["--justfile", file, "--json"])).stdout);
 	const recipe = collectRecipes(json, new Set(["just-tools"]))[0];
 	assert.equal(recipe.path, "just-tools");
 	assert.equal(toolName(recipe.path), "just_just_tools");
-	assert.equal(recipe.parameters[0].name, "action");
-	assert.deepEqual(recipe.parameters[0].pattern, ["test"]);
-	assert.equal(recipe.parameters[0].default, "test");
-	const dryRun = await exec("just", ["--justfile", file, "-n", "just-tools", "test"]);
+	assert.equal(recipe.parameters.length, 1, "only the pass-through parameter remains");
+	assert.equal(recipe.parameters[0].name, "args");
+	assert.equal(recipe.parameters[0].kind, "star");
+	const dryRun = await exec("just", ["--justfile", file, "-n", "just-tools"]);
 	assert.match(dryRun.stdout + dryRun.stderr, /just-tools\/execution\.test\.ts/);
-	await assert.rejects(exec("just", ["--justfile", file, "just-tools", "invalid"]), /does not match pattern/);
 });
 
 async function fixture(justfile: string, fn: (tool: any, dir: string) => Promise<void>): Promise<void> {
