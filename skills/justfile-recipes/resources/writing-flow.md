@@ -1,17 +1,21 @@
+# Writing justfile recipes
+
+Read this when writing, editing, or reviewing a justfile recipe. Paths to bundled resources are relative to the skill root.
+
 ## Rules
 
 These are the rules for writing and editing justfile recipes.
 
-### 1. Structure: `just <recipe> <action> ...`
+### 1. One recipe per group of related operations
 
 - **recipe**: the meta action that wraps related functionality. Example: a `docker` recipe for all `docker compose` operations in the working project.
 - **action**: one operation of that meta action. Examples: `up`, `down`, `status`, `logs`.
 - **flags**: optional, opt-in, or opt-out behaviour. Examples: `--force`, `--detached`.
 - **pass-through arguments**: what the guarded command can accept beyond the recipe's own arguments. Example: a test recipe accepting test file paths and runner flags.
 
-Do not make a separate top-level recipe for each action (`docker-up`, `docker-down`). Use one recipe with an `action` argument.
+Do not make a separate top-level recipe for each action (`docker-up`, `docker-down`). Use one recipe with an `action` argument when it serves several actions, and call it as `just <recipe> <action> ...`.
 
-**Do not add an `action` argument when the recipe has only one action.** The pattern exists to combine several similar single-action recipes: `just unit-test` + `just service-test` + `just integration-test` become `just test <unit|service|integration|unit+integration>`. A recipe with one action keeps its own name and takes no action argument.
+**A recipe with exactly one action takes no `action` argument**, and is called as `just <recipe> ...`. The argument exists only to combine several similar single-action recipes: `just unit-test` + `just service-test` + `just integration-test` become `just test <unit|service|integration|unit+integration>`.
 
 ### 2. Validate actions with `pattern` and `help`
 
@@ -37,11 +41,11 @@ When a recipe has a flag, pass-through flags must come after `--`:
 just test unit -- -x -vv tests/unit/example.py
 ```
 
-State the `--` rule in the recipe doc comment.
+State the `--` rule in the recipe doc comment. A flag declared with `value='true'` does not accept `=`: `--flag=true` errors with `error: recipe \`p\` flag \`--flag\` does not take value`, so its value comes only from the presence of `--flag`. A bareword written where such a flag would take a value is not read as the flag's value; it reaches the recipe as an extra entry.
 
-### 4. Group and one-line doc comment naming the action options
+### 4. Group and one-line doc comment
 
-Put each recipe in a suitable `[group(...)]` and put a one-line `#` comment directly above the recipe attributes, so the text shows in `just --list`. Write the `[arg]` attributes above the `[group]` attribute, which is the order `just --fmt --check --unstable` keeps. When the default recipe from rule 5 is present, running `just` runs `just --list`, so that doc line is where a reader sees which action options exist — name them, and include defaults, flags, and the `--` rule.
+Every recipe gets a suitable `[group(...)]` and a one-line `#` comment directly above its attributes, so the text shows in `just --list`. Write the `[arg]` attributes above the `[group]` attribute, which is the order `just --fmt --check --unstable` keeps. When the default recipe from rule 5 is present, running `just` runs `just --list`, so that doc line is where a reader sees what a recipe does — name the action options for a multi-action recipe, and include defaults, flags, and the `--` rule. A single-action recipe names no action options because it has none; state what it runs instead.
 
 Run `just --fmt --check --unstable` on the finished justfile. With more than one `[arg]` attribute it reports a difference unless they appear in the order the formatter produces, and that order is not alphabetical by name, so do not assume one: accept whatever `--fmt` outputs.
 
@@ -57,13 +61,17 @@ test action="unit+integration" no_report="false" *args="":
 
 ### 5. The `[default]` recipe lists the recipes
 
-The justfile default recipe must list the recipes. Add it if it does not exist.
+The justfile default recipe must list the recipes. Add it if it does not exist. It follows rule 4 like any other recipe: a group and a one-line doc comment, with `[default]` above the `[group]` attribute, which is the order `just --fmt --check --unstable` produces.
 
 ```just
+# List all recipes and their groups. Running `just` with no recipe runs this one.
 [default]
+[group('meta')]
 _list-recipes:
     just --list
 ```
+
+Use a lowercase single-word group name matching the file's existing groups. `just --list` lists public recipes only, so a recipe whose name starts with `_` never appears in its own listing; its doc comment still serves someone reading the file.
 
 ### 6. Pass-through arguments only where they earn their place
 
@@ -73,10 +81,14 @@ Add a variadic `*args=""` only when pass-through gives meaningful lift, such as 
 
 - Add `set positional-arguments` at the top of the justfile.
 - Use a variadic parameter last: `*args=""`.
-- In a bash shebang recipe, read named parameters from `$1`, `$2`, ..., then `shift` once for each named parameter. After that, `"$@"` holds only the pass-through arguments: `just` consumes the `--` when the recipe declares a `long` + `value` flag attribute, while a recipe with no long-option attribute keeps the literal `--` as an entry in `"$@"`.
+- Read named parameters from `$1`, `$2`, ..., then `shift` once for each named parameter. With `set positional-arguments`, `"$@"` carries one entry per declared parameter in the order they appear in the recipe signature — its supplied value or its default — followed by the pass-through entries, so after the shifts `"$@"` holds those entries only. The signature decides which slot is which, and it can differ from the order `just --fmt` puts the `[arg]` lines in, so read parameters in the order the recipe lists them.
+- A token that begins with `-` or `--` is read as an option wherever it appears, including where a parameter value would go, so it never becomes a pass-through entry unless it follows `--`. A parameter value must therefore be a plain word (`just perm gen false extra`), and a flag entry holds what its own option position resolves to (`just perm gen --force extra`) or its default when the flag is not given.
+- A recipe that declares a long option attribute consumes the `--`: for such a recipe, `p --flag -- -x` leaves `-x` after its own parameter entry. A recipe with no long-option attribute keeps the literal `--` as an entry: `p -- -x` leaves `--` and `-x`. The trigger is specifically a `long` option attribute, not any `[arg]`.
+- With `set positional-arguments` and `*args=""`, `just` supplies one empty entry when nothing follows `--`. Drop empty entries and any literal `--` before building a command array, otherwise the guarded command receives a blank argument.
 - Use `set -euo pipefail`.
-- Keep empty arrays safe under `set -u` on bash before 4.4 (macOS ships 3.2) with `${arr[@]+"${arr[@]}"}`.
-- Drop empty entries that `just` passes for an empty variadic default before building a command array, otherwise the guarded command receives a blank argument.
+- Use one form everywhere: every array expansion, including the line that runs the guarded command, sits behind an array-length check and is fully quoted — `if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi`, then `if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi`. Do not mix bare expansions with the `${arr[@]+...}` form in one file.
+- Keep the whole expansion quoted. Outside quotes an array expansion goes through word splitting and pathname globbing, so a pass-through value containing spaces becomes several arguments and a value such as `tests/*` can be replaced by matching file names. Quoting keeps each element one argument; the length check only decides whether anything is expanded at all.
+- The length check is what makes an empty array safe: expanding an empty array fails under `set -u` on bash before 4.4 (macOS ships 3.2), while `${#arr[@]}` reads the count without expanding, so it works on every version. On bash 4.4 and later a quoted expansion of an empty array does not fail, but the length check stays the form this house style uses.
 - Use `{{ }}` interpolation for justfile variables and for flag values in expressions, for example `{{ if no_report == 'true' { '' } else { '--junitxml=' + REPORT_PATH } }}`. Every name inside `{{ }}` must be defined: a file-level variable or a recipe parameter. An undefined name fails at parse time.
 - Put spaces inside the braces in every form, conditionals such as `{{ if x == 'true' { '' } else { y } }}` and plain variable references such as `source "{{ VAR }}"` alike. That spacing is what `just --fmt --check --unstable` produces; without it the check reports a difference.
 - Do not write the two braces literally in a recipe comment, including a comment explaining interpolation. Comment lines inside a recipe body are parsed as code, so an empty expression there fails to parse (`error: expected backtick, '!', '[', identifier, '(', '/', or string, but found '}}'`). Keep literal braces out of any comment.
@@ -85,33 +97,17 @@ Add a variadic `*args=""` only when pass-through gives meaningful lift, such as 
 
 Before you finish, check:
 
-- [ ] Related operations share one recipe with an `action` argument, and a recipe with only one action has none.
+- [ ] Related actions share one recipe with an `action` argument; a recipe with exactly one action has none and is called as `just <recipe>`.
 - [ ] Each action argument has `pattern` and `help`, with regex characters escaped.
-- [ ] Each flag uses `long` + `value` and has a default.
-- [ ] Pass-through exists only where it earns its place; where it does, it uses `*args=""` and `set positional-arguments` is set.
-- [ ] A recipe without a `long` + `value` attribute drops the literal `--` left in `"$@"` before building the guarded command.
-- [ ] The doc comment names the available action options so `just --list` shows them.
+- [ ] Each flag uses `long` + `value` and has a default, and no call passes `=` to a flag declared with `value='true'`.
+- [ ] Pass-through exists only where it earns its place; where it does, it uses `*args=""` and `set positional-arguments` is set, and every array expansion in the recipe body — appends and the line that runs the guarded command alike — is behind an array-length check and fully quoted, with no `${arr[@]+...}` form mixed in.
+- [ ] Before building the guarded command, drop both the empty entry `just` supplies for an empty variadic default and any literal `--` entry left in `"$@"`.
+- [ ] Every recipe has a `[group(...)]`, a one-line doc comment, and its `[arg]` attributes above that attribute; the doc comment names the available action options for a multi-action recipe so `just --list` shows them.
 - [ ] The doc comment tells the user to give pass-through flags after `--` when the recipe has flags.
-- [ ] Each recipe has a `[group(...)]`, its `[arg]` attributes above that attribute, and a one-line doc comment.
-- [ ] With more than one `[arg]` attribute, their order is the order `just --fmt --check --unstable` produced, not an assumed one.
+- [ ] With more than one `[arg]` attribute, their order is the order `just --fmt --check --unstable` produced, not an assumed one, and the recipe reads them in its own signature order, which can differ from that line order.
 - [ ] Interpolation braces have spaces inside them, in conditionals and plain variable references alike.
 - [ ] No recipe comment contains literal `{{ }}`.
 - [ ] The `[default]` recipe runs `just --list`.
 - [ ] `just --list` shows the recipe, `just --fmt --check --unstable` passes on the finished justfile, and a dry run with `just -n <recipe> ...` shows the intended command with no blank argument reaching the guarded command.
 
-## Common Issues
-
-### Pass-through flags are swallowed by the recipe
-
-Cause: A recipe with a flag received pass-through flags before `--`, so `just` read them as its own.
-Solution: Put pass-through flags after `--`, and say so in the doc comment. Re-run with `just -n` to see what the recipe receives.
-
-### An action value is rejected or matches unexpectedly
-
-Cause: An unescaped regex character in `pattern`, such as `unit+integration` read as a quantifier.
-Solution: Escape it (`unit\+integration`) and keep `help` listing every option in the same words the pattern accepts.
-
-### An empty array fails under `set -u`
-
-Cause: Bash before 4.4 expands an empty array as an unbound variable, and `just` supplies an empty entry for an empty variadic default.
-Solution: Expand with `${arr[@]+"${arr[@]}"}`, and drop empty entries before forwarding them into a command array.
+Compare against `resources/example-justfile.md` when writing a recipe from scratch; load it only for that comparison.

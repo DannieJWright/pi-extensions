@@ -17,7 +17,9 @@ REPO := justfile_directory()
 # import "/path/to/repo/justfile"
 # REPO := "/path/to/repo"
 
+# List all recipes and their groups. Running `just` with no recipe runs this one.
 [default]
+[group('meta')]
 _list-recipes:
     just --list
 
@@ -33,10 +35,10 @@ test action="unit+integration" no_report="false" *args="":
     shift; # Shift for `action`
     shift; # Shift for `no_report`
 
-    # `just` passes an empty entry for an empty variadic default, so drop empty entries first.
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
     forwarded=()
     for arg in "$@"; do
-        if [ -n "${arg}" ]; then forwarded+=("${arg}"); fi
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
     case "${recipe_action}" in
@@ -51,23 +53,28 @@ test action="unit+integration" no_report="false" *args="":
     esac
 
     # If the caller gives explicit test paths, do not add the default folders.
-    for arg in ${forwarded[@]+"${forwarded[@]}"}; do
-        case "${arg}" in
-            tests/*|./tests/*)
-                default_paths=()
-                break
-                ;;
-        esac
-    done
+    if [ ${#forwarded[@]} -gt 0 ]; then
+        for arg in "${forwarded[@]}"; do
+            case "${arg}" in
+                tests/*|./tests/*)
+                    default_paths=()
+                    break
+                    ;;
+            esac
+        done
+    fi
 
-    # A flag value inside an expression uses just interpolation. An empty expansion drops out of the array.
+    # A flag value inside an expression uses just interpolation. Append it only when it is not empty.
     junit_flag="{{ if no_report == 'true' { '' } else { '--junitxml=' + REPORT_PATH } }}"
 
-    # The ${arr[@]+...} form keeps empty arrays safe under `set -u` on bash before 4.4 (macOS ships 3.2).
-    test_cmd=(pytest ${default_paths[@]+"${default_paths[@]}"} ${junit_flag} ${forwarded[@]+"${forwarded[@]}"})
+    # One form everywhere: every array expansion sits behind an array-length check, quoted as a whole.
+    test_cmd=(pytest)
+    if [ ${#default_paths[@]} -gt 0 ]; then test_cmd+=("${default_paths[@]}"); fi
+    if [ -n "${junit_flag}" ]; then test_cmd+=("${junit_flag}"); fi
+    if [ ${#forwarded[@]} -gt 0 ]; then test_cmd+=("${forwarded[@]}"); fi
 
     source "{{ VENV_ACTIVATE_PATH }}"
-    "${test_cmd[@]}"
+    if [ ${#test_cmd[@]} -gt 0 ]; then "${test_cmd[@]}"; fi
 ```
 
 ## What each part demonstrates
@@ -79,6 +86,6 @@ test action="unit+integration" no_report="false" *args="":
 - Pass-through earns its place here: test paths and runner flags are meaningful input. A recipe that takes nothing extra declares no variadic argument.
 - `shift` once per named parameter, after which `"$@"` holds only pass-through arguments.
 - Explicit-path loop: caller-supplied paths replace the default folders instead of being appended to them.
-- `${arr[@]+"${arr[@]}"}` expansion for an empty array under `set -u` on bash before 4.4, and `{{ }}` interpolation for a project variable and a flag value inside an expression. Spaces sit inside the braces in every form here — the conditional and the plain `source "{{ VENV_ACTIVATE_PATH }}"` reference alike — which is the form `just --fmt --check --unstable` produces.
+- Every array expansion in this recipe body — each append and the line that runs the guarded command — sits behind an array-length check and is quoted as a whole, so a multi-word pass-through value stays one argument. Outside quotes the same expansion would be split on spaces and globbed, so `tests/*` could be replaced by matching file names. `${#arr[@]}` reads the count without expanding, which keeps an empty array safe under `set -u` on bash before 4.4 (macOS ships 3.2); bash 4.4 and later expand an empty array without failing, but the length check is the single form used here. `{{ }}` interpolation supplies the project variable and the flag value inside an expression; spaces sit inside the braces in every form here — the conditional and the plain `source "{{ VENV_ACTIVATE_PATH }}"` reference alike — which is the form `just --fmt --check --unstable` produces.
 - Attribute order is what `just --fmt --check --unstable` produced for this file: `[arg]` attributes above the `[group]` attribute, and the two `[arg]` lines in the order the formatter emitted them rather than an alphabetical or assumed order. This snippet passes that check as written.
-- Empty pass-through entries are dropped before the command array is built, because `just` supplies one empty entry when no pass-through argument was given.
+- Empty pass-through entries are dropped before the command array is built, because `just` supplies one empty entry when no pass-through argument was given. This recipe declares a long option, so `just` consumes the `--`; a recipe without one keeps the literal `--` as an entry, which the same loop drops.
