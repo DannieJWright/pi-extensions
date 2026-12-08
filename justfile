@@ -172,8 +172,8 @@ cwd-guard action="test" *args="":
     esac
 
 # Generate/check permissionModes and optional subagents outputs from ~/.pi/agent/permissions.src.jsonc; $file paths are source-relative. Migrate imports the old source and settings. Use --force with gen to overwrite drift; pass-through flags go after `--`.
-[arg('action', pattern='gen|check|migrate|test', help='gen, check, migrate, or test')]
 [arg('force', long='force', value='true', help='Specify --force with gen to overwrite a drifted output')]
+[arg('action', pattern='gen|check|migrate|test', help='gen, check, migrate, or test')]
 [group('perm')]
 perm action="gen" force="false" *args="":
     #!/usr/bin/env bash
