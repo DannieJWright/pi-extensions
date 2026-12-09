@@ -158,7 +158,7 @@ Matching rules:
   A term that hits both a tag list and a name takes 0.2, never 0.3. Consequences worth stating: `shared.name_partial` can only fire for a term that is *not* a member of any tag list, and on its own it can never reach the threshold — it reorders rows that already pass.
 - A scored unit is a model row for the providers tool. Its signals come from the model entry itself, then from its parent provider as a fallback when the model defines nothing. For the complexities tool the scored unit is a complexity entry, resolved through its role lookup afterwards.
 - Role presence does **not** score. It selects which entry inside a matched complexity is used (`agents.<role>`, else the complexity defaults). Unknown roles resolve anyway through the fill order.
-- Rows below `score_threshold` are dropped; the comparison is inclusive (`>=`). Default 0.3, chosen so a single explicit name signal still passes. `result_cap` limits rows per query (default 3), ordered by score. Ties break by config declaration order, then alphabetically by provider then model id, so results are stable and assertable.
+- Rows below `threshold` are dropped; the comparison is inclusive (`>=`). Default 0.3, chosen so a single explicit name signal still passes. `result_cap` limits rows per query (default 3), ordered by score. Ties break by config declaration order, then alphabetically by provider then model id, so results are stable and assertable.
 - Exception: a query with no signals at all keeps the default-chain result regardless of threshold, reported with score 0. Otherwise "nothing specified" would return nothing.
 - Explicit names beat tag scoring when present; tags refine attributes only.
 
@@ -256,7 +256,7 @@ Output: query echo with deterministic positional ids in request order, plus rows
 ```jsonc
 {
   "queries": [{ "id": "q1", "provider": null, "tags": ["local"] }],
-  "effective_config": { "score_threshold": 0.3, "result_cap": 3 },
+  "effective_config": { "threshold": 0.3, "result_cap": 3 },
   "results": [
     { "queryId": "q1", "provider": "strata", "model": "qwen3.8-flash-next",
       "thinking": "medium", "parallel": 1, "score": 0.4, "truncated": false }
