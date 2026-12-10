@@ -321,10 +321,12 @@ ledger:
           - 8e9c25a7ef7e29626c1e1abf7201f2fd655b8cd4
           - 2af6ba816cad27280eee3c1559c939b9686a3d24
     - id: ao-score-complexities
-      status: todo
+      status: done
       goal: "Score complexity entries for the complexities tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations B and D), Fixture coverage, and decision 7 in \"Decisions made during ledger authoring\"."
       short_goal: Score each complexity entry against the optional complexity name field and tag terms.
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - The scored unit is one complexity entry.
         - The optional complexity field earns 0.4 on exact equality and 0.3 on a substring match.
@@ -335,12 +337,20 @@ ledger:
       files:
         in:
           - extensions/agent-orchestration/config.ts
-        out: []
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/score.test.ts
       tests:
         - extensions/agent-orchestration/score.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "The engine returns rows in config order without applying threshold, cap, tie reporting or the role lookup, which belong to ao-results."
+        - "Role is accepted on the signals type only so callers can carry it through; nothing in this item resolves agents.<role> or the fill order."
+      summary: "Scored unit is one complexity entry. Added scoreComplexityRows plus ComplexityQuerySignals/ScoredComplexityRow in config.ts: the optional complexity name field awards exact equality 0.4 or a substring hit 0.3, and nothing when the field matches no row; each tag term takes max(exact-name 0.4, tag membership 0.2, name_partial 0.1) and never earns complexity.partial; role presence adds no signal. Term normalisation, comparableTags, nameMatches and reportedScore are shared with the providers engine through normalizedTerms. Threshold, cap, ties and sorting stay outside the engine, so every walked entry comes back unfiltered. Tests in score.test.ts assert simulation B (low-local 0.4) and simulation D (remote-low 0.8), field exact and partial alone and combined with tags, name_partial on a complexity name, precedence against reversed weights, and that a query with a role scores identically without one. Validation: just test, all groups pass, agent-orchestration group 74 pass / 0 fail."
+      commits:
+        start: 8303e0bb0f7528471e1e030f7e3c66c835f1325b
+        end: 5c466c86185baae636e0d6d79e484ec97c8d5539
+        submissions:
+          - 5c466c86185baae636e0d6d79e484ec97c8d5539
     - id: ao-resolve
       status: todo
       goal: "Fill identity and attributes for a scored candidate. See plan/2026-12-09_agent-orchestration.md, sections Attribute fill order, Identity resolution, and orchestrate_complexities (role lookup and source_layer)."
