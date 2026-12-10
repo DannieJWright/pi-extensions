@@ -128,7 +128,9 @@ test("both tools run the gate first and refuse with the problem list unchanged",
 	}
 });
 
-test("a label that is not a string is refused from the value the caller sent, before any coercion can turn it into one", async () => {
+test("a non-string label is refused on the direct argument path and accepted as its coerced string on the JSON-encoded path", async () => {
+	// The two paths do not agree, and that difference is an accepted limitation: the plan does not settle scalar types, so these cases record
+	// what each path observes rather than asserting that both enforce the same rule.
 	const f = await fixture("label-type", VALID_CONFIG);
 	// A config problem as well, to show which refusal reaches the caller when both are possible.
 	const g = await fixture("label-type-before-gate", BAD_VALUE_CONFIG);
@@ -152,8 +154,9 @@ test("a label that is not a string is refused from the value the caller sent, be
 			],
 		};
 		assert.deepEqual(await answered(PROVIDERS, { queries: [{ label: "7", provider: "strata" }] }, f), echoed);
-		// On the JSON-encoded path the scalar has already become a string inside decode's own validity check, which uses the same coercing
-		// validator, so this rule cannot see the original type there; the handler reports the converted value.
+		// Observed behaviour on the JSON-encoded path, documented here rather than enforced: the scalar has already become a string inside
+		// decode's own validity check, which uses the same coercing validator, so the original type is not visible at that point and the handler
+		// reports the converted value.
 		assert.deepEqual(await answered(PROVIDERS, { queries: '[{"label": 7, "provider": "strata"}]' }, f), echoed);
 	} finally {
 		for (const paths of [f, g]) {
