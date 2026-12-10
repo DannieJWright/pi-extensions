@@ -253,7 +253,7 @@ ledger:
       goal: "Score model rows for the providers tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations A and C), Fixture coverage, and decisions 8 and 9 in \"Decisions made during ledger authoring\"."
       short_goal: "Score each model row against provider, model, and tag terms with one award per term."
       review: true
-      failed_reviews: 3
+      failed_reviews: 4
       findings:
         - id: finding-6a7bdce8-f9f9-4b1b-a2b2-500f82546570
           status: closed
@@ -264,7 +264,7 @@ ledger:
             - "Add three cases to extensions/agent-orchestration/score.test.ts: model field plus a tag term on the same row (expect 0.3 + 0.2 = 0.5), provider and model fields together plus a tag term (expect 0.4 + 0.2 = 0.6), and a name-substring term alongside a tag-membership term on one row (expect 0.1 + 0.2 = 0.3). Run the project validation through the exposed just test recipe and confirm the agent-orchestration group passes."
           first_found_iteration: 0
         - id: finding-a1ec48e1-6f46-42de-88f7-98c1ad6448a9
-          status: open
+          status: closed
           details: "The recorded limitation says non-string entries in a tags list are silently skipped, but that holds only for config-side lists via comparableTags (config.ts:513-515). Query-side signals.tags goes straight into normalizeTerm at config.ts:548, which calls raw.trim() at config.ts:44 and throws TypeError on a non-string entry."
           rationale: "A limitation that overstates what the engine tolerates can mislead a reader into thinking an unquoted YAML-style numeric tag reaching the query path is handled; either the wording or the guard needs to match the actual behaviour."
           severity: nit
@@ -272,13 +272,21 @@ ledger:
             - "Restrict the limitation wording to config-side tag lists, or skip non-string entries before normalising them; then pass a numeric entry as a query tag through scoreProviderRows and record whether it is skipped or throws, and re-run the project validation through the exposed just test recipe."
           first_found_iteration: 0
         - id: finding-4914cbda-474b-42cd-b5f9-53d1be6f0e3e
-          status: open
+          status: closed
           details: "plan/2026-12-09_agent-orchestration.ledger.yaml lines 299-304 hold two exact duplicates (line 299 == 302, line 301 == 304) and a superseded claim: line 300 states non-string tag entries are silently skipped without limiting that to config-side lists, which contradicts line 303's correct statement that a non-string entry in signals.tags throws TypeError."
           rationale: "Duplicate and contradictory limitation entries make the record read as though both behaviours are equally true; the reader cannot tell which statement is current, so the misleading wording the earlier finding asked to restrict still stands on its own."
           severity: nit
           required_checks:
             - "Remove the duplicated limitation lines and qualify or delete the blanket silent-skip line so only the two-sided statement remains, then re-read the item with ledger_get_feature and confirm no duplicate limitation entries remain."
           first_found_iteration: 1
+        - id: finding-0561e016-62aa-47f4-a7c1-18e5ab72a6b0
+          status: open
+          details: "extensions/agent-orchestration/config.ts:534-541 termAward returns awards in a fixed source order (exact provider name, exact model name, own tags, parent tags, name substring), which equals max(award) only while the effective weights keep the built-in size order. weightValue at config.ts:281-283 accepts any finite weight in (0, 1] per award and no check anywhere enforces ordering between groups, so a valid config such as scoring.weights.shared.name_partial = 0.5 with shared.tags = 0.2 makes a term that is both a tag member and a name substring take 0.2 instead of the highest award it qualifies for."
+          rationale: "Acceptance criterion 4 requires each term to take the highest award it qualifies for, and criterion 6 requires scores to come from the effective config; score.test.ts shows an override of shared.tags works, so once a consumer reorders two award values the engine silently takes the lower one and no test asserts either behaviour, so the deviation stays invisible until a user config triggers it."
+          severity: minor
+          required_checks:
+            - "Call scoreProviderRows on the plan fixture with effectiveScoring({ weights: { shared: { tags: 0.2, name_partial: 0.5 } } }) using a term that is both a member of a model row's own tags and a substring of its name, and record whether the awarded value is 0.5 or 0.2; then either compute the maximum across the qualifying awards in termAward or state/enforce that configured weights must preserve the documented order, and run the project validation through the exposed just test recipe."
+          first_found_iteration: 3
       acceptance_criteria:
         - "The scored unit is one model row (provider plus model id)."
         - "Explicit fields: provider only matching 0.3, model only matching 0.3, both matching the row 0.4 in total (not 0.6). Matching is exact or substring in either direction."
@@ -300,22 +308,16 @@ ledger:
         - extensions/agent-orchestration/score.test.ts
       limitations:
         - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
-        - "Non-string entries in a tags list contribute nothing; the value pass does not check tags element types, so such entries are silently skipped here."
-        - "Field presence and type validation belongs to the tool schema; scoreProviderRows reads whatever signals it is handed."
-        - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
-        - "Non-string entries are handled differently on the two sides: a config-side tags list skips an entry that is not a string via comparableTags, while a non-string entry in the query's signals.tags goes straight into normalizeTerm and throws TypeError - element types belong to the tool schema, so the engine does not guard against them here."
-        - "Field presence and type validation belongs to the tool schema; scoreProviderRows reads whatever signals it is handed."
-        - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
-        - "Non-string entries are handled differently on the two sides: a config-side tags list skips an entry that is not a string via comparableTags, while a non-string entry in the query's signals.tags goes straight into normalizeTerm and throws TypeError - element types belong to the tool schema, so the engine does not guard against them here."
-        - "Field presence and type validation belongs to the tool schema; scoreProviderRows reads whatever signals it is handed."
-      summary: "Round 2, verification-only, hence empty_commit: no implementation change was needed because both open findings concern the recorded limitation text, not the engine. Limitations were resubmitted as three unique entries — the type-check note, the qualified two-sided tag-entry note (config-side comparableTags skips a non-string entry; a non-string entry in signals.tags reaches normalizeTerm at config.ts:44 and throws TypeError), and the tool-schema note — removing the two exact duplicates and the blanket silent-skip claim. Re-ran the required check through score.test.ts:145-155: a numeric entry in a config tags list is skipped, while { tags: [7] } passed as query signals to scoreProviderRows throws TypeError; that test passes. Validation via the exposed just test recipe: agent-orchestration group pass=64 fail=0, all fifteen groups pass, exit code 0. No files.out entries this round."
+        - "Non-string entries in a tags list contribute nothing on either side: a config-side list drops them in comparableTags (config.ts:515) and scoreProviderRows filters them before normalizeTerm (config.ts:550). Element types belong to the tool schema, so this records behaviour, not validation. [Orchestrator note: earlier rounds appended duplicate and superseded entries here; submit appends, so the duplicates were removed by hand under the user's authorization.]"
+      summary: "Round 3 implementation. Verified the two carried-over edits and committed them. Guard added on the query side so both sides of a tags list behave alike: scoreProviderRows filters entries that are not strings before normalizeTerm (config.ts:550), matching comparableTags (config.ts:515); a numeric entry now contributes nothing instead of throwing TypeError at config.ts:44. score.test.ts:145-157 was updated to assert the skip on both sides — a numeric query tag leaves every fixture row at 0 — while the config-side case still shows the drop. Required check for finding-a1ec48e1 recorded as observed: { tags: [7] } passed as query signals threw TypeError before the guard and is skipped after it. Validation through the exposed just test recipe: agent-orchestration group pass=64 fail=0, all fifteen groups pass, exit code 0. Limitations appended state actual committed behaviour, one statement per point. Still open and not mine to change here: finding-4914cbda's duplicate limitation lines (two exact duplicates plus the unqualified blanket silent-skip claim, which this change supersedes) remain in the ledger because submit appends; cleanup needs the orchestrator under the user's authorization."
       commits:
         start: 54317c510de3a501de17d82b66ecf2ebb63357c4
-        end: 8697586aae0185b4ef9934f10fb3e83c2209db38
+        end: 8e9c25a7ef7e29626c1e1abf7201f2fd655b8cd4
         submissions:
           - d73b3f1ae5bceef626c7bbb5206a01743f87b8f8
           - 5ef34af64e73d78af5b91a659c0e2a80fc290c24
           - 8697586aae0185b4ef9934f10fb3e83c2209db38
+          - 8e9c25a7ef7e29626c1e1abf7201f2fd655b8cd4
     - id: ao-score-complexities
       status: todo
       goal: "Score complexity entries for the complexities tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations B and D), Fixture coverage, and decision 7 in \"Decisions made during ledger authoring\"."
