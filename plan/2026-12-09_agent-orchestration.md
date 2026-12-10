@@ -93,7 +93,7 @@ complexities:
 
 Thinking vocabulary follows Pi's documented set: `off, minimal, low, medium, high, xhigh, max`. Validation rejects any value outside this set.
 
-Validation gate, same shape as feature-ledger: one entry point shared by all three tools — resolve path, read once, check parsed values. Every tool refuses a file with problems. Problem lines name the field and its position (`complexities.low-local.agents.worker.thinking must be one of ...`). Unknown top-level and block keys are refused. Only `orchestrate_check` reports filesystem findings. No test reads live `~/.pi` or `~/.agents`.
+Validation gate, same shape as feature-ledger: one entry point shared by all three tools — resolve path, read once, check parsed values. Problem lines name the field and its position (`complexities.low-local.agents.worker.thinking must be one of ...`). Unknown top-level and block keys are refused. On problems the two query tools refuse with that problem list; `orchestrate_check` returns it as `ok: false` plus `problems`, because it is the diagnostic tool and has nothing to score. It is also the only tool that reports filesystem findings (missing or unreadable files). No test reads live `~/.pi` or `~/.agents`.
 
 ## Attribute fill order
 
@@ -284,13 +284,95 @@ When no row passes the threshold, `results` is empty and the response reports `b
 
 ### `orchestrate_complexities`
 
-Input: `{ queries: [ { role, tags?, thinking?, parallel? } ] }`. Same output shape. The query echo carries `role` in place of the input provider and model fields; each result row still reports the resolved provider and model. The agent makes no decision; it uses whatever maps to its query id for its role.
+Input: `{ queries: [ { role, tags?, thinking?, parallel? } ] }`. Arrays required. At least one signal, or the default path applies.
+
+What `role` is: the subagent role name — the word the orchestrating agent will actually launch a child as (`worker`, `reviewer`, `scout`, etc). It is not a scored signal. It selects which entry inside the matched complexity supplies the values: `complexities.<selected>.agents.<role>` first, otherwise that complexity's `defaults`. So `role` is the caller saying "this result is for my worker", not "give me the worker-shaped candidate". A role that does not exist under the matched complexity is not an error: the complexity's `defaults` entry is used as its role entry, and the response says so in `source_layer` (`complexities.low-local.defaults`) rather than inventing a role. Role names are compared with the config key after the same normalisation as query terms (trimmed, lowercased); the config should keep role keys lowercase so the lookup is unambiguous.
+
+The query echo carries `role` in place of the input provider and model fields; each result row still reports the resolved provider and model. The agent makes no decision; it uses whatever maps to its query id for its role.
+
+Output shape, using the fixture config from Worked calculation breakdown, matching Simulation B:
+
+```jsonc
+{
+  "queries": [{ "id": "q2", "role": "worker", "tags": ["cheap", "local"] }],
+  "effective_config": { "threshold": 0.3, "result_cap": 3 },
+  "results": [
+    {
+      "queryId": "q2",
+      "role": "worker",
+      "complexity": "low-local",
+      "provider": "strata",
+      "model": "qwen3.8-flash-next",
+      "thinking": "medium",
+      "parallel": 5,
+      "score": 0.4,
+      "truncated": false,
+      "source_layer": "complexities.low-local.agents.worker"
+    }
+  ]
+}
+```
+
+Differences from `orchestrate_providers`, stated exactly:
+
+- Every row adds `role` (echoed from the query) and `complexity` (the matched complexity name).
+- `source_layer` names the layer that supplied the effective values, which can be a role entry (`complexities.low-local.agents.worker`) or the complexity defaults (`complexities.low-local.defaults`) when the role has no entry. Present on every row, not only on fallbacks.
+- Rows below threshold behave the same way: empty `results`, plus `best_score` and a note naming the closest candidate even though it did not pass.
 
 Both tools resolve only. Neither dispatches, tracks live children, or enforces caps at runtime.
 
 ### `orchestrate_check`
 
-Read-only. Validates the config and returns the flat inventory: names, tags, roles, effective defaults, configured threshold and cap. Called only when the user asks what is available, or after a query returns nothing — never in the normal path.
+Read-only. Validates the config and returns the flat inventory: names, tags, roles, effective defaults, effective config, sources, ok, problems. Called at the start of the process so the agent can know about what tags, and roles are avilable instead of guessing.
+
+Note: tags and rules are only the unique values.
+
+Input: `{}`. No arguments required, and none accepted. It does not score anything, so it takes no queries, tags, or role.
+
+Response shape, against the fixture config used in Worked calculation breakdown:
+
+```jsonc
+{
+  "ok": true,
+  "sources": [
+    { "root": "workspace", "path": ".agents/agent-orchestration.yaml", "read": true },
+    { "root": "pi", "path": "~/.pi/agent/agent-orchestration.yaml", "read": false, "reason": "file not present" },
+    { "root": "agent", "path": "~/.agents/configs/agent-orchestration.yaml", "read": true }
+  ],
+  "effective_config": {
+    "threshold": 0.3,
+    "result_cap": 3,
+    "weights": {
+      "provider": { "provider": 0.3, "model": 0.3, "provider_model": 0.4 },
+      "complexity": { "partial": 0.3, "exact": 0.4 },
+      "shared": { "tags": 0.2, "name_partial": 0.1 }
+    },
+    "defaults": { "model": null, "thinking": "medium", "parallel": 1, "complexity": "low-local" }
+  },
+  "providers": [
+    {
+      "provider": "strata",
+      "models": ["qwen3.8-flash-next"]
+    },
+    {
+      "provider": "github-copilot",
+      "models": ["claude-sonnet-5.5"]
+    }
+  ],
+  "complexities": [ "remote-low", "low-local" ],
+  "roles": ["worker", "reviewer"],
+  "tags": ["local", "sequential", "cheap", "remote", "low", "dumb", "low-complexity", "github", "copilot"],
+  "problems": []
+}
+```
+
+Rules for this shape:
+
+- `effective_config` is the merged result actually in force (user `scoring` block over built-in defaults), not the file text. It reports values as they resolve, so a field nobody set shows the constant default; an unset model default is `null`, never invented.
+- `sources` lists every root in priority order with whether it was read. When `PI_AGENT_ORCHESTRATION_PATH` is set, only that one entry appears and the other roots are omitted entirely — matching the rule that no root is read then.
+- A role with no entry is reported under `roles` with `source_layer` pointing at the complexity's `defaults`, which is what the resolver would use.
+- This is the only tool that reports filesystem findings (missing or unreadable files). On validation failure it returns `ok: false` with `problems` naming each field and its position (`complexities.low-local.agents.worker.thinking must be one of ...`) instead of scoring anything; the other two tools turn the same problem list into their refusal message.
+- Inventory arrays are sorted by name, not by score, because nothing here is scored.
 
 ## Skill behavior
 
@@ -309,6 +391,12 @@ Frontmatter description states what it does and when to use it, with trigger phr
 Repository checks (must pass): frontmatter parses and `name` matches the folder; every bundled path referenced from SKILL.md resolves from the skill root; scoring weights, threshold, cap, tie reporting, cross-file merge, fill order, shorthand normalization, invalid values, `.yml` roots, env-var precedence, arrays-only input, the no-signal exception, and a fixture whose total exceeds 1.0 before clamping, asserted against fixtures written in temporary directories; isolation regression test that no fixture reads live state. Wired into `just test` as its own group.
 
 Layer boundary, following the testing skill: unit tests cover pure functions — merge, scoring, award choice per term, term normalisation, tie detection. Integration-style contract tests exercise the loader and the tool output shape end-to-end against temp-directory fixtures. Both run under the `agent-orchestration` group.
+
+Shape assertions for the three contracts:
+
+- `orchestrate_complexities`: every row carries `role` and `complexity`; an unknown role falls back to the complexity defaults and `source_layer` names `complexities.<name>.defaults`, not a fabricated role.
+- `orchestrate_check`: `sources` lists all three roots in priority order with read flags; `effective_config` shows merged values as they resolve (an unset model default is null); the `ok: false` path returns problems without scoring; with `PI_AGENT_ORCHESTRATION_PATH` set only that entry appears.
+- Both query tools: empty `results` plus `best_score` when nothing passes threshold.
 
 Skill-side checks live in `skills/agent-orchestration/skill.test.mjs`, run through the existing skills group, which discovers only `*.test.mjs`. They assert frontmatter parsing, name-matches-folder, bundled paths resolving from the skill root, and the scan described below.
 
@@ -359,3 +447,6 @@ Live-session targets are out of scope for repository checks and are verified man
 20. Live-session targets are out of scope for repository checks and verified manually by the user. **Confirmed.**
 21. Fixture rows state their attribute values explicitly instead of leaving them to be read off the tag table, so the fill order is visible in the expected result. **Confirmed.**
 22. Thinking vocabulary follows Pi's documented convention (`off, minimal, low, medium, high, xhigh, max`), not the narrower repo list, and does not add `none`. **Confirmed.**
+23. `orchestrate_check` takes no arguments (`{}`), including no optional path override or detail level. **Confirmed.**
+24. On validation failure the query tools refuse with the problem list; `orchestrate_check` reports it as `ok: false` plus `problems` instead of refusing. **Confirmed** (this supersedes the earlier "every tool refuses" wording in the Validation gate).
+25. Role lookup normalises the role string like a query term (trim, lowercase) before comparing with the config key; skill guidance keeps role keys lowercase. An unmatched role falls back to the complexity defaults and `source_layer` names that layer. **Confirmed.**
