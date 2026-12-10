@@ -253,7 +253,7 @@ ledger:
       goal: "Score model rows for the providers tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations A and C), Fixture coverage, and decisions 8 and 9 in \"Decisions made during ledger authoring\"."
       short_goal: "Score each model row against provider, model, and tag terms with one award per term."
       review: true
-      failed_reviews: 2
+      failed_reviews: 3
       findings:
         - id: finding-6a7bdce8-f9f9-4b1b-a2b2-500f82546570
           status: closed
@@ -305,13 +305,17 @@ ledger:
         - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
         - "Non-string entries are handled differently on the two sides: a config-side tags list skips an entry that is not a string via comparableTags, while a non-string entry in the query's signals.tags goes straight into normalizeTerm and throws TypeError - element types belong to the tool schema, so the engine does not guard against them here."
         - "Field presence and type validation belongs to the tool schema; scoreProviderRows reads whatever signals it is handed."
-      summary: "Round 1, addressing both open findings. Added four cases to score.test.ts: model field plus a tag term on one row (0.3 + 0.2 = 0.5), provider and model fields together plus a tag term (pair 0.4 + 0.2 = 0.6, asserted as full rows so the other provider's own membership award is visible too), and a name-substring term alongside a tag-membership term on one row (0.1 + 0.2 = 0.3). For the second finding the engine was left unchanged and the limitation wording was restricted to config-side lists, with a test that records actual behaviour on both sides: a numeric entry in a config tags list is skipped by comparableTags, while a numeric entry in signals.tags reaches normalizeTerm at config.ts:44 and throws TypeError. Validation through the exposed just test recipe: agent-orchestration group pass=64 fail=0, all eight groups pass, exit code 0. No implementation change to config.ts this round; only the test file and the limitations record."
+        - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
+        - "Non-string entries are handled differently on the two sides: a config-side tags list skips an entry that is not a string via comparableTags, while a non-string entry in the query's signals.tags goes straight into normalizeTerm and throws TypeError - element types belong to the tool schema, so the engine does not guard against them here."
+        - "Field presence and type validation belongs to the tool schema; scoreProviderRows reads whatever signals it is handed."
+      summary: "Round 2, verification-only, hence empty_commit: no implementation change was needed because both open findings concern the recorded limitation text, not the engine. Limitations were resubmitted as three unique entries — the type-check note, the qualified two-sided tag-entry note (config-side comparableTags skips a non-string entry; a non-string entry in signals.tags reaches normalizeTerm at config.ts:44 and throws TypeError), and the tool-schema note — removing the two exact duplicates and the blanket silent-skip claim. Re-ran the required check through score.test.ts:145-155: a numeric entry in a config tags list is skipped, while { tags: [7] } passed as query signals to scoreProviderRows throws TypeError; that test passes. Validation via the exposed just test recipe: agent-orchestration group pass=64 fail=0, all fifteen groups pass, exit code 0. No files.out entries this round."
       commits:
         start: 54317c510de3a501de17d82b66ecf2ebb63357c4
-        end: 5ef34af64e73d78af5b91a659c0e2a80fc290c24
+        end: 8697586aae0185b4ef9934f10fb3e83c2209db38
         submissions:
           - d73b3f1ae5bceef626c7bbb5206a01743f87b8f8
           - 5ef34af64e73d78af5b91a659c0e2a80fc290c24
+          - 8697586aae0185b4ef9934f10fb3e83c2209db38
     - id: ao-score-complexities
       status: todo
       goal: "Score complexity entries for the complexities tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations B and D), Fixture coverage, and decision 7 in \"Decisions made during ledger authoring\"."
