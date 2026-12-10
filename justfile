@@ -71,6 +71,7 @@ test:
     run_group "provider-rules test" just -f "${justfile}" provider-rules test
     run_group "feature-ledger check" just -f "${justfile}" feature-ledger check
     run_group "feature-ledger test" just -f "${justfile}" feature-ledger test
+    run_group "agent-orchestration test" just -f "${justfile}" agent-orchestration test
     run_group "ui-capture test" just -f "${justfile}" ui-capture
     run_group "skills test" just -f "${justfile}" skills
     run_group "suite isolation" node --test "{{ REPO }}/tests/suite-isolation.test.ts"
@@ -255,6 +256,40 @@ feature-ledger action="check" *args="":
     set -euo pipefail
 
     ext_dir="{{ REPO }}/extensions/feature-ledger"
+    action="$1"
+    shift; # Shift for `action`
+
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
+    for arg in "$@"; do
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
+    done
+
+    case "${action}" in
+        check)
+            cmd=(node "${ext_dir}/check.ts")
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
+            ;;
+        test)
+            cmd=(node --test "${ext_dir}"/*.test.ts)
+            if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+            if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
+            ;;
+        *)
+            echo "unknown action: ${action}" >&2
+            exit 2
+            ;;
+    esac
+
+# Check or test the agent-orchestration extension. Actions: check, or test. Pass Node options after `--` (for example `just agent-orchestration test -- --test-name-pattern=scoring`).
+[arg('action', pattern='check|test', help='check, or test')]
+[group('test')]
+agent-orchestration action="check" *args="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    ext_dir="{{ REPO }}/extensions/agent-orchestration"
     action="$1"
     shift; # Shift for `action`
 
