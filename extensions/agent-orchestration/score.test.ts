@@ -65,6 +65,20 @@ test("exact equality with a name beats membership in a tag list", () => {
 	assert.deepEqual(scored(fixture, { tags: ["local", "cheap"] }), [{ provider: "local", model: "cheap", score: 0.6 }]);
 });
 
+test("the highest qualifying award wins even when a config reverses the built-in order of two values", () => {
+	// Nothing checks ordering between groups, so the size order above is the built-in default, not a rule the engine may
+	// assume. A term that qualifies for two awards must take the larger whatever each field holds.
+	const reversed = { weights: { shared: { tags: 0.2, name_partial: 0.5 } } };
+	// `github` is both a member of claude-sonnet-5.5's own tags and a substring of github-copilot: it takes 0.5, not 0.2.
+	assert.deepEqual(scored(PLAN_FIXTURE, { tags: ["github"] }, reversed), [
+		{ provider: "strata", model: "qwen3.8-flash-next", score: 0 },
+		{ provider: "github-copilot", model: "claude-sonnet-5.5", score: 0.5 },
+	]);
+	// Exact equality with a name is also a substring hit, so an exact-name term compares its name award with the
+	// substring award and keeps the larger. Here the substring value is the larger one.
+	assert.equal(scored({ providers: { local: { tags: [], models: { cheap: {} } } } }, { tags: ["cheap"] }, { weights: { provider: { model: 0.1 }, shared: { name_partial: 0.5 } } })[0].score, 0.5);
+});
+
 test("a model with no tags reads its parent provider's list", () => {
 	// The divergent case from simulation A: nothing on the row itself, so `local` comes from the parent and still awards once.
 	const fixture = { providers: { strata: { tags: ["local", "sequential"], models: { "qwen3.8-flash-next": {} } } } };

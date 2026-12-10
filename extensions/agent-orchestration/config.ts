@@ -530,14 +530,15 @@ function fieldAward(row: ModelRowSignals, providerField: string, modelField: str
 	return 0;
 }
 
-/** The highest single award one normalised term takes against one row. Values are ordered by size, so max(award) is the rule: exact equality with a name beats membership in the row's own tags, which beats a substring hit against a name. Membership falls back to the parent provider's list only for a term the row does not carry, and a term never earns twice. A term that hits nothing awards 0. */
+/** The highest single award one normalised term takes against one row. A term can qualify for several awards at once — exact equality with a name is also a substring hit, and tag membership can sit alongside one — so the rule is the maximum of everything it qualifies for, not the first branch in source order. Nothing enforces the built-in size order between groups: every award accepts any weight in (0, 1], so a config that reverses two values must still get the higher one. Membership counts once whichever list answers, and the parent list speaks only for a term the row does not carry. A term that hits nothing awards 0. */
 function termAward(term: string, row: ModelRowSignals, weights: EffectiveScoring["weights"]): number {
-	if (term === row.providerName) return weights.provider.provider; // exact equality with a provider name
-	if (term === row.modelName) return weights.provider.model; // exact equality with a model name
-	if (row.ownTags.includes(term)) return weights.shared.tags; // the row reads its own tags first
-	if (row.parentTags.includes(term)) return weights.shared.tags; // the parent list answers only for a term the row does not carry
-	if (nameMatches(term, row.modelName) || nameMatches(term, row.providerName)) return weights.shared.name_partial;
-	return 0;
+	const qualified = [0];
+	if (term === row.providerName) qualified.push(weights.provider.provider); // exact equality with a provider name
+	if (term === row.modelName) qualified.push(weights.provider.model); // exact equality with a model name
+	// The row reads its own tags first; the parent list answers only for a term the row does not carry. Either way the term earns membership once.
+	if (row.ownTags.includes(term) || row.parentTags.includes(term)) qualified.push(weights.shared.tags);
+	if (nameMatches(term, row.modelName) || nameMatches(term, row.providerName)) qualified.push(weights.shared.name_partial);
+	return Math.max(...qualified);
 }
 
 /** Score every model row under providers against one query's signals. A provider with no models block has no scored unit and contributes no row. Rows come back in config order, unsorted and unfiltered: sorting, threshold, cap, and ties belong to ao-results. */
