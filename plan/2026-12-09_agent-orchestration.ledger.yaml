@@ -452,7 +452,7 @@ ledger:
       goal: "Expose the two query tools in Pi. See plan/2026-12-09_agent-orchestration.md, section Tool contracts (orchestrate_providers, orchestrate_complexities)."
       short_goal: Register orchestrate_providers and orchestrate_complexities in index.ts and in package.json.
       review: true
-      failed_reviews: 1
+      failed_reviews: 2
       findings:
         - id: finding-18d64247-c14a-4952-9579-544040a996c8
           status: open
@@ -487,12 +487,15 @@ ledger:
         - "pi-schema validates with coercion enabled, so a scalar such as label: 7 is accepted at argument-validation time; the test asserts the schema declares label as a required string and covers empty-after-trimming content through checkQueryLabels instead of asserting runtime rejection of a coerced scalar."
         - "Refusals reach the caller as isError text prefixed with the tool name, following extensions/feature-ledger/index.ts error style; the problem lines themselves are unchanged."
         - "No conflict found between the plan's Tool contracts section and behaviour already recorded by earlier items."
-      summary: "Added extensions/agent-orchestration/index.ts registering orchestrate_providers and orchestrate_complexities in feature-ledger house style: strict schemas requiring queries plus a required string label (role additionally required for complexities), value vocabularies referenced from config.ts constants rather than copied, prepareArguments through lib/args normalizeJsonEncoded, handlers that run checkConfig first, refuse with the unchanged problem list, then call checkQueryLabels before scoring, and return the JSON response from buildProviderResponse / buildComplexityResponse. Only absence is decided by the handler: an omitted optional signal stays absent while tags becomes [], because the builders read tags as a list. Added package.json pi.extensions entry for the extension. Added extensions/agent-orchestration/tools.test.ts: integration-style contract tests against temp fixtures with HOME pointed at a temp home and both Pi path variables cleared per case, covering registration shape, refusal on an absent required field, trimming-only labels refused as content before scoring, gate-before-labels ordering, and the full reported shape for both tools including the below-threshold note and role/complexity on complexity rows. Full suite passes."
+        - "The guard cannot see the original type on the JSON-encoded path because decode validates through the same coercing validator; that behaviour is asserted rather than enforced."
+        - "No TypeScript compiler is installed in this repository, so no typecheck was run beyond the tests."
+      summary: "Added requireStringLabels in extensions/agent-orchestration/index.ts and wired it into prepareArguments for both tools: it reads arguments after JSON decoding and before Pi's coercing validator, refuses a label the caller sent that is not a string naming queries[N].label, and leaves absence to the schema so label content stays with checkQueryLabels. tools.test.ts now runs an argument-stage failure as Pi reports it (message unchanged, no tool-name prefix) and asserts a numeric label on both tools, that this refusal reaches the caller ahead of the config gate, that a valid numeric-looking string label is echoed unchanged on the echo entry and its row, and that inside JSON-encoded text the scalar arrives as the converted \"7\". just_test passes with agent-orchestration pass=110 fail=0."
       commits:
         start: 4eb5568718ce191aa8b8d8e0d86e599a1fad9a59
-        end: 07f98bff1bbb4e73f3ec96347ee1d3daf6f16186
+        end: 0998099e37b0b909ebdf099a70cda1d190c99131
         submissions:
           - 07f98bff1bbb4e73f3ec96347ee1d3daf6f16186
+          - 0998099e37b0b909ebdf099a70cda1d190c99131
     - id: ao-check-tool
       status: todo
       goal: "Add the diagnostic tool, its CLI, and the example config. See plan/2026-12-09_agent-orchestration.md, sections orchestrate_check, resources/example.yaml, and decisions 6, 11, 12, 13, and 14 in \"Decisions made during ledger authoring\"."
