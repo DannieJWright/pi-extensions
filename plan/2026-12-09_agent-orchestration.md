@@ -22,11 +22,59 @@ Ownership split: this work owns **model/thinking/parallel selection**. Subagent 
 | `skills/agent-orchestration/references/example.yaml` | Worked example config bundled inside the skill folder (self-contained). |
 | `justfile` | New `[group('test')]` recipe `agent-orchestration check` / `... test`, added as two group lines (check and test) under the isolation guard, following the `[arg('action', pattern='check|test')]` shape used by the neighbouring recipes. |
 
-No `subagents/` directory. A skill file names no command defined in this repository; it names tools (`orchestrate_providers`, `orchestrate_check`) and defers to the working project's recipes.
+No `subagents/` directory. A skill file names no command defined in this repository; it names tools (`orchestrate_providers`, `orchestrate_complexities`, `orchestrate_check`) and defers to the working project's recipes.
+
+## Skill file contents
+
+The Deliverables table lists the files; this states what goes inside each one.
+
+### SKILL.md
+
+Frontmatter follows the repository skill-writing rules:
+
+- description states WHAT and WHEN, with trigger phrases; within 1024 characters; no angle brackets.
+- `name` is kebab-case and matches the folder name exactly.
+- Negative triggers included (see Skill behavior).
+
+Body is a router, kept short so the reader loads details only when needed:
+
+1. One-line statement of what the skill does and the ownership split (this work selects model/thinking/parallel; dispatch mechanics stay with the working project's subagent skill).
+2. A Resources table naming each bundled file and when to read it.
+3. Routing rule for which tool to call.
+4. The ambiguity rule, stated by reference to query-rules.md rather than restated.
+5. The parallel ceiling duty, stated by reference to the concurrency rules below.
+
+It must not restate merge keywords or agent-to-agent inheritance, which belong to the permission-mode generator README as the single source, and it must not name any recipe or script defined in this repository.
+
+### resources/config-format.md
+
+Single source for schema and precedence. Contents required:
+
+- top-level keys and where roles and models may appear;
+- root priority order and the field-by-field deep merge rule;
+- array replacement, atomic `model` object, shorthand normalization before merge;
+- quoting caveats from the shared YAML subset: bare numeric, `true`, `false`, and `null` scalars become non-strings, so a tag such as `5` or an id such as `3.5` must be quoted; keys containing `/` or `:` need quoting; duplicate keys are a parse error;
+- thinking vocabulary.
+
+### resources/query-rules.md
+
+Single source for scoring. Contents required: the weight values, term definition, inclusive threshold, result cap, tie reporting, unresolved-value reporting, and the zero-passing-row behaviour. Values here must equal the constants exported by `config.ts`; a test asserts that equality.
+
+### references/orchestrator-workflow.md
+
+Steps, in order: invoke whatever subagent skill the agent has available so it knows its real roles and tools (no package named); read the inventory through `orchestrate_check` when roles or tags are unknown; extract terms per role using the term definition in query-rules.md; build one call per tool needed (a mixed request needs both); read results; apply the parallel ceiling; dispatch.
+
+### references/example.yaml
+
+Self-contained worked example matching the documented shapes. No literal personal paths, no `/home/<name>`, nothing pointing at a user's real config.
+
+### Directory convention
+
+Existing skills in this repository use one directory form for supporting files. Pick one and use it consistently instead of mixing `resources/` and `references/`. **[rec]** Match the existing skills.
 
 ## Config file
 
-Priority order, highest first. `.yaml` or `.yml` accepted at every root:
+Priority order, highest first. `.yaml` or `.yml` accepted at every root. When both exist at the same root, `.yaml` wins and the other file is ignored with a note naming it.
 
 1. `./.agents/agent-orchestration.yaml` (workspace) — highest
 2. `~/.pi/agent/agent-orchestration.yaml` (Pi root)
@@ -95,6 +143,18 @@ Thinking vocabulary follows Pi's documented set: `off, minimal, low, medium, hig
 
 Validation gate, same shape as feature-ledger: one entry point shared by all three tools — resolve path, read once, check parsed values. Problem lines name the field and its position (`complexities.low-local.agents.worker.thinking must be one of ...`). Unknown top-level and block keys are refused. On problems the two query tools refuse with that problem list; `orchestrate_check` returns it as `ok: false` plus `problems`, because it is the diagnostic tool and has nothing to score. It is also the only tool that reports filesystem findings (missing or unreadable files). No test reads live `~/.pi` or `~/.agents`.
 
+The refusal shape is stated explicitly, matching feature-ledger: `{ path, ok, problems, warnings }`, with `isError` set only when `problems` is non-empty. A warning does not fail the check — for example a named file that does not exist yet.
+
+Cross-reference checks, run on the merged result:
+
+- `defaults.complexity` names a complexity that exists;
+- `agents.<role>.model` points at a provider and model id present under `providers`;
+- shorthand `defaults.model: <id>` resolves to an id present under that provider.
+
+Range checks: weights within (0, 1]; threshold within (0, 1); cap an integer ≥ 1; `parallel` an integer where -1 means unlimited. Problem lines name the originating file once several roots are merged, not only the field path.
+
+The loader takes injected `{ cwd, home, env }` rather than reading `os.homedir()`, because two roots sit under `~` and the Pi root can be relocated.
+
 ## Attribute fill order
 
 For each field (thinking, parallel), walk the layers in this order and take the first value found. A layer that does not define the field passes to the next layer down:
@@ -161,7 +221,7 @@ const QUERY_SCORES = {
 Matching rules:
 
 - One unified scoring flow; no exact/partial split. Query tags do not need to match 1:1.
-- Deterministic stages decide only *whether* a term hits a source, not which award it takes. No fuzzy spelling correction. A term is one whitespace-delimited token, lowercased, with surrounding punctuation stripped. The skill turns prose into terms before calling the tools; the tools receive terms, not sentences. Matching against names and tag lists is case-insensitive.
+- Deterministic stages decide only *whether* a term hits a source, not which award it takes. No fuzzy spelling correction. A term is one whitespace-delimited token, lowercased, with surrounding punctuation stripped. The skill turns prose into terms before calling the tools; the tools receive terms, not sentences. Matching against names and tag lists is case-insensitive. Terms shorter than three characters are skipped, so a single letter cannot satisfy a substring test against every name.
 - **One contribution per term.** Each query term earns exactly one award: the highest-value award among the sources it hits. Values are ordered by size, so there is no separate stage tie-break — `max(award)` is the rule:
   1. exact equality with an item name — complexity 0.4, provider/model 0.3
   2. membership in that item's tag list — 0.2
@@ -286,9 +346,9 @@ When no row passes the threshold, `results` is empty and the response reports `b
 
 Input: `{ queries: [ { role, tags?, thinking?, parallel? } ] }`. Arrays required. At least one signal, or the default path applies.
 
-What `role` is: the subagent role name — the word the orchestrating agent will actually launch a child as (`worker`, `reviewer`, `scout`, etc). It is not a scored signal. It selects which entry inside the matched complexity supplies the values: `complexities.<selected>.agents.<role>` first, otherwise that complexity's `defaults`. So `role` is the caller saying "this result is for my worker", not "give me the worker-shaped candidate". A role that does not exist under the matched complexity is not an error: the complexity's `defaults` entry is used as its role entry, and the response says so in `source_layer` (`complexities.low-local.defaults`) rather than inventing a role. Role names are compared with the config key after the same normalisation as query terms (trimmed, lowercased); the config should keep role keys lowercase so the lookup is unambiguous.
+What `role` is: the subagent role name — the word the orchestrating agent will actually launch a child as (`worker`, `reviewer`, `scout`, etc). It is not a scored signal. It selects which entry inside the matched complexity supplies the values: `complexities.<selected>.agents.<role>` first, otherwise that complexity's `defaults`. So `role` is the caller saying "this result is for my worker", not "give me the worker-shaped candidate". A role that does not exist under the matched complexity is not an error: the complexity's `defaults` entry is used as its role entry, and the response says so in `source_layer` (`complexities.low-local.defaults`) rather than inventing a role. Role names are compared with the config key after the same normalisation as query terms (trimmed, lowercased); the config should keep role keys lowercase so the lookup is unambiguous. A plural form in prose is reduced to its singular before comparison, so "reviewers" matches `agents.reviewer`. **[rec]** Reduce simple plurals by dropping a trailing `s` only when the exact form does not match; do not attempt stemming beyond that.
 
-The query echo carries `role` in place of the input provider and model fields; each result row still reports the resolved provider and model. The agent makes no decision; it uses whatever maps to its query id for its role.
+The query echo carries `role` in place of the input provider and model fields; each result row still reports the resolved provider and model. Query ids are scoped to one call. A request that needs both tools produces two calls, so `q1` can appear in both responses; correlate rows by tool plus id, and accept an optional `label` string echoed unchanged from the query for mixed requests. `truncated` is set per row when `result_cap` cut off further candidates for that query, and is false otherwise.
 
 Output shape, using the fixture config from Worked calculation breakdown, matching Simulation B:
 
@@ -320,6 +380,14 @@ Differences from `orchestrate_providers`, stated exactly:
 - Rows below threshold behave the same way: empty `results`, plus `best_score` and a note naming the closest candidate even though it did not pass.
 
 Both tools resolve only. Neither dispatches, tracks live children, or enforces caps at runtime.
+
+### Parallel ceiling rules
+
+- `parallel` is a **ceiling**, not a requested count. It states the maximum number of children allowed at the same time for the scope it is written on.
+- One effective number per result item, taken from the first layer in the fill order. `-1` means unlimited.
+- The ceiling belongs to the scope it is defined on. When two roles resolve to the same provider and model, they share that one number: total concurrent children for that model is the ceiling, not each role's ceiling added together.
+- When more children are needed than the ceiling allows, **[rec]** run them in waves of the ceiling size and say that queueing happened. Ask the user only when they explicitly wanted every child at once.
+- Tags carry no built-in meanings. A tag such as `sequential` means whatever the config author intended; the skill must not invent a meaning for it. Recorded here as still open rather than assumed.
 
 ### `orchestrate_check`
 
@@ -382,7 +450,7 @@ Routing rule in SKILL.md:
 - user describes the character of the work (cost, size, thinking depth, local/remote) → `orchestrate_complexities`
 - nothing specified → `orchestrate_complexities` with just the role, which lands on the default chain
 
-Steps in `references/orchestrator-workflow.md`: first invoke any subagent skill available to the agent so it knows which roles and tools it actually has (no package named); then extract signals per role from the user's phrasing as terms — one whitespace-delimited token, lowercased, surrounding punctuation stripped, matching case-insensitive — build one batched call, read results, respect parallel caps, dispatch. Ambiguity: take the top-scoring row silently when the user gave a specific instruction and exactly one row is at the top; ask when the phrasing left the choice open and more than one row passes the threshold, presenting options labeled with scores and offering defaults as an option. Report a tie to the user rather than picking one. When no row passes, return an empty result with the best score observed and the default-chain fallback noted, and let the skill ask the user rather than guess.
+Steps in `references/orchestrator-workflow.md`: first invoke any subagent skill available to the agent so it knows which roles and tools it actually has (no package named); then read appropriate routed skill files from this skill; then run `orchestrate_check` to gain knowledge of what is available; then extract signals per role from the user's phrasing as terms — one whitespace-delimited token, lowercased, surrounding punctuation stripped, matching case-insensitive — build one call per tool needed (a mixed request needs both), read results, apply the parallel ceiling rules, dispatch. Ambiguity: take the top-scoring row silently when the user gave a specific instruction and exactly one row is at the top; ask when the phrasing left the choice open and more than one row passes the threshold, presenting options labeled with scores and offering defaults as an option. Report a tie to the user rather than picking one. When no row passes, return an empty result with the best score observed and the default-chain fallback noted, and let the skill ask the user rather than guess.
 
 Frontmatter description states what it does and when to use it, with trigger phrases such as "which model should this subagent use", "use the local strata provider", "cheap remote worker and high-thinking local reviewers". Negative triggers: not used for plain delegation when the user already named the model, and not used for task lists unrelated to subagent selection.
 
@@ -398,9 +466,7 @@ Shape assertions for the three contracts:
 - `orchestrate_check`: `sources` lists all three roots in priority order with read flags; `effective_config` shows merged values as they resolve (an unset model default is null); the `ok: false` path returns problems without scoring; with `PI_AGENT_ORCHESTRATION_PATH` set only that entry appears.
 - Both query tools: empty `results` plus `best_score` when nothing passes threshold.
 
-Skill-side checks live in `skills/agent-orchestration/skill.test.mjs`, run through the existing skills group, which discovers only `*.test.mjs`. They assert frontmatter parsing, name-matches-folder, bundled paths resolving from the skill root, and the scan described below.
-
-Add a scan over every file under `skills/agent-orchestration/` for `just `, repository script names, and literal personal paths such as `/home/<name>`, including `references/example.yaml`.
+Skill-side checks live in `skills/agent-orchestration/skill.test.mjs`, run through the existing skills group, which discovers only `*.test.mjs`. They assert frontmatter parsing, name-matches-folder, the description length limit and absence of angle brackets, bundled paths resolving from the skill root, and the scan described below. They also assert that the numbers written in `query-rules.md` and `config-format.md` equal the constants exported by `config.ts`, which is what makes those files the single source rather than a copy.
 
 ### Fixture coverage
 
@@ -423,7 +489,20 @@ Add a scan over every file under `skills/agent-orchestration/` for `just `, repo
 
 Live-session targets are out of scope for repository checks and are verified manually by the user: resolves a dispatch plan in one tool call per batch with no guessed models; zero failed tool calls per run; consistent complexity choice across repeat runs; no user correction needed when they specify nothing; trigger tests on the phrases above. The with-and-without comparison cannot be observed by a test, so it is recorded as out of scope rather than claimed as passing.
 
-## Decisions carried forward from recommendations — correct any of these
+## Third-party content
+
+No prompt text or code is taken from another repository at this time. If any wording overlaps an installed package skill, add its entry to the root `NOTICE` before use — source URL, license, copyright holder, observed version, where it is used here, and what changed. Do not commit a third-party prompt body; reference the source by path. Record "no third-party text used" in the pull request when nothing was taken.
+
+## Open points needing your confirmation
+
+These are recorded with recommendations but not settled:
+
+1. Directory form for supporting files: match existing skills (**[rec]**) rather than mixing `resources/` and `references/`.
+2. Meaning of tags such as `sequential`: no built-in meaning, author-defined (**[rec]**).
+3. Behaviour when requested children exceed a ceiling: wave batching without asking (**[rec]**).
+4. Simple plural reduction for role lookup: drop trailing `s` only on an exact-match miss (**[rec]**).
+5. Id handling across two tools in one request: optional echoed `label` (**[rec]**).
+6. Whether `agent-orchestration check` validates `references/example.yaml` through the same gate (**[rec]** yes).
 
 1. Cross-root deep merge field by field, higher priority wins per field (rather than first file found). Priority order highest first: workspace `./.agents` > Pi root `~/.pi/agent` > agent root `~/.agents/configs`. When `PI_AGENT_ORCHESTRATION_PATH` is set, that single file is the whole config and no root is read. Arrays are replaced, not concatenated; a file that fails to parse is refused. **Confirmed.**
 2. Complexity layer beats the provider model definition for attributes, because your config comments say a model definition is a default "unless overridden in a strategy". **Confirmed.**
@@ -450,3 +529,6 @@ Live-session targets are out of scope for repository checks and are verified man
 23. `orchestrate_check` takes no arguments (`{}`), including no optional path override or detail level. **Confirmed.**
 24. On validation failure the query tools refuse with the problem list; `orchestrate_check` reports it as `ok: false` plus `problems` instead of refusing. **Confirmed** (this supersedes the earlier "every tool refuses" wording in the Validation gate).
 25. Role lookup normalises the role string like a query term (trim, lowercase) before comparing with the config key; skill guidance keeps role keys lowercase. An unmatched role falls back to the complexity defaults and `source_layer` names that layer. **Confirmed.**
+26. When `.yaml` and `.yml` exist at the same root, `.yaml` wins and the other is ignored with a note. **Confirmed.**
+27. `parallel` is a ceiling, not a requested count. **Confirmed.**
+28. Skill files name all three tools, including `orchestrate_complexities`; the earlier omission was because that tool came later. **Confirmed.**
