@@ -352,10 +352,12 @@ ledger:
         submissions:
           - 5c466c86185baae636e0d6d79e484ec97c8d5539
     - id: ao-resolve
-      status: todo
+      status: done
       goal: "Fill identity and attributes for a scored candidate. See plan/2026-12-09_agent-orchestration.md, sections Attribute fill order, Identity resolution, and orchestrate_complexities (role lookup and source_layer)."
       short_goal: "Resolve provider, model, thinking, and parallel through the fill order with source_layer."
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - "thinking and parallel fill from the first layer that defines them: query override, complexities.<c>.agents.<role>, complexities.<c>.defaults, providers.<p>.models.<m>, providers.<p>.defaults, top-level defaults; otherwise null with an unresolved note."
         - "A higher layer that defines parallel -1 wins over a lower positive value; there is no min-of-layers rule."
@@ -371,12 +373,21 @@ ledger:
       files:
         in:
           - extensions/agent-orchestration/config.ts
-        out: []
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/resolve.test.ts
       tests:
         - extensions/agent-orchestration/resolve.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "Threshold, result cap, best_score and tie reporting belong to item ao-results, so bestCandidate keeps config order on ties here."
+        - "Resolution reads present values as written, which assumes the gate ran first; shape checks are not repeated here."
+        - "field_layers records only fields supplied by a different layer than identity, as specified in the plan's output contract."
+      summary: "Added fill-order identity and attribute resolution to extensions/agent-orchestration/config.ts: per-field layers walk query override, role entry or complexity defaults, resolved model row, provider defaults, top-level defaults, then null plus an unresolved note. Identity is fixed before attributes fill; nothing is invented, -1 beats a lower positive value, and each tool walks only its own layers. Every resolved row reports source_layer for identity plus field_layers naming any layer that supplied thinking or parallel differently. Query signals carry optional thinking/parallel as layer 1. Added extensions/agent-orchestration/resolve.test.ts with 13 tests asserting the documented worked simulations B and D at their exact values, including per-layer reporting when thinking and parallel come from providers.github-copilot.models.claude-sonnet-5.5 while identity comes from complexities.remote-low.agents.reviewer, plus unknown-role fallback, plural/singular role matching, unresolved-null notes, identity rules, default-chain selection through defaults.complexity, and no cross-tool borrowing. Validation: just_test exit 0, agent-orchestration group pass=88 fail=0, feature-ledger check pass=1 fail=0."
+      commits:
+        start: d0216cb1240ca6514a6baac5a0213b15860e491b
+        end: 61f59e382ce70bc856b81fb0138a0edfceb449fa
+        submissions:
+          - 61f59e382ce70bc856b81fb0138a0edfceb449fa
     - id: ao-results
       status: todo
       goal: "Turn scored and resolved candidates into the response shape. See plan/2026-12-09_agent-orchestration.md, sections Scoring (threshold, cap, ties, no-signal exception), Tool contracts, and decisions 5 and 10 in \"Decisions made during ledger authoring\"."
