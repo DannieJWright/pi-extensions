@@ -122,6 +122,48 @@ function recordRead(result: LoadResult, source: ConfigSource, namedByEnv: boolea
 	result.documents.push({ source, values });
 }
 
+/** A plain mapping merges field by field. Arrays and scalars do not. */
+function isPlainMap(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A model object is one value: it is replaced whole, never merged into another model object. */
+const MODEL_FIELD = "model";
+
+/** Shorthand `defaults.model: <id>` under a provider becomes `{ provider, id }`, so both spellings compare equal before merging. Only strings are normalised; anything else passes through for the validator to refuse. */
+function normalizeProviderShorthand(values: Record<string, unknown>): Record<string, unknown> {
+	if (!isPlainMap(values.providers)) return values;
+	const providers: Record<string, unknown> = {};
+	for (const [providerName, provider] of Object.entries(values.providers)) {
+		if (!isPlainMap(provider)) {
+			providers[providerName] = provider;
+			continue;
+		}
+		const defaults = provider.defaults;
+		if (!isPlainMap(defaults) || typeof defaults[MODEL_FIELD] !== "string") {
+			providers[providerName] = provider;
+			continue;
+		}
+		providers[providerName] = { ...provider, defaults: { ...defaults, [MODEL_FIELD]: { provider: providerName, id: defaults[MODEL_FIELD] } } };
+	}
+	return { ...values, providers };
+}
+
+/** Fill every field the pass has not set yet. A field already present came from a higher-priority file and keeps its value. */
+function fillMissing(target: Record<string, unknown>, incoming: Record<string, unknown>, path: string, origin: string, origins: Record<string, string>): void {
+	for (const [key, value] of Object.entries(incoming)) {
+		const fieldPath = path === "" ? key : `${path}.${key}`;
+		if (!Object.hasOwn(target, key)) {
+			target[key] = structuredClone(value);
+			origins[fieldPath] = origin;
+			continue;
+		}
+		if (isPlainMap(target[key]) && isPlainMap(value) && key !== MODEL_FIELD) {
+			fillMissing(target[key], value, fieldPath, origin, origins);
+		}
+	}
+}
+
 export function loadConfigFiles(context: LoadContext): LoadResult {
 	const result: LoadResult = { ok: false, problems: [], warnings: [], sources: [], documents: [] };
 	const envPath = context.env[ENV_PATH_NAME];
@@ -143,4 +185,33 @@ export function loadConfigFiles(context: LoadContext): LoadResult {
 	}
 	result.ok = result.problems.length === 0;
 	return result;
+}
+
+/** The merged config plus where each field came from, so a later problem line can name the originating file. */
+export interface MergedConfig {
+	values: Record<string, unknown>;
+	/** Field path -> the config file that supplied it, in the dotted form problem lines use (`complexities.low-local.agents.worker.thinking`). A value taken whole records its own path; a field inside it resolves through that entry. */
+	origins: Record<string, string>;
+}
+
+/** Merge the parsed documents field by field, highest priority first. Unknown keys are not checked here; they are refused on the merged result in ao-config-validate. */
+export function mergeDocuments(documents: ParsedDocument[]): MergedConfig {
+	const merged: Record<string, unknown> = {};
+	const origins: Record<string, string> = {};
+	for (const document of documents) {
+		// Shorthand is normalised per file before merging, so an atomic model object from a higher-priority root replaces it whole.
+		fillMissing(merged, normalizeProviderShorthand(document.values), "", document.source.path, origins);
+	}
+	return { values: merged, origins };
+}
+
+/** The file a field came from, or an empty string when no file supplied it. Walks up the field path so a field inside a value taken whole still names its file. */
+export function fieldOrigin(merged: MergedConfig, fieldPath: string): string {
+	const segments = fieldPath.split(".");
+	while (segments.length > 0) {
+		const recorded = merged.origins[segments.join(".")];
+		if (recorded !== undefined) return recorded;
+		segments.pop();
+	}
+	return "";
 }
