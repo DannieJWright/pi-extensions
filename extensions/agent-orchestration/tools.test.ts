@@ -16,6 +16,7 @@ import { ENV_PATH_NAME } from "./config.ts";
 const BASENAME = "agent-orchestration.yaml";
 const PROVIDERS = "orchestrate_providers";
 const COMPLEXITIES = "orchestrate_complexities";
+const CHECK = "orchestrate_check";
 
 const tools: Record<string, any> = {};
 extension({ registerTool: (tool: any) => { tools[tool.name] = tool; } } as unknown as Parameters<typeof extension>[0]);
@@ -66,8 +67,9 @@ function validate(name: string, args: Record<string, unknown>): any {
 	return validateToolArguments(tools[name], { type: "toolCall", id: "test", name, arguments: tools[name].prepareArguments(args) } as any);
 }
 
-test("registers exactly the two query tools with queries required and a required label in each schema", async () => {
-	assert.deepEqual(Object.keys(tools), [PROVIDERS, COMPLEXITIES]);
+test("registers exactly the two query tools plus the check tool, with queries required and a required label in each query schema", async () => {
+	// The check tool takes no arguments, so its own contract lives in check.test.ts; here it only has to be present as the third registration.
+	assert.deepEqual(Object.keys(tools), [PROVIDERS, COMPLEXITIES, CHECK]);
 	const requiredFields: Record<string, string[]> = { [PROVIDERS]: ["label"], [COMPLEXITIES]: ["label", "role"] };
 	for (const name of [PROVIDERS, COMPLEXITIES]) {
 		const queryItem = tools[name].parameters.properties.queries;

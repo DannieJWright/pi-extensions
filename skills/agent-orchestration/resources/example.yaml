@@ -1,0 +1,48 @@
+# Worked example for the agent-orchestration skill: two access paths, two kinds of work, and role entries under each kind.
+# Every value below is something a tool reads, so this file also serves as the fixture the check action validates by default. It is an example,
+# not a live user config, and nothing here points at a personal path.
+
+providers:
+  strata:
+    tags: [local, sequential]
+    models:
+      # A small local model worth using when cost and locality matter more than depth.
+      qwen3.8-flash-next:
+        tags: [cheap, local, medium, smart, high, sequential]
+        thinking: medium
+        parallel: 1
+  github-copilot:
+    tags: [remote, sequential]
+    models:
+      # A remote model worth using when the work needs its full reasoning depth.
+      claude-sonnet-5.5:
+        tags: [remote, low, cheap, dumb, github, copilot]
+        thinking: high
+        parallel: -1
+
+complexities:
+  low-local:
+    tags: [cheap, low, local, dumb, low-complexity]
+    agents:
+      worker:
+        model: { provider: strata, id: qwen3.8-flash-next }
+        thinking: medium
+        parallel: 5
+      reviewer:
+        model: { provider: strata, id: qwen3.8-flash-next }
+        thinking: off
+        parallel: 1
+  remote-low:
+    tags: [remote, low, cheap, dumb, github, copilot]
+    agents:
+      reviewer:
+        model: { provider: github-copilot, id: claude-sonnet-5.5 }
+        thinking: off
+        parallel: 3
+
+# Top-level defaults apply to any query nothing else resolves. The model field stays absent on purpose: both names are required together, so an
+# example that cannot name a real pair reports null instead of inventing one.
+defaults:
+  thinking: medium
+  parallel: 1
+  complexity: low-local

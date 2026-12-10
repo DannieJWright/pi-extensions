@@ -184,16 +184,24 @@ function fillMissing(target: Record<string, unknown>, incoming: Record<string, u
 	}
 }
 
+function emptyLoadResult(): LoadResult {
+	return { ok: false, problems: [], warnings: [], sources: [], documents: [] };
+}
+
+/** Read one file the caller named by name: it is the whole config, no root is consulted, and a failure to read or parse it is a problem rather than a reason, because that exact file was asked for. A relative path resolves from the injected cwd. */
+function loadNamedFile(context: LoadContext, path: string): LoadResult {
+	const result = emptyLoadResult();
+	const source: ConfigSource = { root: ENV_PATH_NAME, path, read: false, reason: "file not present" };
+	result.sources.push(source);
+	recordRead(result, source, true);
+	result.ok = result.problems.length === 0;
+	return result;
+}
+
 export function loadConfigFiles(context: LoadContext): LoadResult {
-	const result: LoadResult = { ok: false, problems: [], warnings: [], sources: [], documents: [] };
+	const result = emptyLoadResult();
 	const envPath = context.env[ENV_PATH_NAME];
-	if (envPath) {
-		const source: ConfigSource = { root: ENV_PATH_NAME, path: resolve(context.cwd, envPath), read: false, reason: "file not present" };
-		result.sources.push(source);
-		recordRead(result, source, true);
-		result.ok = result.problems.length === 0;
-		return result;
-	}
+	if (envPath) return loadNamedFile(context, resolve(context.cwd, envPath));
 	for (const { root, dir } of rootsInPriorityOrder(context)) {
 		const source: ConfigSource = { root, path: join(dir, `${CONFIG_BASENAME}.yaml`), read: false, reason: "file not present" };
 		result.sources.push(source);
@@ -1118,14 +1126,13 @@ export interface GateResult {
 	scoring: EffectiveScoring;
 }
 
-/** One validation entry point for all three tools: resolve the path, read once, merge, check. No tool accepts a config another would reject. */
-export function checkConfig(context: LoadContext): GateResult {
-	const loaded = loadConfigFiles(context);
+/** The gate body every entry point shares: merge what was read, then check values and cross-references. `namedPath` is the path an explicit single-file call used; otherwise the reported path is the env variable or the highest-priority root that contributed. */
+function gateFromLoad(context: LoadContext, loaded: LoadResult, namedPath?: string): GateResult {
 	const merged = mergeDocuments(loaded.documents);
 	const problems = [...loaded.problems, ...checkValues(merged), ...checkCrossReferences(merged)];
 	const contributed = loaded.sources.find((source) => source.read || source.reason.startsWith("could not"));
 	return {
-		path: envPathFor(context) ?? contributed?.path ?? "",
+		path: namedPath ?? envPathFor(context) ?? contributed?.path ?? "",
 		ok: problems.length === 0,
 		problems,
 		warnings: [...loaded.warnings],
@@ -1135,7 +1142,117 @@ export function checkConfig(context: LoadContext): GateResult {
 	};
 }
 
+/** One validation entry point for all three tools: resolve the path, read once, merge, check. No tool accepts a config another would reject. */
+export function checkConfig(context: LoadContext): GateResult {
+	return gateFromLoad(context, loadConfigFiles(context));
+}
+
+/* Single-file mode for the CLI: one named file through the same gate, so the check action cannot decide differently about a file than any tool
+   would. The caller names the file explicitly, which is why this mode reads only it and consults no root — the roots belong to the resolution
+   order, and a file named by name is treated as named-by-user, so a read or parse failure is a problem here too. */
+export function checkConfigFile(context: LoadContext, path: string): GateResult {
+	const resolved = resolve(context.cwd, path);
+	return gateFromLoad(context, loadNamedFile(context, resolved), resolved);
+}
+
 function envPathFor(context: LoadContext): string | undefined {
 	const envPath = context.env[ENV_PATH_NAME];
 	return envPath ? resolve(context.cwd, envPath) : undefined;
+}
+
+/** A configured default model as the config writes it. Both names are required together, so the field is either complete or absent. */
+export interface CheckDefaultModel {
+	provider: string;
+	id: string;
+}
+
+/* The top-level defaults exactly as they merged. Nothing is invented for a field no file set, which is why an unset model default reports null
+   rather than a value Pi would have chosen itself. A present value is reported as written; the gate has already refused anything outside its
+   vocabulary, so what reaches here is what the file actually held. */
+export interface CheckDefaultsReport {
+	model: CheckDefaultModel | null;
+	thinking: string | null;
+	parallel: number | null;
+	complexity: string | null;
+}
+
+/** effective_config in the diagnostic tool's shape: the resolved scoring plus the merged top-level defaults. The query tools report only what a scored call used; this is the whole config as it resolves. */
+export interface CheckEffectiveConfig extends EffectiveScoring {
+	defaults: CheckDefaultsReport;
+}
+
+/** One provider in the inventory: its name as written plus the model ids defined under it. */
+export interface CheckProviderEntry {
+	provider: string;
+	models: string[];
+}
+
+/** What orchestrate_check returns: the flat inventory of names, tags and roles, the effective config, sources, ok and problems. It scores nothing, so every array is ordered by name instead of score and no query term reaches any part of it. Names are reported exactly as the config writes them because the caller copies them back into a query. On problems the same shape is returned with whatever parsed, since there is nothing to refuse. */
+export interface CheckResponse {
+	ok: boolean;
+	sources: ConfigSource[];
+	effective_config: CheckEffectiveConfig;
+	providers: CheckProviderEntry[];
+	complexities: string[];
+	roles: string[];
+	tags: string[];
+	problems: string[];
+}
+
+/** Unique names in sorted order. Only strings are names, so an entry the validator already refused contributes nothing here. */
+function sortedNames(names: readonly string[]): string[] {
+	return [...new Set(names)].sort();
+}
+
+/** Tag entries as written. An element that is not a string contributes nothing, for the same reason comparableTags skips one: element types belong to the tool schema, not to an inventory read. */
+function tagEntries(block: Record<string, unknown>): string[] {
+	return Array.isArray(block.tags) ? block.tags.filter((entry) => typeof entry === "string") : [];
+}
+
+/** The merged top-level defaults as they resolve. Shorthand was normalised before merging, so both spellings of `model` read the same way here. */
+function reportCheckDefaults(values: Record<string, unknown>): CheckDefaultsReport {
+	const defaults = entryIn(values, DEFAULTS_SEGMENT) ?? {};
+	const model = isPlainMap(defaults[MODEL_FIELD]) ? defaults[MODEL_FIELD] : undefined;
+	const thinking = defaults[THINKING_FIELD];
+	const parallel = defaults[PARALLEL_FIELD];
+	return {
+		model: model === undefined || typeof model.provider !== "string" || typeof model.id !== "string" ? null : { provider: model.provider, id: model.id },
+		thinking: typeof thinking === "string" ? thinking : null,
+		parallel: typeof parallel === "number" ? parallel : null,
+		complexity: typeof defaults.complexity === "string" ? defaults.complexity : null,
+	};
+}
+
+/** Build the check response from a gate result. Roles come from every `agents` block under a complexity, tags from every tag list at either level plus each complexity's own, and names from the merged keys — all deduplicated by exact string. */
+export function buildCheckResponse(gate: GateResult): CheckResponse {
+	const values = gate.merged.values;
+	const providersBlock = entryIn(values, "providers") ?? {};
+	const complexitiesBlock = entryIn(values, "complexities") ?? {};
+	const roleNames: string[] = [];
+	const tagValues: string[] = [];
+	for (const entry of Object.values(complexitiesBlock)) {
+		if (!isPlainMap(entry)) continue;
+		roleNames.push(...Object.keys(entryIn(entry, AGENTS_SEGMENT) ?? {}));
+		tagValues.push(...tagEntries(entry));
+	}
+	for (const entry of Object.values(providersBlock)) {
+		if (!isPlainMap(entry)) continue;
+		tagValues.push(...tagEntries(entry));
+		for (const model of Object.values(entryIn(entry, MODELS_SEGMENT) ?? {})) {
+			if (isPlainMap(model)) tagValues.push(...tagEntries(model));
+		}
+	}
+	return {
+		ok: gate.ok,
+		sources: gate.sources.map((source) => ({ ...source })),
+		effective_config: { threshold: gate.scoring.threshold, result_cap: gate.scoring.result_cap, weights: structuredClone(gate.scoring.weights), defaults: reportCheckDefaults(values) },
+		providers: sortedNames(Object.keys(providersBlock)).map((provider) => ({
+			provider,
+			models: sortedNames(Object.keys(entryIn(providersBlock[provider], MODELS_SEGMENT) ?? {})),
+		})),
+		complexities: sortedNames(Object.keys(complexitiesBlock)),
+		roles: sortedNames(roleNames),
+		tags: sortedNames(tagValues),
+		problems: [...gate.problems],
+	};
 }

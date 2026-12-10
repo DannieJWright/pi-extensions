@@ -71,6 +71,7 @@ test:
     run_group "provider-rules test" just -f "${justfile}" provider-rules test
     run_group "feature-ledger check" just -f "${justfile}" feature-ledger check
     run_group "feature-ledger test" just -f "${justfile}" feature-ledger test
+    run_group "agent-orchestration check" just -f "${justfile}" agent-orchestration check
     run_group "agent-orchestration test" just -f "${justfile}" agent-orchestration test
     run_group "ui-capture test" just -f "${justfile}" ui-capture
     run_group "skills test" just -f "${justfile}" skills

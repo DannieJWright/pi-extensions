@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Pi extension for the agent-orchestration selection tools. The workflow lives in skills/agent-orchestration/SKILL.md; these two tools
+// Pi extension for the agent-orchestration selection tools. The workflow lives in skills/agent-orchestration/SKILL.md; the two query tools
 // answer which model row a query resolves to, at what thinking level and parallel ceiling. Core logic stays in config.ts so it is testable
-// without a Pi session. Both tools resolve only: they never dispatch work or track children, and unlike orchestrate_check they refuse with
+// without a Pi session. Those two resolve only: they never dispatch work or track children, and unlike orchestrate_check they refuse with
 // the problem list instead of reporting it as data.
 
 import { homedir } from "node:os";
@@ -9,6 +9,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { TSchema } from "typebox";
 import { normalizeJsonEncoded } from "../../lib/args.ts";
 import {
+	buildCheckResponse,
 	buildComplexityResponse,
 	buildProviderResponse,
 	checkConfig,
@@ -21,6 +22,7 @@ import {
 
 const PROVIDERS_TOOL = "orchestrate_providers";
 const COMPLEXITIES_TOOL = "orchestrate_complexities";
+const CHECK_TOOL = "orchestrate_check";
 
 // These schemas decide presence and declared type. Label content belongs to checkQueryLabels, which runs after this gate and before anything is
 // scored, so a label that is empty after trimming or shared by two queries reaches that function rather than being decided here. A node typed
@@ -73,6 +75,10 @@ const COMPLEXITIES_PARAMS = {
 	required: ["queries"],
 	additionalProperties: false,
 } as unknown as TSchema;
+
+/* Nothing is accepted here, not even an optional path override or a detail level: the diagnostic reads the same resolved config the other two
+   would, so an argument could only make it disagree with them. */
+const CHECK_PARAMS = { type: "object", properties: {}, additionalProperties: false } as unknown as TSchema;
 
 // The config is read through the documented resolution order from the session root and the user's Pi home, so neither tool takes a path.
 function callContext(ctx: ExtensionContext): LoadContext {
@@ -144,6 +150,19 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 			} catch (error) {
 				return { content: [{ type: "text", text: `${COMPLEXITIES_TOOL}: ${error instanceof Error ? error.message : String(error)}` }], details: {}, isError: true };
 			}
+		},
+	});
+
+	/* Read-only diagnostic: the same gate, reported as data rather than refused, plus the flat inventory of names, tags and roles the caller needs
+	   before it can build a query. There is no argument to read and nothing to score, so no label rule runs here either. */
+	pi.registerTool({
+		name: CHECK_TOOL,
+		label: "Agent orchestration check",
+		description: `Read the merged agent-orchestration config without scoring anything: which files were read from each root, the effective threshold, cap, weights and top-level defaults as they resolve, and the sorted unique inventory of provider and model names, complexity names, role entries and tags. Takes no arguments. Use it at the start of an orchestration when roles or tags are unknown, so the inventory comes from the config instead of being guessed. Reports problems as ok: false with the same lines the other tools would refuse with.`,
+		parameters: CHECK_PARAMS,
+		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			const gate = checkConfig(callContext(ctx));
+			return { content: [{ type: "text", text: JSON.stringify(buildCheckResponse(gate), null, 2) }], details: {} };
 		},
 	});
 }
