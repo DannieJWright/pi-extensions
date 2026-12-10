@@ -1,4 +1,4 @@
-// Config file discovery and parsing, plus the built-in scoring defaults and the thinking vocabulary for agent-orchestration.
+// Config file discovery and parsing, the built-in scoring defaults, the scoring engine for provider model rows, and the thinking vocabulary for agent-orchestration.
 // This module is the single fallback source for the weights: a consumer config's `scoring` block deep-merges
 // over it, and any key it leaves out takes the value here. The skill's resources files state the same numbers,
 // and a test asserts they are equal. Nothing here reads os.homedir() or process.env directly; index.ts and
@@ -467,6 +467,100 @@ export function effectiveScoring(scoring: Record<string, unknown>): EffectiveSco
 	fillMissing(effective, scoring, "", "", {});
 	fillMissing(effective, scoringBase(), "", "", {});
 	return effective as EffectiveScoring;
+}
+
+// Scoring for the providers tool. The scored unit is one model row: a provider plus one of its model ids. Neither the
+// threshold nor the cap is applied here — ao-results owns those — so every model row walked from the config comes back
+// with whatever score it earned, including a score below the threshold. Explicit name fields add score only; they never
+// filter rows out, so a row under another provider stays a candidate.
+
+/** A providers query's signals: the optional explicit name fields and the tag terms. Presence and type belong to the tool schema; this reads what is present. */
+export interface ProviderQuerySignals {
+	provider?: string;
+	model?: string;
+	tags: readonly string[];
+}
+
+/** One scored model row. Names are reported exactly as the config writes them. */
+export interface ScoredModelRow {
+	provider: string;
+	model: string;
+	score: number;
+}
+
+/** One model row read from the merged config: the names as written, their case-insensitive forms, and the two tag lists — the row's own first, the parent provider's as fallback. */
+interface ModelRowSignals {
+	provider: string;
+	model: string;
+	providerName: string;
+	modelName: string;
+	ownTags: string[];
+	parentTags: string[];
+}
+
+/** Award totals are sums of float weights, so three 0.2 awards would otherwise read as 0.6000000000000001. Reported scores are rounded to this many decimals after the clamp at 1.0. */
+const SCORE_DECIMALS = 9;
+
+function reportedScore(total: number): number {
+	return Number(Math.min(total, 1).toFixed(SCORE_DECIMALS));
+}
+
+/** Case-insensitive form of a config name or tag entry. Internal punctuation stays, so a model id such as qwen3.8-flash-next compares as written. */
+function comparable(raw: string): string {
+	return raw.trim().toLowerCase();
+}
+
+/** Tag entries compared as written apart from case. An entry that is not a string contributes nothing: tags are author-defined strings, and nothing here invents one. */
+function comparableTags(value: unknown): string[] {
+	return Array.isArray(value) ? value.filter((entry) => typeof entry === "string").map(comparable) : [];
+}
+
+/** Exact equality or a substring hit in either direction between a query value (an explicit name field or a term) and a config name. The minimum term length belongs to term normalisation, not to an explicit field, which is a name as the caller wrote it. */
+function nameMatches(queryValue: string, name: string): boolean {
+	return queryValue === name || name.includes(queryValue) || queryValue.includes(name);
+}
+
+/** The award the explicit name fields give one row. Fields are separate signals from the tag terms, so the one-award-per-term rule does not reach across them. When both fields match the same row the pair awards `provider_model` in total, replacing the two single-name awards rather than adding to them. */
+function fieldAward(row: ModelRowSignals, providerField: string, modelField: string, weights: EffectiveScoring["weights"]): number {
+	const providerHit = providerField !== "" && nameMatches(providerField, row.providerName);
+	const modelHit = modelField !== "" && nameMatches(modelField, row.modelName);
+	if (providerHit && modelHit) return weights.provider.provider_model;
+	if (providerHit) return weights.provider.provider;
+	if (modelHit) return weights.provider.model;
+	return 0;
+}
+
+/** The highest single award one normalised term takes against one row. Values are ordered by size, so max(award) is the rule: exact equality with a name beats membership in the row's own tags, which beats a substring hit against a name. Membership falls back to the parent provider's list only for a term the row does not carry, and a term never earns twice. A term that hits nothing awards 0. */
+function termAward(term: string, row: ModelRowSignals, weights: EffectiveScoring["weights"]): number {
+	if (term === row.providerName) return weights.provider.provider; // exact equality with a provider name
+	if (term === row.modelName) return weights.provider.model; // exact equality with a model name
+	if (row.ownTags.includes(term)) return weights.shared.tags; // the row reads its own tags first
+	if (row.parentTags.includes(term)) return weights.shared.tags; // the parent list answers only for a term the row does not carry
+	if (nameMatches(term, row.modelName) || nameMatches(term, row.providerName)) return weights.shared.name_partial;
+	return 0;
+}
+
+/** Score every model row under providers against one query's signals. A provider with no models block has no scored unit and contributes no row. Rows come back in config order, unsorted and unfiltered: sorting, threshold, cap, and ties belong to ao-results. */
+export function scoreProviderRows(merged: MergedConfig, signals: ProviderQuerySignals, scoring: EffectiveScoring): ScoredModelRow[] {
+	const providerField = comparable(signals.provider ?? "");
+	const modelField = comparable(signals.model ?? "");
+	// Terms below MIN_TERM_LENGTH after normalisation are skipped here, at the point the engine uses them.
+	const terms = signals.tags.map(normalizeTerm).filter((term): term is string => term !== null);
+	const rows: ScoredModelRow[] = [];
+	const providersBlock = isPlainMap(merged.values.providers) ? merged.values.providers : {};
+	for (const [providerName, provider] of Object.entries(providersBlock)) {
+		if (!isPlainMap(provider)) continue;
+		const modelsBlock = isPlainMap(provider.models) ? provider.models : {};
+		const parentTags = comparableTags(provider.tags);
+		for (const [modelId, modelEntry] of Object.entries(modelsBlock)) {
+			const entry = isPlainMap(modelEntry) ? modelEntry : {};
+			const row: ModelRowSignals = { provider: providerName, model: modelId, providerName: comparable(providerName), modelName: comparable(modelId), ownTags: comparableTags(entry.tags), parentTags };
+			let total = fieldAward(row, providerField, modelField, scoring.weights);
+			for (const term of terms) total += termAward(term, row, scoring.weights);
+			rows.push({ provider: providerName, model: modelId, score: reportedScore(total) });
+		}
+	}
+	return rows;
 }
 
 /** What one gate call gives every tool: the resolved path, the merged config with its origins, the effective scoring, and the refusal lines. */
