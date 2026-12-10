@@ -448,10 +448,21 @@ ledger:
           - 7caedf088f40632f8efb946ff57cd1aba9a0a673
           - 12d40e3bdb09c26bb6829a04b7c7a44135869bad
     - id: ao-query-tools
-      status: todo
+      status: in-progress
       goal: "Expose the two query tools in Pi. See plan/2026-12-09_agent-orchestration.md, section Tool contracts (orchestrate_providers, orchestrate_complexities)."
       short_goal: Register orchestrate_providers and orchestrate_complexities in index.ts and in package.json.
       review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-18d64247-c14a-4952-9579-544040a996c8
+          status: open
+          details: "The type half of decision 5 cannot fire on the live tool path. pi-ai/dist/utils/validation.js compiles tool schemas with coerce: true (line 13) and validateToolArguments parses through that coercing validator (lines 49-61); pi-schema/dist/coerce.js converts any number, boolean or bigint to String(value) for a node typed string (tryString, and coercePrimitive case \"string\"). So a call sending label: 7 is accepted at argument-validation time as the string \"7\", reaches extensions/agent-orchestration/config.ts:923 checkQueryLabels already coerced, passes its typeof guard, and is echoed as \"7\" rather than as written. Nothing in extensions/agent-orchestration/tools.test.ts asserts what happens for such an input; the test only asserts the schema declares label as a required string and covers whitespace-only labels via checkQueryLabels."
+          rationale: "Decision 5 requires every query label to be a non-empty string after trimming and echoed unchanged. On the tool path the value is never challenged as a non-string, so the observable behaviour for a model that sends a scalar differs from what the plan states, and the recorded limitation leaves it undocumented by any assertion. The duplicate rule itself is unaffected because comparison happens after coercion."
+          severity: minor
+          required_checks:
+            - "Add a tools.test.ts case calling orchestrate_providers with a scalar label (for example { queries: [{ label: 7 }] }) through prepareArguments plus validateToolArguments and assert the observed outcome explicitly: either refusal naming queries[0].label, or acceptance as the coerced string \"7\" echoed unchanged from the coerced value."
+            - Re-run just_test and confirm the agent-orchestration group still reports pass with fail 0 after the added case.
+          first_found_iteration: 0
       acceptance_criteria:
         - "extensions/agent-orchestration/index.ts registers orchestrate_providers with input { queries [ { label, provider?, model?, tags?, thinking?, parallel? } ] } and orchestrate_complexities with input { queries [ { label, role, complexity?, tags?, thinking?, parallel? } ] }. queries is a required array and label is a required string in both tool schemas."
         - Both tools run the shared gate first and refuse with the problem list when problems exist.
@@ -466,12 +477,22 @@ ledger:
           - extensions/agent-orchestration/index.ts
           - extensions/feature-ledger/index.ts
           - package.json
-        out: []
+        out:
+          - extensions/agent-orchestration/index.ts
+          - extensions/agent-orchestration/tools.test.ts
+          - package.json
       tests:
         - extensions/agent-orchestration/tools.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "pi-schema validates with coercion enabled, so a scalar such as label: 7 is accepted at argument-validation time; the test asserts the schema declares label as a required string and covers empty-after-trimming content through checkQueryLabels instead of asserting runtime rejection of a coerced scalar."
+        - "Refusals reach the caller as isError text prefixed with the tool name, following extensions/feature-ledger/index.ts error style; the problem lines themselves are unchanged."
+        - "No conflict found between the plan's Tool contracts section and behaviour already recorded by earlier items."
+      summary: "Added extensions/agent-orchestration/index.ts registering orchestrate_providers and orchestrate_complexities in feature-ledger house style: strict schemas requiring queries plus a required string label (role additionally required for complexities), value vocabularies referenced from config.ts constants rather than copied, prepareArguments through lib/args normalizeJsonEncoded, handlers that run checkConfig first, refuse with the unchanged problem list, then call checkQueryLabels before scoring, and return the JSON response from buildProviderResponse / buildComplexityResponse. Only absence is decided by the handler: an omitted optional signal stays absent while tags becomes [], because the builders read tags as a list. Added package.json pi.extensions entry for the extension. Added extensions/agent-orchestration/tools.test.ts: integration-style contract tests against temp fixtures with HOME pointed at a temp home and both Pi path variables cleared per case, covering registration shape, refusal on an absent required field, trimming-only labels refused as content before scoring, gate-before-labels ordering, and the full reported shape for both tools including the below-threshold note and role/complexity on complexity rows. Full suite passes."
+      commits:
+        start: 4eb5568718ce191aa8b8d8e0d86e599a1fad9a59
+        end: 07f98bff1bbb4e73f3ec96347ee1d3daf6f16186
+        submissions:
+          - 07f98bff1bbb4e73f3ec96347ee1d3daf6f16186
     - id: ao-check-tool
       status: todo
       goal: "Add the diagnostic tool, its CLI, and the example config. See plan/2026-12-09_agent-orchestration.md, sections orchestrate_check, resources/example.yaml, and decisions 6, 11, 12, 13, and 14 in \"Decisions made during ledger authoring\"."
