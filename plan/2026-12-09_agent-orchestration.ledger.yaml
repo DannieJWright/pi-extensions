@@ -46,14 +46,14 @@ ledger:
         submissions:
           - 2680cb98a899129f483a3bdaa7b5bbaaf5e4f50b
     - id: ao-config-load
-      status: in-progress
+      status: done
       goal: "Find and parse the config files. See plan/2026-12-09_agent-orchestration.md, section Config file (root priority, .yaml/.yml rule, PI_AGENT_ORCHESTRATION_PATH, injected cwd/home/env) and section Tests and success criteria (isolation)."
       short_goal: "Load config files from the three roots or the env-var path with injected cwd, home, and env."
       review: true
       failed_reviews: 1
       findings:
         - id: finding-46dc80fc-d0f0-447a-8a40-875b509d34e2
-          status: open
+          status: closed
           details: "Duplicate keys are refused only for block mappings. lib/yaml.ts:38 checks Object.hasOwn while scalar()'s flow-collection branch (lib/yaml.ts:180-186) assigns map[flowKey] without any duplicate check, so a config using the atomic inline model object form, e.g. `model: { provider: strata, id: x, id: y }`, silently takes the last value. plan/2026-12-09_agent-orchestration.md:59 states \"duplicate keys are a parse error\" for this config format, and extensions/agent-orchestration/load.test.ts asserts duplicate-key detection only through a block mapping (load.test.ts:199, 204), so the gap is neither tested nor documented."
           rationale: "The item lists lib/yaml.ts in its files.in and its acceptance criteria require duplicate keys to be a parse error; the loader reports parser failures as file + line problems, so the rule applies to every mapping the shared parser produces, including the inline model objects the config docs recommend. A silent last-wins here changes which model a request resolves to with no problem reported."
           severity: minor
@@ -86,12 +86,15 @@ ledger:
       limitations:
         - "Merging and value checks are not part of this item; later items consume LoadResult.documents."
         - "index.ts and check.ts do not exist yet, so the edge that injects { cwd, home, env } is still owned by ao-check-tool."
-      summary: "config.ts gains the loader: LoadContext {cwd, home, env}, SourceRoot values workspace/pi/agent, ConfigSource entries {root, path, read, reason}, ParsedDocument and LoadResult {ok, problems, warnings, sources, documents}. Roots are checked in priority order, .yml is accepted at every root with .yaml preferred and the ignored file named in a warning, PI_AGENT_ORCHESTRATION_PATH replaces all roots (relative paths resolve from the injected cwd) and a missing or unreadable file it names is a problem while an absent root is only recorded as read false with a reason. Parse failures always become problems naming the file and its line number; lib/yaml.ts wraps scalar() in valueOnLine() so those errors carry the line. extensions/agent-orchestration/load.test.ts covers priority order and entry shape, absent roots, .yml acceptance, both spellings, env-var override and relative resolution, empty value treated as unset, missing/unreadable env file, parse-failure positions, plus regression tests that nothing outside the injected roots is read and that config.ts reads neither os.homedir() nor process.env directly. Every fixture is a temporary directory with HOME set to the temp home and both Pi path variables deleted before each case."
+        - "The change is in the shared YAML subset, so it applies to every consumer of parseYaml, not only agent-orchestration configs; a previously accepted duplicate key inside a flow collection now fails to parse."
+        - "No fixture or real data was checked for documents that relied on last-wins behaviour inside a flow collection; the full suite passing is the evidence available."
+      summary: "Closed the open finding by making the shared parser refuse duplicate keys in every mapping it produces, not block mappings only. scalar() now takes the source line number from valueOnLine and refuses a repeated key inside a flow map with the same wording as the block path (`duplicate key <key> on line <n>`); a flow collection lives on one line, so nested values share that line. load.test.ts gained a case reached through loadConfigFiles writing `model: { provider: strata, id: x, id: y }`, asserting ok false, a problem naming the file and line 1, the source recorded as read false with reason `could not be parsed: duplicate key id on line 1`, and no document produced. The documentation alternative in the finding was not taken: plan/2026-12-09_agent-orchestration.md:59 states duplicate keys are a parse error for this config format, so the parser rule is the single spelling. Validation ran through just test: exit code 0, agent-orchestration test pass=15 fail=0 including the new case, ui-capture test pass=144 fail=0, feature-ledger check pass=1 and feature-ledger test pass=135 fail=0, so existing lib/yaml.ts consumers (extensions/ui-capture/spec.ts, extensions/feature-ledger/ledger.ts) still pass. The __proto__ message in the flow branch was left unchanged to keep the fix narrow; its position still comes from valueOnLine."
       commits:
         start: e98f112abe8897b76be7eaa1b9ed98b20cd3960d
-        end: 6d1eefd4033fbaa72340628de6c2c16ef19940a6
+        end: 06ae8b2f3f9638cd03d7f4ba32d79c0c4400c67d
         submissions:
           - 6d1eefd4033fbaa72340628de6c2c16ef19940a6
+          - 06ae8b2f3f9638cd03d7f4ba32d79c0c4400c67d
     - id: ao-config-merge
       status: todo
       goal: "Merge the parsed root files into one config. See plan/2026-12-09_agent-orchestration.md, section Config file (field-by-field deep merge) and resources/config-format.md requirements under Skill file contents."
