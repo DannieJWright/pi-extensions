@@ -32,6 +32,26 @@ export const THINKING_VOCABULARY = ["off", "minimal", "low", "medium", "high", "
 
 export type ThinkingLevelName = (typeof THINKING_VOCABULARY)[number];
 
+/** A term below this length after normalisation is skipped, so a single letter cannot satisfy a substring test against every name. */
+export const MIN_TERM_LENGTH = 3;
+
+/** Punctuation around a term: quotes, brackets, commas, sentence stops. Internal punctuation stays, because a model id such as qwen3.8-flash-next is matched as written. */
+function stripSurroundingPunctuation(value: string): string {
+	return value.replace(/^[^\p{L}\p{N}]+/gu, "").replace(/[^\p{L}\p{N}]+$/gu, "");
+}
+
+/** Normalise one query term for case-insensitive matching against names and tag lists. A term is already one whitespace-delimited token: the skill turns prose into terms before calling the tools, so no splitting happens here and no spelling is guessed. Returns null when the term is shorter than MIN_TERM_LENGTH after normalisation, which the caller skips. */
+export function normalizeTerm(raw: string): string | null {
+	const term = stripSurroundingPunctuation(raw.trim()).toLowerCase();
+	return term.length < MIN_TERM_LENGTH ? null : term;
+}
+
+/** Normalise a role name for lookup under `complexities.<name>.agents`: trim, lowercase, then remove exactly one trailing s, so a plural in prose matches the singular config key. Callers apply this same function to the config role key, so both sides compare equal even where the result reads oddly (`process` becomes `proces`). No stemming beyond that one s. */
+export function normalizeRole(raw: string): string {
+	const normalized = raw.trim().toLowerCase();
+	return normalized.endsWith("s") ? normalized.slice(0, -1) : normalized;
+}
+
 /** Config file base name at every root. `.yml` is accepted too; when both exist at one root `.yaml` wins. */
 export const CONFIG_BASENAME = "agent-orchestration";
 
