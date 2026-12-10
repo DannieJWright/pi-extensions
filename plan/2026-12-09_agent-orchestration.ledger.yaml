@@ -129,10 +129,29 @@ ledger:
         submissions:
           - e2459e0f7e9892f8e909d11b899aa815eddeb7bd
     - id: ao-config-validate-values
-      status: todo
+      status: in-progress
       goal: "The value and key checks of the shared validation gate. See plan/2026-12-09_agent-orchestration.md, sections Config file (validation gate, range checks, refusal shape) and Scoring configuration."
       short_goal: "Validate keys, values, and the scoring block of the merged config through one gate."
       review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-ecf2920d-8a0c-4871-9631-de5eeb30feca
+          status: open
+          details: "extensions/agent-orchestration/config.ts:320 refuses an unknown weight award name, but no test exercises that branch. validate.test.ts:60 asserts only an unknown weight group (`extra_group`) and lines 66-71 cover other levels; every award name used in validate.test.ts:113-121 exists in QUERY_SCORES."
+          rationale: "The acceptance criteria require unit tests covering each refusal and the submitted summary claims 'Unit tests cover every refusal'. A wrong allowed list or skipped check on that path would regress silently with a green suite."
+          severity: minor
+          required_checks:
+            - "Add a case asserting `<file>: scoring.weights.shared.<unknown_name> is an unknown key (expected one of provider, model, provider_model)` naming the originating file."
+            - "Run just_test (or `just agent-orchestration test`) and record output showing the added case passes."
+          first_found_iteration: 0
+        - id: finding-1b9ad8cc-dc9a-4f1e-8f16-d53ec7afdd29
+          status: open
+          details: "extensions/agent-orchestration/validate.test.ts:13 declares PI_ROOT, which is never referenced in that file; the gate test at lines 137-146 builds the pi-root path inline instead."
+          rationale: A dead declaration reads as intended coverage of a second root through checkValues and misleads a reader about what this file proves.
+          severity: nit
+          required_checks:
+            - "Remove PI_ROOT from validate.test.ts or use it in the gate test, then re-run the agent-orchestration tests and confirm they still pass."
+          first_found_iteration: 0
       acceptance_criteria:
         - "One gate entry point resolves the path, reads once, merges, and checks. All three tools will use it later."
         - "The gate returns { path, ok, problems, warnings }; ok is false only when problems is non-empty, and isError is set only when problems is non-empty. A warning does not fail the check."
@@ -149,12 +168,21 @@ ledger:
       files:
         in:
           - extensions/agent-orchestration/config.ts
-        out: []
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/validate.test.ts
       tests:
         - extensions/agent-orchestration/validate.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "GateResult.path semantics were not defined by the plan (the plan documents per-root sources); chose env-named file, else highest-priority contributed root file, else empty string."
+        - "Non-mapping blocks are skipped without a problem line; shape/type errors belong to the cross-reference item."
+        - "isError belongs to the tool wrappers, not this module."
+      summary: "Added the single validation gate in extensions/agent-orchestration/config.ts: checkConfig resolves one path, reads once through loadConfigFiles, merges, and runs checkValues on the merged result; it returns { path, ok, problems, warnings, sources, merged, scoring } where ok is false only when problems are non-empty and warnings never fail the check. checkValues refuses unknown top-level and block keys, thinking outside off/minimal/low/medium/high/xhigh/max, parallel that is not an integer -1 or >=1, model defaults missing provider or id, and scoring values outside their ranges (weight in (0,1], threshold in (0,1), result_cap integer >=1, unknown weight keys). Each problem line names the field path and the file that supplied it through fieldOrigin. effectiveScoring deep-merges a consumer scoring block over the built-in constants so any key left out takes the constant, in the grouped shape documented for tools. Unit tests cover every refusal plus the merge. Cross-reference checks remain the next item."
+      commits:
+        start: 44232552ad9bbc163cc208abdddf64598ac6b809
+        end: 657805ae6cefb1311eacfcaa5cab1495fb156453
+        submissions:
+          - 657805ae6cefb1311eacfcaa5cab1495fb156453
     - id: ao-config-validate-refs
       status: todo
       goal: "Cross-reference checks of the validation gate. See plan/2026-12-09_agent-orchestration.md, section Config file (cross-reference checks)."
