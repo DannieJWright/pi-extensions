@@ -504,10 +504,12 @@ ledger:
           - 0998099e37b0b909ebdf099a70cda1d190c99131
           - f572ed2360b1b1a20f0bf1f1c765cfbc9c27232c
     - id: ao-check-tool
-      status: todo
+      status: done
       goal: "Add the diagnostic tool, its CLI, and the example config. See plan/2026-12-09_agent-orchestration.md, sections orchestrate_check, resources/example.yaml, and decisions 6, 11, 12, 13, and 14 in \"Decisions made during ledger authoring\"."
       short_goal: "Add orchestrate_check, check.ts, the example config, and the check line in just test."
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - "orchestrate_check takes {} and accepts no arguments."
         - "It returns ok, sources, effective_config (merged scoring and defaults; an unset model default is null), providers with their model ids, complexities, roles, tags, and problems."
@@ -527,12 +529,25 @@ ledger:
           - extensions/agent-orchestration/check.ts
           - skills/agent-orchestration/resources/example.yaml
           - justfile
-        out: []
+        out:
+          - extensions/agent-orchestration/check.test.ts
+          - extensions/agent-orchestration/check.ts
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/index.ts
+          - extensions/agent-orchestration/tools.test.ts
+          - justfile
+          - skills/agent-orchestration/resources/example.yaml
       tests:
         - extensions/agent-orchestration/check.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "config.ts and tools.test.ts are outside this item's files.in list but had to change: the response builder and single-file gate live in config.ts to reuse the existing gate, and tools.test.ts asserts the exact set of registered tools."
+        - "Single-file mode reports its source with root spelled PI_AGENT_ORCHESTRATION_PATH because ConfigSource.root is a closed vocabulary (workspace|pi|agent|env name); the plan names only the three roots, so no new root value was invented for a file named by path."
+      summary: "Added orchestrate_check (no arguments), reported as data instead of refused, plus extensions/agent-orchestration/check.ts as the CLI for the check action defaulting to skills/agent-orchestration/resources/example.yaml. Both entry points share one gate in config.ts: loadNamedFile/gateFromLoad were extracted so single-file mode reuses the same validator, and buildCheckResponse produces the documented flat shape with sorted unique inventories and merged effective_config. Added the check line to the just test group and contract tests in check.test.ts covering ok/ok-false paths, sources order and read flags, env-var resolution, roles/tags sorting, null defaults, and that single-file mode reads no root."
+      commits:
+        start: 7baeb376e68cfa965b37d18db0b80e6aac7b46c2
+        end: 91a2aff8578c293c560f526ccc1d6a1e8cc28e08
+        submissions:
+          - 91a2aff8578c293c560f526ccc1d6a1e8cc28e08
     - id: ao-skill-resources
       status: todo
       goal: "Write the single-source rule files for the skill. See plan/2026-12-09_agent-orchestration.md, sections Skill file contents (resources/config-format.md, resources/query-rules.md) and the Decisions section."
