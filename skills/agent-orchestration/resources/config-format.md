@@ -1,0 +1,42 @@
+# Config format
+
+The single source for the config shape and layer precedence. Read this when authoring or editing a consumer config file. Scoring values live in `query-rules.md`; point there instead of copying numbers here.
+
+## Top-level keys
+
+Accepted top-level keys are `scoring`, `defaults`, `providers`, and `complexities`. Unknown top-level keys and unknown keys inside those blocks are refused after merging, on the merged result, with a problem naming the field and its position.
+
+Roles may appear only under `complexities.<name>.agents`. Models may appear only under `providers.<name>.models`. No other block accepts a role entry or a model id.
+
+Every field under `scoring` is optional, including `threshold`, `result_cap`, and `weights`; a missing key takes the value stated in `query-rules.md`, and `weights` deep-merges over the built-in set. `defaults` holds `model`, `thinking`, `parallel`, and `complexity`. A provider block holds `tags`, `defaults`, and `models`. A complexity block holds `tags`, `defaults`, and `agents`. Range checks apply to what is written: weights above zero and at most one, threshold above zero and below one, cap a whole number at least one, `parallel` a whole number where minus one means unlimited. An invalid value is refused.
+
+## Roots and priority order
+
+Priority order, highest first. Both `.yaml` and `.yml` are accepted at every root; when both exist at the same root, `.yaml` wins and the other file is ignored with a note naming it. Relative paths resolve from the current working directory of the process running the tool.
+
+1. `./.agents/agent-orchestration.yaml` — workspace, highest
+2. `~/.pi/agent/agent-orchestration.yaml` — Pi root
+3. `~/.agents/configs/agent-orchestration.yaml` — agent root, lowest
+
+When `PI_AGENT_ORCHESTRATION_PATH` names a file, that single file is the whole config and none of the three roots is read. A file named by that variable which cannot be read is a problem; a root file that is simply absent is not a finding, it appears only as unreadable in the sources `orchestrate_check` reports.
+
+## Merge rule
+
+All three roots merge field by field. A value in a higher-priority file replaces the same field in a lower-priority file, so a workspace file can override one line without copying the whole config. Objects merge recursively. An array is replaced, not concatenated. The `model` object is atomic: provider and id are required together, both or neither, and an unset model default stays null rather than being invented. Shorthand normalisation happens before the merge: `defaults.model: <id>` is allowed only where the provider is already known, and it is rewritten into the full provider-and-id form before anything is compared. A file that fails to parse is refused with a problem naming the file and position, and a merged result reports the file each value came from.
+
+Cross-reference checks run on the merged result: `defaults.complexity` must name a complexity that exists, a role entry's model must point at a provider and model id present under `providers`, and a shorthand default must resolve to an id present under that provider.
+
+## Quoting caveats
+
+The shared YAML subset reads some scalars as something other than a string, so quote them when you mean the text:
+
+- a bare numeric scalar becomes a number, so a tag that reads as a number or an id containing a dot must be quoted;
+- `true`, `false`, `null`, and `~` become booleans or null, not strings;
+- keys containing `/` or `:` need quoting;
+- duplicate keys are a parse error.
+
+## Thinking vocabulary
+
+The thinking vocabulary is exactly: off, minimal, low, medium, high, xhigh, max.
+
+Validation rejects any value outside this set, and nothing here adds a level to it. Spell a level exactly as written above; the values are matched as strings.
