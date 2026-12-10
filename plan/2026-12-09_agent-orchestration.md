@@ -12,26 +12,31 @@ Ownership split: this work owns **model/thinking/parallel selection**. Subagent 
 |---|---|
 | `extensions/agent-orchestration/config.ts` | Config loading, multi-root merge, validation gate, scoring, resolution. Testable without a Pi session, like `lib/yaml.ts` consumers today. |
 | `extensions/agent-orchestration/index.ts` | Three tools: `orchestrate_providers`, `orchestrate_complexities`, `orchestrate_check`. |
-| `extensions/agent-orchestration/*.test.ts` | Gate, merge, fill-order, scoring, threshold/cap, tie-break, tool-shape tests against fixtures in temporary directories. |
+| `extensions/agent-orchestration/*.test.ts` | Gate, merge, fill-order, scoring, award choice per term, term normalisation, threshold/cap, tie detection, tool-shape tests against fixtures in temporary directories. Unit tests cover these pure functions; integration-style contract tests exercise the loader and the tool output shape. |
 | `extensions/agent-orchestration/README.md` | Human and CI reference: commands, contract, safety notes. |
-| `skills/agent-orchestration/SKILL.md` | Router only: frontmatter, Resources table, route choice, ambiguity rule, parallel-cap rule. |
+| `skills/agent-orchestration/SKILL.md` | Router only: frontmatter, Resources table, route choice, ambiguity rule (including reporting ties), parallel-cap rule. |
+| `skills/agent-orchestration/skill.test.mjs` | Skill-side checks run through the existing skills group, which discovers only `*.test.mjs`: frontmatter parses, name matches folder, bundled paths resolve from the skill root, scan for `just `, repo script names, and literal personal paths. |
 | `skills/agent-orchestration/resources/config-format.md` | Schema and layer precedence — the single source for those rules. |
-| `skills/agent-orchestration/resources/query-rules.md` | Scoring weights, threshold, cap, tie-break, unresolved reporting. Single source for scoring. |
-| `skills/agent-orchestration/references/orchestrator-workflow.md` | Steps: read available subagent skills → extract signals per role → build queries → read results → dispatch respecting caps. |
+| `skills/agent-orchestration/resources/query-rules.md` | Scoring weights, term definition, threshold, cap, tie reporting, unresolved reporting. Single source for scoring. |
+| `skills/agent-orchestration/references/orchestrator-workflow.md` | Steps: read available subagent skills → extract signals per role as terms defined in query-rules.md → build queries → read results → dispatch respecting caps. |
 | `skills/agent-orchestration/references/example.yaml` | Worked example config bundled inside the skill folder (self-contained). |
-| `justfile` | New `[group('test')]` recipe `agent-orchestration check` / `... test`, added as one group line under the isolation guard. |
+| `justfile` | New `[group('test')]` recipe `agent-orchestration check` / `... test`, added as two group lines (check and test) under the isolation guard, following the `[arg('action', pattern='check|test')]` shape used by the neighbouring recipes. |
 
 No `subagents/` directory. A skill file names no command defined in this repository; it names tools (`orchestrate_providers`, `orchestrate_check`) and defers to the working project's recipes.
 
 ## Config file
 
-Roots checked in ascending priority, `.yaml` or `.yml` accepted at every root:
+Priority order, highest first. `.yaml` or `.yml` accepted at every root:
 
-1. `./.agents/agent-orchestration.yaml` (workspace)
+1. `./.agents/agent-orchestration.yaml` (workspace) — highest
 2. `~/.pi/agent/agent-orchestration.yaml` (Pi root)
-3. `~/.agents/configs/agent-orchestration.yaml` (agent root)
+3. `~/.agents/configs/agent-orchestration.yaml` (agent root) — lowest
 
-Path resolution order: explicit `path` argument, then `PI_AGENT_ORCHESTRATION_PATH`, then the three roots. Relative paths resolve from the session root. Multiple existing files are deep-merged field by field; a higher-priority root wins per field, so a workspace file can override one line without copying the whole config.
+When `PI_AGENT_ORCHESTRATION_PATH` is set, that single file is the whole config; none of the three roots is read.
+
+Relative paths resolve from the current working directory of the process running the tool.
+
+All three roots are merged field by field. A value in a higher-priority file replaces the same field in a lower-priority file, so a workspace file can override one line without copying the whole config. An object merges recursively. An array is replaced, not concatenated. A file that fails to parse is refused with a problem naming the file and position. Unknown top-level and block keys are refused after merging, on the merged result.
 
 Top-level keys: `scoring`, `defaults`, `providers`, `complexities`. Roles live only under `complexities.<name>.agents`; models live only under `providers.<name>.models`.
 
@@ -60,14 +65,14 @@ defaults:          # optional
   complexity: low-local
 
 providers:
-  <provider>:
+  <provider>:                      # e.g. strata, github-copilot
     tags: [local, sequential]      # optional list of strings
     defaults:                      # optional
       model: <model_id>            # shorthand allowed where the provider is known
       thinking: medium
       parallel: 1
     models:
-      <model_id>:                  # model id is the key
+      <model_id>:                  # model id is the key, eg. qwen3.8-flash-next
         tags: [cheap, local, smart]
         thinking: medium
         parallel: 1
@@ -86,13 +91,13 @@ complexities:
         parallel: 5
 ```
 
-Thinking vocabulary: `off, none, low, minimal, medium, high, xhigh, max`.
+Thinking vocabulary follows Pi's documented set: `off, minimal, low, medium, high, xhigh, max`. Validation rejects any value outside this set.
 
 Validation gate, same shape as feature-ledger: one entry point shared by all three tools — resolve path, read once, check parsed values. Every tool refuses a file with problems. Problem lines name the field and its position (`complexities.low-local.agents.worker.thinking must be one of ...`). Unknown top-level and block keys are refused. Only `orchestrate_check` reports filesystem findings. No test reads live `~/.pi` or `~/.agents`.
 
 ## Attribute fill order
 
-Undefined optionals fall back to the closest defined layer. For each field (model identity, thinking, parallel):
+For each field (thinking, parallel), walk the layers in this order and take the first value found. A layer that does not define the field passes to the next layer down:
 
 1. explicit override in the query itself
 2. `complexities.<selected>.agents.<role>`
@@ -103,6 +108,12 @@ Undefined optionals fall back to the closest defined layer. For each field (mode
 7. nothing → reported as null with an unresolved note; the agent uses Pi's own default
 
 A named input fixes identity first, then attributes fill from this chain. Nothing is invented. There is no cross-tool borrowing: the complexity tool follows only its own layers.
+
+Identity resolution when only part of an identity is given:
+
+- Only a provider name: pick the model under that provider that scores best against the query signals. If the query has no signals for it, use that provider's `defaults.model`.
+- Only a model id: the provider is the config path where that model id appears.
+- Neither, and no default supplies a model: report null with a not-found note.
 
 ## Scoring
 
@@ -150,16 +161,16 @@ const QUERY_SCORES = {
 Matching rules:
 
 - One unified scoring flow; no exact/partial split. Query tags do not need to match 1:1.
-- Deterministic stages decide only *whether* a term hits a source, not which award it takes. No fuzzy spelling correction.
+- Deterministic stages decide only *whether* a term hits a source, not which award it takes. No fuzzy spelling correction. A term is one whitespace-delimited token, lowercased, with surrounding punctuation stripped. The skill turns prose into terms before calling the tools; the tools receive terms, not sentences. Matching against names and tag lists is case-insensitive.
 - **One contribution per term.** Each query term earns exactly one award: the highest-value award among the sources it hits. Values are ordered by size, so there is no separate stage tie-break — `max(award)` is the rule:
   1. exact equality with an item name — complexity 0.4, provider/model 0.3
   2. membership in that item's tag list — 0.2
   3. substring against an item name (`name.contains(term) || term.contains(name)`) — 0.1
-  A term that hits both a tag list and a name takes 0.2, never 0.3. Consequences worth stating: `shared.name_partial` can only fire for a term that is *not* a member of any tag list, and on its own it can never reach the threshold — it reorders rows that already pass.
+  A substring hit (0.1) loses to tag membership (0.2); an exact-name equality beats tag membership. Consequences worth stating: `shared.name_partial` can only fire for a term that is *not* a member of any tag list, and on its own it can never reach the threshold — it reorders rows that already pass.
 - A scored unit is a model row for the providers tool. Its signals come from the model entry itself, then from its parent provider as a fallback when the model defines nothing. For the complexities tool the scored unit is a complexity entry, resolved through its role lookup afterwards.
-- Role presence does **not** score. It selects which entry inside a matched complexity is used (`agents.<role>`, else the complexity defaults). Unknown roles resolve anyway through the fill order.
-- Rows below `threshold` are dropped; the comparison is inclusive (`>=`). Default 0.3, chosen so a single explicit name signal still passes. `result_cap` limits rows per query (default 3), ordered by score. Ties break by config declaration order, then alphabetically by provider then model id, so results are stable and assertable.
-- Exception: a query with no signals at all keeps the default-chain result regardless of threshold, reported with score 0. Otherwise "nothing specified" would return nothing.
+- Role presence does **not** score. It selects which entry inside a matched complexity is used (`agents.<role>`, else the complexity defaults). An unknown role uses that complexity's `defaults` entry as its role entry; role presence still does not contribute signals.
+- Rows below `threshold` are dropped; the comparison is inclusive (`>=`). Default 0.3, chosen so a single explicit name signal still passes. When no row passes, report the highest score observed even though it is below the threshold, so the caller can see how close the match was. `result_cap` limits rows per query (default 3), ordered by score. Ties are not broken silently: when two or more candidates share the top score, report them together with a tie note so the user resolves the choice. Surfacing ties makes the scoring weights easier to debug.
+- Exception: a query with no signals at all keeps the default-chain result regardless of threshold, reported with score 0. Otherwise "nothing specified" would return nothing. A no-signal query means an empty `tags` array and no provider or model name in the query. Cap applies to the rows such a query returns.
 - Explicit names beat tag scoring when present; tags refine attributes only.
 
 ### Where your outline differs from earlier discussion
@@ -169,7 +180,7 @@ Recorded so nothing drifts back into the implementation:
 - **Partial and exact are one weight for provider/model signals.** Your table gives 0.3 whether the name is matched partially or exactly. That supersedes my earlier tiered proposal (`exact single name = 0.8`, `substring hit = 0.5`). The two-stage matching rule stays only to decide *whether* a signal hits, not to award different points. Only complexity names distinguish partial (0.3) from exact (0.4).
 - **Name contributions apply to provider, model, and complexity names alike** (`shared.name_partial`, +0.1). Under best-per-term this fires only when a term matches a name but is not a member of any tag list, so none of the four simulations exercise it. Add a fixture where a term is a name substring and not a tag (for example `sonnet` against `claude-sonnet-5.5`) so the branch is actually tested.
 - **No stacking.** A term takes one award, the largest it qualifies for. The earlier note allowing +0.2 plus +0.1 on the same word is retired; the simulation totals below reflect the single-award rule.
-- **Parent tags contribute only as a fallback.** A model row scores from its own tags first; the parent provider's tags are consulted only for terms the model entry does not carry. Because each term is awarded once, the two readings give identical totals whenever both lists hold the same term — the difference appears only when the model defines nothing. Simulation A now shows that case.
+- **Parent tags contribute only as a fallback.** A model row scores from its own tags first; the parent provider's tags are consulted only for terms the model entry does not carry. Because each term is awarded once, the two readings give identical totals whenever both lists hold the same term. Simulation A shows that identical-total case. The divergent case is asserted separately as a fixture with a tag-less model entry.
 - **No role term** in your table, consistent with the decision that role presence selects an entry but does not score.
 - Threshold and cap are filters applied after scoring, not part of the calculation. Cap is 3, threshold 0.3 inclusive.
 
@@ -187,6 +198,8 @@ Config used for the four simulations:
 | provider `github-copilot` | `[remote, sequential]` | model `claude-sonnet-5.5`, thinking high, parallel -1 |
 | model `claude-sonnet-5.5` | `[remote, low, cheap, dumb, github, copilot]` | — |
 | complexity `remote-low` | `[remote, low, cheap, dumb, github, copilot]` | `agents.reviewer -> github-copilot/claude-sonnet-5.5` |
+
+The Entry column shows values defined at the provider or model layer. Attribute values in the rows below come from the fill order, not from the tag table: q2 takes `parallel: 5` from `complexities.low-local.agents.worker`, which is layer 2 and outranks the model definition; q4 has no role entry or complexity defaults for `parallel`, so it takes `-1` from the model layer.
 
 Signal extraction from prose (the orchestrator's job, not the tool's):
 
@@ -209,18 +222,18 @@ No provider or model was named, so every match below is tag-only and no `provide
 - `"low-local".contains("local")` is true, but `local` already took its single award from tag membership, so `name_partial` does not add anything here.
 - Role presence (`agents.worker`) adds nothing; it only selects which entry inside the matched complexity is read.
 - Total **0.4**, above the threshold. Single candidate.
-- Row: `{ queryId: "q2", role: "worker", provider: "strata", model: "qwen3.8-flash-next", thinking: "medium", parallel: 1, score: 0.4 }`
+- Row: `{ queryId: "q2", role: "worker", provider: "strata", model: "qwen3.8-flash-next", thinking: "medium", parallel: 5, score: 0.4 }`
 
 **Simulation C — reviewer through `orchestrate_providers`.** Query `{ queries: [{ tags: ["remote", "low", "cheap", "dumb"] }] }`.
 - Model `claude-sonnet-5.5`: four terms are members of its tags -> +0.8. The parent provider's `remote` adds nothing because that term was already awarded once.
-- Total **0.8**, above the threshold. Single candidate. The clamp at 1.0 is never reached under one-award-per-term.
-- Row: `{ queryId: "q3", provider: "github-copilot", model: "claude-sonnet-5.5", thinking: "high", parallel: -1, score: 1.0 }`
+- Total **0.8**, above the threshold. Single candidate. These four-term examples never reach the clamp at 1.0; a fixture with more distinct terms can exceed 1.0 before clamping.
+- Row: `{ queryId: "q3", provider: "github-copilot", model: "claude-sonnet-5.5", thinking: "high", parallel: -1, score: 0.8 }`
 
 **Simulation D — reviewer through `orchestrate_complexities`.** Query `{ queries: [{ role: "reviewer", tags: ["remote", "low", "cheap", "dumb"] }] }`.
 - Tag awards on `remote-low`: four terms as members of its tags -> +0.8. `name_partial` would apply to `remote` and `low`, but both already took their single award from tag membership, so it adds nothing.
 - Role presence adds nothing.
 - Total **0.8**, above the threshold. Single candidate.
-- Row: `{ queryId: "q4", role: "reviewer", provider: "github-copilot", model: "claude-sonnet-5.5", thinking: "high", parallel: -1, score: 1.0 }`
+- Row: `{ queryId: "q4", role: "reviewer", provider: "github-copilot", model: "claude-sonnet-5.5", thinking: "high", parallel: -1, score: 0.8 }`
 
 Combined picture:
 
@@ -231,7 +244,7 @@ Combined picture:
 | q3 | providers | reviewer | remote, low, cheap, dumb | github-copilot/claude-sonnet-5.5 | 0.8 |
 | q4 | complexities | reviewer | remote, low, cheap, dumb | remote-low / github-copilot/claude-sonnet-5.5 | 0.8 |
 
-All four pass the inclusive threshold and stay inside the cap. Each query resolves on its own signals with no cross-tool borrowing. Effective parallel is one value per result item — the highest-priority layer that defines it for that model or role, with -1 read as unlimited. The orchestrator dispatches using that single effective value; there is no combining of two caps.
+All four pass the inclusive threshold and stay inside the cap. Each query resolves on its own signals with no cross-tool borrowing. Effective parallel is one value per result item — the first layer in the fill order that defines it, with -1 read as unlimited. A higher layer that defines -1 wins over a lower layer that defines a positive number; there is no min-of-layers rule. The orchestrator dispatches using that single effective value.
 
 ## Scoring configuration
 
@@ -255,20 +268,23 @@ Output: query echo with deterministic positional ids in request order, plus rows
 
 ```jsonc
 {
-  "queries": [{ "id": "q1", "provider": null, "tags": ["local"] }],
+  "queries": [{ "id": "q1", "provider": null, "tags": ["cheap", "local"] }],
   "effective_config": { "threshold": 0.3, "result_cap": 3 },
   "results": [
     { "queryId": "q1", "provider": "strata", "model": "qwen3.8-flash-next",
-      "thinking": "medium", "parallel": 1, "score": 0.4, "truncated": false }
+      "thinking": "medium", "parallel": 1, "score": 0.4, "truncated": false,
+      "source_layer": "providers.strata.models.qwen3.8-flash-next" }
   ]
 }
 ```
 
-Effective values come from the layers for that specific model: one `parallel` value per row, taken from the first defined layer in the fill order (-1 means unlimited). Report which layer supplied it when a query override changed the value.
+Effective values come from the layers for that specific model: one `parallel` value per row, taken from the first defined layer in the fill order (-1 means unlimited). Every result row carries `source_layer`, naming the config path that supplied its effective values. Present on every row, not only when a query override changed a value.
+
+When no row passes the threshold, `results` is empty and the response reports `best_score`: the highest score observed for that query even though it is below the threshold, plus a note saying why nothing passed.
 
 ### `orchestrate_complexities`
 
-Input: `{ queries: [ { role, tags?, thinking?, parallel? } ] }`. Same output shape, with `role` echoed instead of provider/model fields. The agent makes no decision; it uses whatever maps to its query id for its role.
+Input: `{ queries: [ { role, tags?, thinking?, parallel? } ] }`. Same output shape. The query echo carries `role` in place of the input provider and model fields; each result row still reports the resolved provider and model. The agent makes no decision; it uses whatever maps to its query id for its role.
 
 Both tools resolve only. Neither dispatches, tracks live children, or enforces caps at runtime.
 
@@ -284,13 +300,19 @@ Routing rule in SKILL.md:
 - user describes the character of the work (cost, size, thinking depth, local/remote) → `orchestrate_complexities`
 - nothing specified → `orchestrate_complexities` with just the role, which lands on the default chain
 
-Steps in `references/orchestrator-workflow.md`: first invoke any subagent skill available to the agent so it knows which roles and tools it actually has (no package named); then extract signals per role from the user's phrasing, build one batched call, read results, respect parallel caps, dispatch. Ambiguity: take the top-scoring row silently when the user gave a specific instruction; ask when the phrasing left the choice open and more than one row passes the threshold, presenting options labeled with scores and offering defaults as an option. When no row passes, return an empty result with the default-chain fallback noted, and let the skill ask the user rather than guess.
+Steps in `references/orchestrator-workflow.md`: first invoke any subagent skill available to the agent so it knows which roles and tools it actually has (no package named); then extract signals per role from the user's phrasing as terms — one whitespace-delimited token, lowercased, surrounding punctuation stripped, matching case-insensitive — build one batched call, read results, respect parallel caps, dispatch. Ambiguity: take the top-scoring row silently when the user gave a specific instruction and exactly one row is at the top; ask when the phrasing left the choice open and more than one row passes the threshold, presenting options labeled with scores and offering defaults as an option. Report a tie to the user rather than picking one. When no row passes, return an empty result with the best score observed and the default-chain fallback noted, and let the skill ask the user rather than guess.
 
 Frontmatter description states what it does and when to use it, with trigger phrases such as "which model should this subagent use", "use the local strata provider", "cheap remote worker and high-thinking local reviewers". Negative triggers: not used for plain delegation when the user already named the model, and not used for task lists unrelated to subagent selection.
 
 ## Tests and success criteria
 
-Repository checks (must pass): frontmatter parses and `name` matches the folder; every bundled path referenced from SKILL.md resolves from the skill root; scoring weights, threshold, cap, tie-break, cross-file merge, fill order, shorthand normalization, invalid values, `.yml` roots, env-var precedence, arrays-only input, and the no-signal exception asserted against fixtures written in temporary directories; isolation regression test that no fixture reads live state. Wired into `just test` as its own group.
+Repository checks (must pass): frontmatter parses and `name` matches the folder; every bundled path referenced from SKILL.md resolves from the skill root; scoring weights, threshold, cap, tie reporting, cross-file merge, fill order, shorthand normalization, invalid values, `.yml` roots, env-var precedence, arrays-only input, the no-signal exception, and a fixture whose total exceeds 1.0 before clamping, asserted against fixtures written in temporary directories; isolation regression test that no fixture reads live state. Wired into `just test` as its own group.
+
+Layer boundary, following the testing skill: unit tests cover pure functions — merge, scoring, award choice per term, term normalisation, tie detection. Integration-style contract tests exercise the loader and the tool output shape end-to-end against temp-directory fixtures. Both run under the `agent-orchestration` group.
+
+Skill-side checks live in `skills/agent-orchestration/skill.test.mjs`, run through the existing skills group, which discovers only `*.test.mjs`. They assert frontmatter parsing, name-matches-folder, bundled paths resolving from the skill root, and the scan described below.
+
+Add a scan over every file under `skills/agent-orchestration/` for `just `, repository script names, and literal personal paths such as `/home/<name>`, including `references/example.yaml`.
 
 ### Fixture coverage
 
@@ -309,13 +331,13 @@ The four simulations exercise tag matching only. Every other query mechanic need
 
 Named cases to include: `sonnet` against `claude-sonnet-5.5` for the `name_partial` branch (name substring, no tag membership); a query naming only `github-copilot`; a query naming only a model id; a query naming both; a complexities query whose role is unknown; a query producing zero passing rows.
 
-Isolation must be explicit, not implied: tests set `HOME` to a temp directory, delete `PI_AGENT_ORCHESTRATION_PATH` and `PI_LEDGER_PATH` before each case, and the loader takes injected `{ cwd, home, env }` rather than reading `os.homedir()`. Fixtures for the Pi root sit under that temp home, outside the test suite's guard home. Add a scan over every file under `skills/agent-orchestration/` for `just `, repository script names, and literal personal paths such as `/home/<name>`, including `references/example.yaml`. If a test later imports package code from the Pi install, it skips when that package is absent instead of failing.
+Add a scan over every file under `skills/agent-orchestration/` for `just `, repository script names, and literal personal paths such as `/home/<name>`, including `references/example.yaml`. Isolation must be explicit, not implied: tests set `HOME` to a temp directory, delete `PI_AGENT_ORCHESTRATION_PATH` and `PI_LEDGER_PATH` before each case, and the loader takes injected `{ cwd, home, env }` rather than reading `os.homedir()`. Fixtures for the Pi root sit under that temp home, outside the test suite's guard home.
 
-Live-session targets (not measurable from the repository, recorded as such): resolves a dispatch plan in one tool call per batch with no guessed models; zero failed tool calls per run; consistent complexity choice across repeat runs; no user correction needed when they specify nothing; trigger tests on the phrases above. The with-and-without comparison cannot be observed by a test, so it is reported as out of scope rather than claimed as passing.
+Live-session targets are out of scope for repository checks and are verified manually by the user: resolves a dispatch plan in one tool call per batch with no guessed models; zero failed tool calls per run; consistent complexity choice across repeat runs; no user correction needed when they specify nothing; trigger tests on the phrases above. The with-and-without comparison cannot be observed by a test, so it is recorded as out of scope rather than claimed as passing.
 
 ## Decisions carried forward from recommendations — correct any of these
 
-1. Cross-root deep merge field by field, higher priority wins per field (rather than first file found). **Confirmed.**
+1. Cross-root deep merge field by field, higher priority wins per field (rather than first file found). Priority order highest first: workspace `./.agents` > Pi root `~/.pi/agent` > agent root `~/.agents/configs`. When `PI_AGENT_ORCHESTRATION_PATH` is set, that single file is the whole config and no root is read. Arrays are replaced, not concatenated; a file that fails to parse is refused. **Confirmed.**
 2. Complexity layer beats the provider model definition for attributes, because your config comments say a model definition is a default "unless overridden in a strategy". **Confirmed.**
 3. Role presence under a matched complexity is outside the scoring rubric; it only selects the entry.
 4. No-signal queries keep the default-chain result at score 0 despite the threshold.
@@ -323,10 +345,17 @@ Live-session targets (not measurable from the repository, recorded as such): res
 6. Just recipe named `agent-orchestration` to match the extension directory.
 7. Example config lives inside the skill folder as `references/example.yaml`; no separate `configs/` entry.
 8. One award per term, chosen by value (`max(award)` across the sources that term hits); no stacking. **Confirmed.**
-9. Threshold lowered to 0.3 and read inclusively (`>=`). **Confirmed.**
+9. Threshold lowered to 0.3 and read inclusively (`>=`). Ties are reported to the user rather than broken silently, so tied items stay visible for debugging the weights. **Confirmed.**
 10. `-1` means unlimited. Effective parallel is one value per result item from the first defined layer in the fill order; there is no second cap to combine. **Confirmed.**
 11. Test isolation stated explicitly: temp `HOME`, cleared `PI_AGENT_ORCHESTRATION_PATH` and `PI_LEDGER_PATH`, injected `{ cwd, home, env }`, and a scan for `just `, repo script names, and literal personal paths. **Confirmed.**
 12. Fixture coverage extends beyond tag matching: provider-only, model-only, provider+model, complexity partial and exact names, each alone and combined with tags, plus the `name_partial` branch through `sonnet` against `claude-sonnet-5.5`. **Confirmed.**
-13. Zero passing rows returns an empty result with the default-chain fallback noted, and the skill asks the user instead of guessing. **Confirmed.**
+13. Zero passing rows returns an empty result plus `best_score`, the highest score observed even though it is below the threshold, and the default-chain fallback noted, and the skill asks the user instead of guessing. **Confirmed.**
 14. Scoring criteria configurable via top-level `scoring` block; deep merge over built-in defaults; original object kept as fallback for unspecified values. **Confirmed.**
 15. Built-in weights object moved to `extensions/agent-orchestration/config.ts` and is the single fallback source for scoring. **Confirmed.**
+16. Identity resolution: a term matching only a provider name selects the best-fitting model from the other query signals; with no tags to match, fall back to the provider default; when the provider has no default, report null/not found rather than invent a model. **Confirmed.**
+17. A term is defined once: one whitespace-delimited token, lowercased, surrounding punctuation stripped, matched case-insensitive. The skill states how prose becomes these terms for tool input. **Confirmed.**
+18. Test layers follow the testing skill: unit tests cover pure functions (merge, scoring, award choice per term, term normalisation, tie detection); integration-style contract tests exercise the loader and the tool output shape against temp-directory fixtures. Both run under the `agent-orchestration` group. **Confirmed.**
+19. Skill-side checks go in `skills/agent-orchestration/skill.test.mjs`, run through the existing skills group, which discovers only `*.test.mjs`. **Confirmed.**
+20. Live-session targets are out of scope for repository checks and verified manually by the user. **Confirmed.**
+21. Fixture rows state their attribute values explicitly instead of leaving them to be read off the tag table, so the fill order is visible in the expected result. **Confirmed.**
+22. Thinking vocabulary follows Pi's documented convention (`off, minimal, low, medium, high, xhigh, max`), not the narrower repo list, and does not add `none`. **Confirmed.**
