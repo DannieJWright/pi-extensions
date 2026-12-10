@@ -96,10 +96,12 @@ ledger:
           - 6d1eefd4033fbaa72340628de6c2c16ef19940a6
           - 06ae8b2f3f9638cd03d7f4ba32d79c0c4400c67d
     - id: ao-config-merge
-      status: todo
+      status: done
       goal: "Merge the parsed root files into one config. See plan/2026-12-09_agent-orchestration.md, section Config file (field-by-field deep merge) and resources/config-format.md requirements under Skill file contents."
       short_goal: "Deep-merge the root files field by field, with higher-priority roots winning."
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - "Objects merge recursively; a value in a higher-priority file replaces the same field in a lower-priority file."
         - "Arrays are replaced, never concatenated."
@@ -112,12 +114,20 @@ ledger:
       files:
         in:
           - extensions/agent-orchestration/config.ts
-        out: []
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/merge.test.ts
       tests:
         - extensions/agent-orchestration/merge.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "Origins record the path where a value was taken whole; individual descendants of such a value are resolved by fieldOrigin walking up the path instead of being stored separately."
+        - "Shorthand normalisation covers only string values at providers.<name>.defaults.model; top-level defaults.model requires provider and id together and is validated elsewhere."
+      summary: "Added mergeDocuments() and fieldOrigin() to extensions/agent-orchestration/config.ts. Documents are merged in priority order highest first: plain maps merge key by key, an already-set field keeps the higher-priority file's value, arrays are replaced rather than concatenated, and a model object (a field named model holding a map) is atomic and replaced whole. Shorthand providers.<name>.defaults.model strings are normalised per document into { provider, id } before merging, so a higher-priority model object replaces them as one unit; non-string shorthand is left untouched for the validator. MergedConfig carries origins, a field-path -> source-file map recorded whenever a value is taken from a file; fieldOrigin resolves any field path, walking up so a field inside a value taken whole names its file. Unknown keys are not checked here, per the item constraint. New tests in extensions/agent-orchestration/merge.test.ts cover each rule with in-memory inputs and placeholder paths, plus input purity. Observed: node --test on merge.test.ts 8 pass / 0 fail; just test full suite exit 0, agent-orchestration group 23 pass / 0 fail, all other groups unchanged and passing. No pending findings were assigned."
+      commits:
+        start: e52bff8148b13c193175cf63727a758baf52773e
+        end: e2459e0f7e9892f8e909d11b899aa815eddeb7bd
+        submissions:
+          - e2459e0f7e9892f8e909d11b899aa815eddeb7bd
     - id: ao-config-validate-values
       status: todo
       goal: "The value and key checks of the shared validation gate. See plan/2026-12-09_agent-orchestration.md, sections Config file (validation gate, range checks, refusal shape) and Scoring configuration."
