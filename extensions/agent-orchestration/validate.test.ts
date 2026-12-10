@@ -1,13 +1,14 @@
-// Unit tests for the validation gate's key and value checks plus the effective scoring merge. The pure checks run on
-// documents built in memory with placeholder paths; the gate itself runs against fixtures in a temporary directory with
-// HOME pointed at that home and both Pi path variables cleared before each case, so no test reads a real ~/.pi or ~/.agents.
+// Unit tests for the validation gate's key and value checks, its cross-reference checks, and the effective scoring
+// merge. The pure checks run on documents built in memory with placeholder paths; the gate itself runs against fixtures
+// in a temporary directory with HOME pointed at that home and both Pi path variables cleared before each case, so no
+// test reads a real ~/.pi or ~/.agents.
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkConfig, checkValues, effectiveScoring, mergeDocuments, QUERY_SCORES, type LoadContext, type ParsedDocument, type SourceRoot } from "./config.ts";
+import { checkConfig, checkCrossReferences, checkValues, effectiveScoring, mergeDocuments, QUERY_SCORES, type LoadContext, type ParsedDocument, type SourceRoot } from "./config.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 const BASENAME = "agent-orchestration.yaml";
@@ -25,6 +26,12 @@ function problem(file: string, fieldPath: string, expectation: string): string {
 /** The checks as the gate runs them, on the merged result rather than on one file. */
 function refuse(values: Record<string, unknown>, file: string = WORKSPACE): string[] {
 	return checkValues(mergeDocuments([doc("workspace", file, values)]));
+}
+
+/** Both passes in the order the gate runs them: keys and values first, then the names that point across blocks. */
+function refuseAll(values: Record<string, unknown>, file: string = WORKSPACE): string[] {
+	const merged = mergeDocuments([doc("workspace", file, values)]);
+	return [...checkValues(merged), ...checkCrossReferences(merged)];
 }
 
 /** Problem lines are compared as a set: the order they come out in follows the document, which these tests do not claim. */
@@ -98,6 +105,46 @@ test("a model default needs provider and id together", () => {
 	]);
 });
 
+// A reference is checked by presence only: the name has to be somewhere this config defines it. An absent field is not
+// a problem, because every block here is optional.
+test("defaults.complexity must name an existing complexity", () => {
+	assert.deepEqual(refuseAll({ defaults: { complexity: "low-local" }, complexities: { "low-local": {} } }), [], "a name present under complexities resolves");
+	assert.deepEqual(refuseAll({ complexities: { "low-local": {} } }), [], "nothing named means nothing to resolve");
+	assert.deepEqual(refuseAll({ defaults: { complexity: "remote-low" }, complexities: { "low-local": {} } }), [
+		problem(WORKSPACE, "defaults.complexity", "names complexity remote-low, which is not defined under complexities"),
+	]);
+});
+
+test("every model reference points at a provider and model id under providers", () => {
+	const resolving = {
+		providers: { strata: { models: { "qwen3.8-flash-next": {}, "glm-4.9": {} } } },
+		defaults: { model: { provider: "strata", id: "qwen3.8-flash-next" } },
+		complexities: { "low-local": { defaults: { model: { provider: "strata", id: "glm-4.9" } }, agents: { worker: { model: { provider: "strata", id: "qwen3.8-flash-next" } } } } },
+	};
+	assert.deepEqual(refuseAll(resolving), [], "each reference reads through its own path");
+
+	// The same three positions with one half pointing at something the config does not define.
+	assert.deepEqual(ordered(refuseAll({ defaults: { model: { provider: "github-copilot", id: "glm-4.9" } } })), [
+		problem(WORKSPACE, "defaults.model", "names provider github-copilot, which is not defined under providers"),
+	], "an unknown provider is reported before its model id");
+	assert.deepEqual(ordered(refuseAll({
+		providers: { strata: { models: { "qwen3.8-flash-next": {} } } },
+		complexities: { "low-local": { agents: { worker: { model: { provider: "strata", id: "glm-4.9" } } } } },
+	})), [problem(WORKSPACE, "complexities.low-local.agents.worker.model", "names model id glm-4.9, which is not defined under providers.strata.models")]);
+	assert.deepEqual(ordered(refuseAll({
+		providers: { strata: { models: { "qwen3.8-flash-next": {} } } },
+		complexities: { "low-local": { defaults: { model: { provider: "strata", id: "glm-4.9" } } } },
+	})), [problem(WORKSPACE, "complexities.low-local.defaults.model", "names model id glm-4.9, which is not defined under providers.strata.models")]);
+});
+
+// A shorthand is normalised inside one file before merge, so it resolves as a model object like any other spelling.
+test("a provider's shorthand default must name a model id under that provider", () => {
+	assert.deepEqual(refuseAll({ providers: { strata: { defaults: { model: "qwen3.8-flash-next" }, models: { "qwen3.8-flash-next": {} } } } }), [], "the shorthand resolves against its own provider");
+	assert.deepEqual(refuseAll({ providers: { strata: { defaults: { model: "glm-4.9" }, models: { "qwen3.8-flash-next": {} } } } }), [
+		problem(WORKSPACE, "providers.strata.defaults.model", "names model id glm-4.9, which is not defined under providers.strata.models"),
+	]);
+});
+
 test("scoring values are refused outside their ranges", () => {
 	const problems = refuse({
 		scoring: { threshold: 1, result_cap: 0, weights: { shared: { tags: 0, name_partial: 1.5 }, provider: { provider: "0.3" } } },
@@ -158,6 +205,25 @@ test("the gate resolves one path, reads once, merges and checks", async () => {
 			problem(join(f.context.cwd, ".agents", BASENAME), "defaults.thinking", "must be one of off, minimal, low, medium, high, xhigh, max"),
 			problem(join(f.context.home, ".pi", "agent", BASENAME), "scoring.threshold", "must be a number in (0, 1)"),
 		]), "each line names the file that supplied the field, not only the field path");
+	} finally {
+		await rm(f.dir, { recursive: true, force: true });
+	}
+});
+
+// The cross-reference pass reads the merged result, so a reference in one root can resolve against a block another
+// root supplied. Each line still names the file that wrote the reference.
+test("cross-reference problems name the field path and the file that supplied it", async () => {
+	const f = await fixture("references-");
+	try {
+		await writeFile(join(f.context.cwd, ".agents", BASENAME), `defaults:\n  complexity: remote-low\n`);
+		await writeFile(join(f.context.home, ".pi", "agent", BASENAME), `providers:\n  strata:\n    models:\n      qwen3.8-flash-next: {}\n`);
+		await writeFile(join(f.context.home, ".agents", "configs", BASENAME), `complexities:\n  low-local:\n    agents:\n      worker:\n        model:\n          provider: github-copilot\n          id: glm-4.9\n`);
+		const gate = checkConfig(f.context);
+		assert.equal(gate.ok, false);
+		assert.deepEqual(ordered(gate.problems), ordered([
+			problem(join(f.context.cwd, ".agents", BASENAME), "defaults.complexity", "names complexity remote-low, which is not defined under complexities"),
+			problem(join(f.context.home, ".agents", "configs", BASENAME), "complexities.low-local.agents.worker.model", "names provider github-copilot, which is not defined under providers"),
+		]), "each line names its own originating file, and the reference resolving across roots produces none");
 	} finally {
 		await rm(f.dir, { recursive: true, force: true });
 	}

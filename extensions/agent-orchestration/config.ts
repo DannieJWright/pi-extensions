@@ -217,8 +217,8 @@ export function fieldOrigin(merged: MergedConfig, fieldPath: string): string {
 }
 
 // Keys accepted at each level of the config. Role names and model ids are free-form, so their entries are
-// checked by the shape of their value, never by name. Only what the plan states is refused here; cross-reference
-// checks (`defaults.complexity`, a model pointing at a present provider and id) belong to the next item.
+// checked by the shape of their value, never by name. A value that names another part of the config is resolved
+// by the cross-reference pass below.
 const TOP_LEVEL_KEYS = ["scoring", "defaults", "providers", "complexities"] as const;
 type TopLevelKey = (typeof TOP_LEVEL_KEYS)[number];
 const SCORING_KEYS = ["threshold", "result_cap", "weights"];
@@ -235,6 +235,14 @@ const PARALLEL_FIELD = "parallel";
 
 /** A problem line for one field. Every line comes through here so it always names the file that supplied the field. */
 type ProblemLine = (fieldPath: string, expectation: string) => void;
+
+/** One reporter per pass, so every line names the originating file the same way. */
+function problemReporter(merged: MergedConfig, problems: string[]): ProblemLine {
+	return (fieldPath, expectation) => {
+		const file = fieldOrigin(merged, fieldPath);
+		problems.push(file ? `${file}: ${fieldPath} ${expectation}` : `${fieldPath} ${expectation}`);
+	};
+}
 
 function allowedList(values: readonly string[]): string {
 	return values.join(", ");
@@ -327,16 +335,13 @@ function checkScoringBlock(scoring: Record<string, unknown>, report: ProblemLine
 /** The key and value checks run on the merged result, not on one file, because a later root can complete a block started by another. */
 export function checkValues(merged: MergedConfig): string[] {
 	const problems: string[] = [];
-	const report: ProblemLine = (fieldPath, expectation) => {
-		const file = fieldOrigin(merged, fieldPath);
-		problems.push(file ? `${file}: ${fieldPath} ${expectation}` : `${fieldPath} ${expectation}`);
-	};
+	const report = problemReporter(merged, problems);
 	for (const [key, block] of Object.entries(merged.values)) {
 		if (!TOP_LEVEL_KEYS.includes(key as TopLevelKey)) {
 			unknownKey(key, TOP_LEVEL_KEYS, report);
 			continue;
 		}
-		// A block that is not a mapping has nothing to walk; its shape is reported by the cross-reference item.
+		// A block that is not a mapping has nothing to walk; a name pointing into one resolves as missing in the cross-reference pass.
 		if (!isPlainMap(block)) continue;
 		if (key === "scoring") {
 			checkScoringBlock(block, report);
@@ -364,6 +369,58 @@ export function checkValues(merged: MergedConfig): string[] {
 				for (const [entryName, subEntry] of Object.entries(value)) {
 					if (isPlainMap(subEntry)) checkAttributeBlock(subEntry, `${path}.${field}.${entryName}`, ENTRY_KEYS[field], report);
 				}
+			}
+		}
+	}
+	return problems;
+}
+
+/** Cross-reference checks, also on the merged result: a name used as a reference must be present in the block it points at. Presence is decided here, never shape, which the pass above owns. Each line names the field path and the file that supplied it. */
+export function checkCrossReferences(merged: MergedConfig): string[] {
+	const problems: string[] = [];
+	const report = problemReporter(merged, problems);
+	const providersBlock = merged.values.providers;
+	const complexitiesBlock = merged.values.complexities;
+
+	/** Both halves of a model object have to resolve against `providers`; half a pair was already refused by the value pass. */
+	function resolveModel(fieldPath: string, value: unknown): void {
+		if (!isPlainMap(value) || !Object.hasOwn(value, "provider") || !Object.hasOwn(value, "id")) return;
+		const providerName = String(value.provider);
+		const modelId = String(value.id);
+		if (!isPlainMap(providersBlock) || !isPlainMap(providersBlock[providerName])) {
+			report(fieldPath, `names provider ${providerName}, which is not defined under providers`);
+			return;
+		}
+		if (!isPlainMap(providersBlock[providerName].models) || !Object.hasOwn(providersBlock[providerName].models, modelId)) {
+			report(fieldPath, `names model id ${modelId}, which is not defined under providers.${providerName}.models`);
+		}
+	}
+
+	/** Only the model field of an attribute block carries a reference; thinking and parallel are values, not names. */
+	function resolveAttributeBlock(block: unknown, path: string): void {
+		if (isPlainMap(block)) resolveModel(`${path}.${MODEL_FIELD}`, block[MODEL_FIELD]);
+	}
+
+	for (const [key, block] of Object.entries(merged.values)) {
+		if (!isPlainMap(block)) continue;
+		if (key === "defaults") {
+			// The top-level defaults block is the only one that names a complexity.
+			if (Object.hasOwn(block, "complexity")) {
+				const name = String(block.complexity);
+				if (!isPlainMap(complexitiesBlock) || !Object.hasOwn(complexitiesBlock, name)) {
+					report("defaults.complexity", `names complexity ${name}, which is not defined under complexities`);
+				}
+			}
+			resolveAttributeBlock(block, "defaults");
+			continue;
+		}
+		for (const [name, entry] of Object.entries(block)) {
+			if (!isPlainMap(entry)) continue;
+			const path = `${key}.${name}`;
+			// A shorthand `defaults.model: <id>` was normalised to `{ provider, id }` before merge, so it resolves here like any other model object.
+			resolveAttributeBlock(entry.defaults, `${path}.defaults`);
+			if (key === "complexities" && isPlainMap(entry.agents)) {
+				for (const [role, roleEntry] of Object.entries(entry.agents)) resolveAttributeBlock(roleEntry, `${path}.agents.${role}`);
 			}
 		}
 	}
@@ -410,7 +467,7 @@ export interface GateResult {
 export function checkConfig(context: LoadContext): GateResult {
 	const loaded = loadConfigFiles(context);
 	const merged = mergeDocuments(loaded.documents);
-	const problems = [...loaded.problems, ...checkValues(merged)];
+	const problems = [...loaded.problems, ...checkValues(merged), ...checkCrossReferences(merged)];
 	const contributed = loaded.sources.find((source) => source.read || source.reason.startsWith("could not"));
 	return {
 		path: envPathFor(context) ?? contributed?.path ?? "",
