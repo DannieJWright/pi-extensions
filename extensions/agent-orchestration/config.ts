@@ -215,3 +215,215 @@ export function fieldOrigin(merged: MergedConfig, fieldPath: string): string {
 	}
 	return "";
 }
+
+// Keys accepted at each level of the config. Role names and model ids are free-form, so their entries are
+// checked by the shape of their value, never by name. Only what the plan states is refused here; cross-reference
+// checks (`defaults.complexity`, a model pointing at a present provider and id) belong to the next item.
+const TOP_LEVEL_KEYS = ["scoring", "defaults", "providers", "complexities"] as const;
+type TopLevelKey = (typeof TOP_LEVEL_KEYS)[number];
+const SCORING_KEYS = ["threshold", "result_cap", "weights"];
+const DEFAULTS_KEYS = ["model", "thinking", "parallel"]; // every defaults block; only the top-level one also accepts complexity
+const PROVIDER_KEYS = ["tags", "defaults", "models"];
+const MODEL_ENTRY_KEYS = ["tags", "thinking", "parallel"];
+const COMPLEXITY_KEYS = ["tags", "defaults", "agents"];
+const ROLE_KEYS = ["model", "thinking", "parallel"];
+const MODEL_ID_KEYS = ["provider", "id"];
+// Keys accepted inside one entry of a named block. The entry name decides which set applies.
+const ENTRY_KEYS: Record<string, readonly string[]> = { defaults: DEFAULTS_KEYS, models: MODEL_ENTRY_KEYS, agents: ROLE_KEYS };
+const THINKING_FIELD = "thinking";
+const PARALLEL_FIELD = "parallel";
+
+/** A problem line for one field. Every line comes through here so it always names the file that supplied the field. */
+type ProblemLine = (fieldPath: string, expectation: string) => void;
+
+function allowedList(values: readonly string[]): string {
+	return values.join(", ");
+}
+
+function unknownKey(fieldPath: string, allowed: readonly string[], report: ProblemLine): void {
+	report(fieldPath, `is an unknown key (expected one of ${allowedList(allowed)})`);
+}
+
+function safeInteger(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+// Range checks as stated in the plan: weights in (0, 1], threshold in (0, 1), cap an integer of 1 or more,
+// parallel an integer where -1 means unlimited.
+function weightValue(value: unknown): boolean {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1;
+}
+
+function thresholdValue(value: unknown): boolean {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 && value < 1;
+}
+
+function parallelValue(value: unknown): value is number {
+	return safeInteger(value) && (value === -1 || value >= 1);
+}
+
+// An atomic model object is one value, so provider and id are read together: half of a pair cannot resolve.
+// Only a string shorthand is normalised before merge, so anything else arrives here still as it was written.
+function checkModelObject(value: unknown, fieldPath: string, report: ProblemLine): void {
+	if (!isPlainMap(value)) {
+		report(fieldPath, `must be a mapping of ${MODEL_ID_KEYS.join(" and ")}`);
+		return;
+	}
+	for (const key of Object.keys(value)) if (!MODEL_ID_KEYS.includes(key)) unknownKey(`${fieldPath}.${key}`, MODEL_ID_KEYS, report);
+	if (!Object.hasOwn(value, "provider") || !Object.hasOwn(value, "id")) report(fieldPath, "must name provider and id together");
+}
+
+/** One block whose entries are attributes: a model object, a thinking level, a parallel ceiling. */
+function checkAttributeBlock(block: Record<string, unknown>, path: string, allowed: readonly string[], report: ProblemLine): void {
+	for (const [key, value] of Object.entries(block)) {
+		const fieldPath = `${path}.${key}`;
+		if (!allowed.includes(key)) {
+			unknownKey(fieldPath, allowed, report);
+			continue;
+		}
+		if (key === MODEL_FIELD) checkModelObject(value, fieldPath, report);
+		else if (key === THINKING_FIELD) {
+			if (!(THINKING_VOCABULARY as readonly string[]).includes(String(value))) report(fieldPath, `must be one of ${allowedList(THINKING_VOCABULARY)}`);
+		} else if (key === PARALLEL_FIELD && !parallelValue(value)) {
+			report(fieldPath, "must be an integer, -1 or 1 or greater");
+		}
+	}
+}
+
+function checkScoringBlock(scoring: Record<string, unknown>, report: ProblemLine): void {
+	for (const [key, value] of Object.entries(scoring)) {
+		const fieldPath = `scoring.${key}`;
+		if (!SCORING_KEYS.includes(key)) {
+			unknownKey(fieldPath, SCORING_KEYS, report);
+			continue;
+		}
+		if (key === "threshold") {
+			if (!thresholdValue(value)) report(fieldPath, "must be a number in (0, 1)");
+			continue;
+		}
+		if (key === "result_cap") {
+			if (!safeInteger(value) || value < 1) report(fieldPath, "must be an integer of 1 or more");
+			continue;
+		}
+		// Weight groups and their keys come from the built-in constants, so there is no second list to drift apart.
+		if (!isPlainMap(value)) continue;
+		for (const [group, awards] of Object.entries(value)) {
+			const groupPath = `scoring.weights.${group}`;
+			const baseGroup = QUERY_SCORES[group as keyof typeof QUERY_SCORES];
+			if (!isPlainMap(baseGroup)) {
+				unknownKey(groupPath, Object.keys(QUERY_SCORES).filter((name) => name !== "threshold" && name !== "result_cap"), report);
+				continue;
+			}
+			if (!isPlainMap(awards)) continue;
+			for (const [award, weight] of Object.entries(awards)) {
+				const awardPath = `${groupPath}.${award}`;
+				if (!Object.hasOwn(baseGroup, award)) unknownKey(awardPath, Object.keys(baseGroup), report);
+				else if (!weightValue(weight)) report(awardPath, "must be a number in (0, 1]");
+			}
+		}
+	}
+}
+
+/** The key and value checks run on the merged result, not on one file, because a later root can complete a block started by another. */
+export function checkValues(merged: MergedConfig): string[] {
+	const problems: string[] = [];
+	const report: ProblemLine = (fieldPath, expectation) => {
+		const file = fieldOrigin(merged, fieldPath);
+		problems.push(file ? `${file}: ${fieldPath} ${expectation}` : `${fieldPath} ${expectation}`);
+	};
+	for (const [key, block] of Object.entries(merged.values)) {
+		if (!TOP_LEVEL_KEYS.includes(key as TopLevelKey)) {
+			unknownKey(key, TOP_LEVEL_KEYS, report);
+			continue;
+		}
+		// A block that is not a mapping has nothing to walk; its shape is reported by the cross-reference item.
+		if (!isPlainMap(block)) continue;
+		if (key === "scoring") {
+			checkScoringBlock(block, report);
+			continue;
+		}
+		if (key === "defaults") {
+			checkAttributeBlock(block, "defaults", [...DEFAULTS_KEYS, "complexity"], report);
+			continue;
+		}
+		for (const [name, entry] of Object.entries(block)) {
+			if (!isPlainMap(entry)) continue;
+			const path = `${key}.${name}`;
+			const allowed = key === "providers" ? PROVIDER_KEYS : COMPLEXITY_KEYS;
+			for (const [field, value] of Object.entries(entry)) {
+				if (!allowed.includes(field)) {
+					unknownKey(`${path}.${field}`, allowed, report);
+					continue;
+				}
+				if (!isPlainMap(value)) continue;
+				if (field === "defaults") {
+					checkAttributeBlock(value, `${path}.defaults`, DEFAULTS_KEYS, report);
+					continue;
+				}
+				// A model id or a role name is free-form, so only its own keys are checked, never the name itself.
+				for (const [entryName, subEntry] of Object.entries(value)) {
+					if (isPlainMap(subEntry)) checkAttributeBlock(subEntry, `${path}.${field}.${entryName}`, ENTRY_KEYS[field], report);
+				}
+			}
+		}
+	}
+	return problems;
+}
+
+/** The scoring values as they resolve: user input over the built-in constants, in the grouped shape the tools report. */
+export interface EffectiveScoring {
+	threshold: number;
+	result_cap: number;
+	weights: Record<string, Record<string, number>>;
+}
+
+function scoringBase(): EffectiveScoring {
+	const base: EffectiveScoring = { threshold: QUERY_SCORES.threshold, result_cap: QUERY_SCORES.result_cap, weights: {} };
+	for (const [group, awards] of Object.entries(QUERY_SCORES)) if (isPlainMap(awards)) base.weights[group] = structuredClone(awards) as Record<string, number>;
+	return base;
+}
+
+/** Deep merge of a consumer's `scoring` block over the constants; any key it leaves out takes the constant. Uses the same field-by-field rule as the roots. */
+export function effectiveScoring(scoring: Record<string, unknown>): EffectiveScoring {
+	const effective: Record<string, unknown> = {};
+	// The consumer wins each field it names, so its block is filled first and the constants fill only what is left.
+	fillMissing(effective, scoring, "", "", {});
+	fillMissing(effective, scoringBase(), "", "", {});
+	return effective as EffectiveScoring;
+}
+
+/** What one gate call gives every tool: the resolved path, the merged config with its origins, the effective scoring, and the refusal lines. */
+export interface GateResult {
+	/** The file named by ENV_PATH_NAME when it is set, otherwise the highest-priority root file that contributed, or an empty string when nothing was read. */
+	path: string;
+	ok: boolean;
+	problems: string[];
+	/** Reported, never fatal: only problems decide ok. */
+	warnings: string[];
+	/** Every root in priority order, which only the diagnostic tool reports to the caller. */
+	sources: ConfigSource[];
+	merged: MergedConfig;
+	scoring: EffectiveScoring;
+}
+
+/** One validation entry point for all three tools: resolve the path, read once, merge, check. No tool accepts a config another would reject. */
+export function checkConfig(context: LoadContext): GateResult {
+	const loaded = loadConfigFiles(context);
+	const merged = mergeDocuments(loaded.documents);
+	const problems = [...loaded.problems, ...checkValues(merged)];
+	const contributed = loaded.sources.find((source) => source.read || source.reason.startsWith("could not"));
+	return {
+		path: envPathFor(context) ?? contributed?.path ?? "",
+		ok: problems.length === 0,
+		problems,
+		warnings: [...loaded.warnings],
+		sources: loaded.sources.map((source) => ({ ...source })),
+		merged,
+		scoring: isPlainMap(merged.values.scoring) ? effectiveScoring(merged.values.scoring) : scoringBase(),
+	};
+}
+
+function envPathFor(context: LoadContext): string | undefined {
+	const envPath = context.env[ENV_PATH_NAME];
+	return envPath ? resolve(context.cwd, envPath) : undefined;
+}
