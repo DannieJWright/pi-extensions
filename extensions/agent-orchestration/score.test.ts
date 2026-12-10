@@ -142,16 +142,18 @@ test("totals come from the effective scoring config, not from numbers written he
 	assert.equal(scored(PLAN_FIXTURE, { tags: ["sonnet"] }, raised)[1].score, 0.1);
 });
 
-test("a non-string tag entry is skipped on the config side and throws on the query side", () => {
-	// The two sides differ, so the recorded limitation has to name them separately. A config list still drops an entry
-	// that is not a string; a query term goes straight into normalisation, which expects a string.
+test("a non-string tag entry contributes nothing on either side", () => {
+	// Both sides skip an entry that is not a string before it is compared: a config list through comparableTags, a query
+	// term before normalisation. Element types still belong to the tool schema; this only records that one side no longer
+	// throws on the same value the other side drops, such as an unquoted YAML-style numeric.
 	assert.deepEqual(scored({ providers: { strata: { tags: [7, "local"], models: { "qwen3.8-flash-next": {} } } } }, { tags: ["local"] }), [
 		{ provider: "strata", model: "qwen3.8-flash-next", score: 0.2 },
 	]);
-	// An unquoted YAML-style numeric reaching the query path is not type-checked here: presence and element types belong
-	// to the tool schema, so this asserts the throw rather than claiming the engine tolerates it.
 	const numericTag = { tags: [7] } as unknown as ProviderQuerySignals;
-	assert.throws(() => scored(PLAN_FIXTURE, numericTag), TypeError);
+	assert.deepEqual(scored(PLAN_FIXTURE, numericTag), [
+		{ provider: "strata", model: "qwen3.8-flash-next", score: 0 },
+		{ provider: "github-copilot", model: "claude-sonnet-5.5", score: 0 },
+	]);
 });
 
 test("a total above 1.0 is clamped to 1.0", () => {

@@ -544,8 +544,10 @@ function termAward(term: string, row: ModelRowSignals, weights: EffectiveScoring
 export function scoreProviderRows(merged: MergedConfig, signals: ProviderQuerySignals, scoring: EffectiveScoring): ScoredModelRow[] {
 	const providerField = comparable(signals.provider ?? "");
 	const modelField = comparable(signals.model ?? "");
-	// Terms below MIN_TERM_LENGTH after normalisation are skipped here, at the point the engine uses them.
-	const terms = signals.tags.map(normalizeTerm).filter((term): term is string => term !== null);
+	// Terms below MIN_TERM_LENGTH after normalisation are skipped here, at the point the engine uses them. An entry that is
+	// not a string is skipped before normalisation too, so both sides of a tags list behave the same way as comparableTags
+	// above: element types belong to the tool schema, and normalising expects a string, so it never sees anything else.
+	const terms = signals.tags.filter((entry) => typeof entry === "string").map(normalizeTerm).filter((term): term is string => term !== null);
 	const rows: ScoredModelRow[] = [];
 	const providersBlock = isPlainMap(merged.values.providers) ? merged.values.providers : {};
 	for (const [providerName, provider] of Object.entries(providersBlock)) {
