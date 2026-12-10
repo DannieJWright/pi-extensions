@@ -253,10 +253,10 @@ ledger:
       goal: "Score model rows for the providers tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations A and C), Fixture coverage, and decisions 8 and 9 in \"Decisions made during ledger authoring\"."
       short_goal: "Score each model row against provider, model, and tag terms with one award per term."
       review: true
-      failed_reviews: 1
+      failed_reviews: 2
       findings:
         - id: finding-6a7bdce8-f9f9-4b1b-a2b2-500f82546570
-          status: open
+          status: closed
           details: "extensions/agent-orchestration/score.test.ts asserts explicit-field awards only with an empty tags list (score.test.ts:78, :85, :92, :97, :99); there is no case combining a model field with tag terms, none combining both fields with tags, and no case where a shared.name_partial term sits alongside tag membership on one row."
           rationale: "Acceptance criterion 8 and the plan's Fixture Coverage table require each mechanic tested alone AND combined with tags. The combination arithmetic (field award plus per-term awards) is currently only implied by code reading, not asserted, so a regression in the additive path would go unnoticed."
           severity: minor
@@ -271,6 +271,14 @@ ledger:
           required_checks:
             - "Restrict the limitation wording to config-side tag lists, or skip non-string entries before normalising them; then pass a numeric entry as a query tag through scoreProviderRows and record whether it is skipped or throws, and re-run the project validation through the exposed just test recipe."
           first_found_iteration: 0
+        - id: finding-4914cbda-474b-42cd-b5f9-53d1be6f0e3e
+          status: open
+          details: "plan/2026-12-09_agent-orchestration.ledger.yaml lines 299-304 hold two exact duplicates (line 299 == 302, line 301 == 304) and a superseded claim: line 300 states non-string tag entries are silently skipped without limiting that to config-side lists, which contradicts line 303's correct statement that a non-string entry in signals.tags throws TypeError."
+          rationale: "Duplicate and contradictory limitation entries make the record read as though both behaviours are equally true; the reader cannot tell which statement is current, so the misleading wording the earlier finding asked to restrict still stands on its own."
+          severity: nit
+          required_checks:
+            - "Remove the duplicated limitation lines and qualify or delete the blanket silent-skip line so only the two-sided statement remains, then re-read the item with ledger_get_feature and confirm no duplicate limitation entries remain."
+          first_found_iteration: 1
       acceptance_criteria:
         - "The scored unit is one model row (provider plus model id)."
         - "Explicit fields: provider only matching 0.3, model only matching 0.3, both matching the row 0.4 in total (not 0.6). Matching is exact or substring in either direction."
@@ -294,12 +302,16 @@ ledger:
         - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
         - "Non-string entries in a tags list contribute nothing; the value pass does not check tags element types, so such entries are silently skipped here."
         - "Field presence and type validation belongs to the tool schema; scoreProviderRows reads whatever signals it is handed."
-      summary: "Scored unit is one model row under a provider entry. Added ProviderQuerySignals, ScoredModelRow, and scoreProviderRows() to config.ts after effectiveScoring: explicit name fields award provider/model, or the pair value when both hit the same row; each term takes exactly one award, the highest it qualifies for (exact name equality > membership in the row's own tags > parent provider tags as fallback > name substring). Rows are returned in config order, unsorted and unfiltered, because threshold and cap belong to ao-results. Totals come from the effective scoring config, not hard-coded numbers; totals are clamped at 1.0 and rounded to 9 decimals so float sums read as the worked values. New score.test.ts asserts simulation A = 0.4 and C = 0.8 against the plan fixture table, plus the tag-less model fallback, sonnet against claude-sonnet-5.5 (0.1), double-list precedence, provider-only, model-only, both-fields-on-one-row (0.4 not 0.6), substring matching in either direction, fields adding score without filtering other providers' rows, an overridden weight, and a clamp fixture above 1.0."
+        - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
+        - "Non-string entries are handled differently on the two sides: a config-side tags list skips an entry that is not a string via comparableTags, while a non-string entry in the query's signals.tags goes straight into normalizeTerm and throws TypeError - element types belong to the tool schema, so the engine does not guard against them here."
+        - "Field presence and type validation belongs to the tool schema; scoreProviderRows reads whatever signals it is handed."
+      summary: "Round 1, addressing both open findings. Added four cases to score.test.ts: model field plus a tag term on one row (0.3 + 0.2 = 0.5), provider and model fields together plus a tag term (pair 0.4 + 0.2 = 0.6, asserted as full rows so the other provider's own membership award is visible too), and a name-substring term alongside a tag-membership term on one row (0.1 + 0.2 = 0.3). For the second finding the engine was left unchanged and the limitation wording was restricted to config-side lists, with a test that records actual behaviour on both sides: a numeric entry in a config tags list is skipped by comparableTags, while a numeric entry in signals.tags reaches normalizeTerm at config.ts:44 and throws TypeError. Validation through the exposed just test recipe: agent-orchestration group pass=64 fail=0, all eight groups pass, exit code 0. No implementation change to config.ts this round; only the test file and the limitations record."
       commits:
         start: 54317c510de3a501de17d82b66ecf2ebb63357c4
-        end: d73b3f1ae5bceef626c7bbb5206a01743f87b8f8
+        end: 5ef34af64e73d78af5b91a659c0e2a80fc290c24
         submissions:
           - d73b3f1ae5bceef626c7bbb5206a01743f87b8f8
+          - 5ef34af64e73d78af5b91a659c0e2a80fc290c24
     - id: ao-score-complexities
       status: todo
       goal: "Score complexity entries for the complexities tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations B and D), Fixture coverage, and decision 7 in \"Decisions made during ledger authoring\"."
