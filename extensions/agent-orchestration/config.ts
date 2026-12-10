@@ -1,4 +1,4 @@
-// Config file discovery and parsing, the built-in scoring defaults, the scoring engine for provider model rows, and the thinking vocabulary for agent-orchestration.
+// Config file discovery and parsing, the built-in scoring defaults, the scoring engines for provider model rows and complexity entries, and the thinking vocabulary for agent-orchestration.
 // This module is the single fallback source for the weights: a consumer config's `scoring` block deep-merges
 // over it, and any key it leaves out takes the value here. The skill's resources files state the same numbers,
 // and a test asserts they are equal. Nothing here reads os.homedir() or process.env directly; index.ts and
@@ -520,6 +520,11 @@ function nameMatches(queryValue: string, name: string): boolean {
 	return queryValue === name || name.includes(queryValue) || queryValue.includes(name);
 }
 
+/** Query tag terms ready for matching by either engine. An entry that is not a string is skipped before normalisation, and a term below MIN_TERM_LENGTH after normalisation is dropped, so both sides of a tags list behave the same way as comparableTags above: element types belong to the tool schema, and normalising expects a string, so it never sees anything else. */
+function normalizedTerms(tags: readonly string[]): string[] {
+	return tags.filter((entry) => typeof entry === "string").map(normalizeTerm).filter((term): term is string => term !== null);
+}
+
 /** The award the explicit name fields give one row. Fields are separate signals from the tag terms, so the one-award-per-term rule does not reach across them. When both fields match the same row the pair awards `provider_model` in total, replacing the two single-name awards rather than adding to them. */
 function fieldAward(row: ModelRowSignals, providerField: string, modelField: string, weights: EffectiveScoring["weights"]): number {
 	const providerHit = providerField !== "" && nameMatches(providerField, row.providerName);
@@ -545,10 +550,8 @@ function termAward(term: string, row: ModelRowSignals, weights: EffectiveScoring
 export function scoreProviderRows(merged: MergedConfig, signals: ProviderQuerySignals, scoring: EffectiveScoring): ScoredModelRow[] {
 	const providerField = comparable(signals.provider ?? "");
 	const modelField = comparable(signals.model ?? "");
-	// Terms below MIN_TERM_LENGTH after normalisation are skipped here, at the point the engine uses them. An entry that is
-	// not a string is skipped before normalisation too, so both sides of a tags list behave the same way as comparableTags
-	// above: element types belong to the tool schema, and normalising expects a string, so it never sees anything else.
-	const terms = signals.tags.filter((entry) => typeof entry === "string").map(normalizeTerm).filter((term): term is string => term !== null);
+	// Terms are skipped at the point the engine uses them.
+	const terms = normalizedTerms(signals.tags);
 	const rows: ScoredModelRow[] = [];
 	const providersBlock = isPlainMap(merged.values.providers) ? merged.values.providers : {};
 	for (const [providerName, provider] of Object.entries(providersBlock)) {
@@ -562,6 +565,62 @@ export function scoreProviderRows(merged: MergedConfig, signals: ProviderQuerySi
 			for (const term of terms) total += termAward(term, row, scoring.weights);
 			rows.push({ provider: providerName, model: modelId, score: reportedScore(total) });
 		}
+	}
+	return rows;
+}
+
+// Scoring for the complexities tool. The scored unit is one complexity entry. As with the providers engine, neither the
+// threshold nor the cap is applied here — ao-results owns those — so every complexity entry walked from the config comes
+// back with whatever score it earned, including a score below the threshold. Role presence does not score: it selects
+// which entry inside a matched complexity supplies values afterwards, so nothing here reads it.
+
+/** A complexities query's signals: the optional explicit name field, the tag terms, and the role. Only the first two reach the score; the role is carried through for the caller that resolves the entry later. Presence and type belong to the tool schema; this reads what is present. */
+export interface ComplexityQuerySignals {
+	complexity?: string;
+	role?: string;
+	tags: readonly string[];
+}
+
+/** One scored complexity entry. Names are reported exactly as the config writes them. */
+export interface ScoredComplexityRow {
+	complexity: string;
+	score: number;
+}
+
+/** One complexity entry read from the merged config: the name as written, its case-insensitive form, and its tags. An entry that is not a mapping has no tags, so it scores on its name alone. */
+interface ComplexityRowSignals {
+	complexity: string;
+	name: string;
+	tags: string[];
+}
+
+/** The award the explicit complexity field gives one row. Exact equality earns `exact`; a substring hit in either direction earns `partial`; a field that matches nothing on this row awards 0. This is the only place partial and exact differ, because provider and model names award the same value either way. Like the provider fields it is a separate signal from the tag terms, so it stacks with their awards instead of competing with them. */
+function complexityFieldAward(row: ComplexityRowSignals, field: string, weights: EffectiveScoring["weights"]): number {
+	if (field === "") return 0;
+	if (field === row.name) return weights.complexity.exact;
+	return nameMatches(field, row.name) ? weights.complexity.partial : 0;
+}
+
+/** The highest single award one normalised term takes against one complexity entry. A term never earns `complexity.partial`: that award belongs to the explicit field alone, so the candidates here are exact equality with the name, membership in the entry's tags, and a substring hit. Same max rule as the providers engine — nothing assumes the built-in size order between groups. A term that hits nothing awards 0. */
+function complexityTermAward(term: string, row: ComplexityRowSignals, weights: EffectiveScoring["weights"]): number {
+	const qualified = [0];
+	if (term === row.name) qualified.push(weights.complexity.exact); // exact equality with the complexity name
+	if (row.tags.includes(term)) qualified.push(weights.shared.tags);
+	if (nameMatches(term, row.name)) qualified.push(weights.shared.name_partial);
+	return Math.max(...qualified);
+}
+
+/** Score every complexity entry under complexities against one query's signals. Rows come back in config order, unsorted and unfiltered: sorting, threshold, cap, ties, and the role lookup belong to ao-results. */
+export function scoreComplexityRows(merged: MergedConfig, signals: ComplexityQuerySignals, scoring: EffectiveScoring): ScoredComplexityRow[] {
+	const field = comparable(signals.complexity ?? "");
+	const terms = normalizedTerms(signals.tags);
+	const rows: ScoredComplexityRow[] = [];
+	const complexitiesBlock = isPlainMap(merged.values.complexities) ? merged.values.complexities : {};
+	for (const [name, entry] of Object.entries(complexitiesBlock)) {
+		const row: ComplexityRowSignals = { complexity: name, name: comparable(name), tags: comparableTags(isPlainMap(entry) ? entry.tags : undefined) };
+		let total = complexityFieldAward(row, field, scoring.weights);
+		for (const term of terms) total += complexityTermAward(term, row, scoring.weights);
+		rows.push({ complexity: name, score: reportedScore(total) });
 	}
 	return rows;
 }

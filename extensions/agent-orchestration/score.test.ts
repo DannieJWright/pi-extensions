@@ -1,12 +1,12 @@
-// Unit tests for the providers scoring engine. Every case runs on documents built in memory with placeholder paths, so
-// nothing here reads a real ~/.pi or ~/.agents. The fixture table is the one in
-// plan/2026-12-09_agent-orchestration.md section "Worked calculation breakdown", so simulations A and C are asserted
-// against the values worked out there. The threshold and the cap belong to ao-results, so these tests expect every row
-// the engine walked, including rows below the threshold.
+// Unit tests for the two scoring engines: provider model rows and complexity entries. Every case runs on documents built
+// in memory with placeholder paths, so nothing here reads a real ~/.pi or ~/.agents. The fixture table is the one in
+// plan/2026-12-09_agent-orchestration.md section "Worked calculation breakdown", so simulations A, B, C and D are
+// asserted against the values worked out there. The threshold and the cap belong to ao-results, so these tests expect
+// every row the engine walked, including rows below the threshold.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { effectiveScoring, mergeDocuments, scoreProviderRows, type MergedConfig, type ParsedDocument, type ProviderQuerySignals, type ScoredModelRow, type SourceRoot } from "./config.ts";
+import { effectiveScoring, mergeDocuments, scoreComplexityRows, scoreProviderRows, type ComplexityQuerySignals, type MergedConfig, type ParsedDocument, type ProviderQuerySignals, type ScoredComplexityRow, type ScoredModelRow, type SourceRoot } from "./config.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 
@@ -23,9 +23,22 @@ const PLAN_FIXTURE = {
 	},
 };
 
+/** The two complexity entries of the same fixture table. Tags only: thinking, parallel, and the role lookup belong to the fill order, not to scoring. */
+const PLAN_COMPLEXITIES = {
+	complexities: {
+		"low-local": { tags: ["cheap", "low", "local", "dumb", "low-complexity"] },
+		"remote-low": { tags: ["remote", "low", "cheap", "dumb", "github", "copilot"] },
+	},
+};
+
 /** Rows as the engine returns them: config order, unsorted, unfiltered, names exactly as the fixture writes them. */
 function scored(values: Record<string, unknown>, signals: ProviderQuerySignals, scoring: Record<string, unknown> = {}): ScoredModelRow[] {
 	return scoreProviderRows(mergeDocuments([doc("workspace", WORKSPACE, values)]), signals, effectiveScoring(scoring));
+}
+
+/** Complexity rows as the engine returns them, on the same rule: config order, unsorted, unfiltered. */
+function scoredComplexity(values: Record<string, unknown>, signals: ComplexityQuerySignals, scoring: Record<string, unknown> = {}): ScoredComplexityRow[] {
+	return scoreComplexityRows(mergeDocuments([doc("workspace", WORKSPACE, values)]), signals, effectiveScoring(scoring));
 }
 
 test("simulation A: two tag memberships on one model row total 0.4", () => {
@@ -173,4 +186,91 @@ test("a non-string tag entry contributes nothing on either side", () => {
 test("a total above 1.0 is clamped to 1.0", () => {
 	// Six members on the qwen row would be 1.2 before the clamp.
 	assert.equal(scored(PLAN_FIXTURE, { tags: ["cheap", "local", "medium", "smart", "high", "sequential"] })[0].score, 1);
+});
+
+// The complexities engine. The scored unit is one complexity entry, so each case below walks both entries in the fixture
+// table even where the plan reports only the winning row.
+
+test("simulation B: two tag memberships on one complexity entry total 0.4", () => {
+	// `local` is a member of low-local's tags and a substring of its name at the same time; it takes membership once,
+	// so name_partial adds nothing. Role presence selects an entry later and contributes no signal here.
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { role: "worker", tags: ["cheap", "local"] }), [
+		{ complexity: "low-local", score: 0.4 },
+		// remote-low reads `cheap` alone; `local` hits neither its name nor its tags.
+		{ complexity: "remote-low", score: 0.2 },
+	]);
+});
+
+test("simulation D: four tag memberships on one complexity entry total 0.8", () => {
+	// `remote` hits nothing on low-local, so that entry reads three members. Both entries are still walked because
+	// scoring does not apply the threshold.
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { role: "reviewer", tags: ["remote", "low", "cheap", "dumb"] }), [
+		{ complexity: "low-local", score: 0.6 },
+		{ complexity: "remote-low", score: 0.8 },
+	]);
+});
+
+test("the explicit complexity field awards exact equality on its own", () => {
+	// The field matches one entry exactly and hits nothing on the other, so the second row stays at 0.
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { complexity: "low-local", tags: [] }), [
+		{ complexity: "low-local", score: 0.4 },
+		{ complexity: "remote-low", score: 0 },
+	]);
+});
+
+test("the explicit complexity field awards a substring hit, in either direction", () => {
+	// The query value is shorter than both names, so both entries take the partial award.
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { complexity: "low", tags: [] }), [
+		{ complexity: "low-local", score: 0.3 },
+		{ complexity: "remote-low", score: 0.3 },
+	]);
+	// The query value holds the whole name.
+	assert.equal(scoredComplexity(PLAN_COMPLEXITIES, { complexity: "low-local-entry", tags: [] })[0].score, 0.3);
+});
+
+test("a field award stacks with a tag term on the same entry, for exact and partial alike", () => {
+	// Field awards are separate signals from the tag terms, so they add rather than compete.
+	// 0.4 for the named field plus 0.2 for `cheap`, which is a member of this entry's tags.
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { complexity: "low-local", tags: ["cheap"] }), [
+		{ complexity: "low-local", score: 0.6 },
+		{ complexity: "remote-low", score: 0.2 },
+	]);
+	// 0.3 for the partial field match plus 0.2 for `remote`.
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { complexity: "remot", tags: ["remote"] }), [
+		{ complexity: "low-local", score: 0 },
+		{ complexity: "remote-low", score: 0.5 },
+	]);
+});
+
+test("a tag term never earns the partial-name award even when it only hits the name as a substring", () => {
+	// `remot` is inside remote-low but in no tag list, so it takes shared.name_partial (0.1), not complexity.partial (0.3).
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { role: "reviewer", tags: ["remot"] }), [
+		{ complexity: "low-local", score: 0 },
+		{ complexity: "remote-low", score: 0.1 },
+	]);
+});
+
+test("exact equality with a complexity name beats membership in its tag list", () => {
+	// A fixture built for precedence: one term is simultaneously a tag entry and the config name.
+	const fixture = { complexities: { local: { tags: ["local"] } } };
+	assert.deepEqual(scoredComplexity(fixture, { tags: ["local"] }), [{ complexity: "local", score: 0.4 }]);
+	// Nothing checks ordering between groups, so the size order above is the built-in default, not a rule the engine may
+	// assume. The same term compares its two awards against whatever the config holds.
+	const reversed = { weights: { complexity: { exact: 0.1, partial: 0.3 }, shared: { tags: 0.5 } } };
+	assert.equal(scoredComplexity(fixture, { tags: ["local"] }, reversed)[0].score, 0.5);
+});
+
+test("a name-substring term sits alongside a tag-membership term on one entry", () => {
+	// `remot` takes the substring award because it is in no tag list; `remote` is a member of this entry's own tags.
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { tags: ["remot", "remote"] }), [
+		{ complexity: "low-local", score: 0 },
+		{ complexity: "remote-low", score: 0.3 },
+	]);
+});
+
+test("the role adds no score", () => {
+	// The same signals with and without a role give identical rows, including a role that does not exist under an entry.
+	const base = { tags: ["cheap", "local"] };
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { ...base, role: "worker" }), scoredComplexity(PLAN_COMPLEXITIES, base));
+	assert.deepEqual(scoredComplexity(PLAN_COMPLEXITIES, { ...base, role: "scouts" }), scoredComplexity(PLAN_COMPLEXITIES, base));
 });
