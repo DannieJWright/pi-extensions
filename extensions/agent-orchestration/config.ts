@@ -656,6 +656,11 @@ interface ResolvedIdentity {
 	source_layer: string;
 }
 
+/** Identity read from a scored candidate: the names exactly as the engine returned them plus the config path naming that row. This is the one spelling of a candidate's path, so a row and a note about the same candidate cannot disagree. */
+function candidateIdentity(row: ScoredModelRow): ResolvedIdentity {
+	return { provider: row.provider, model: row.model, source_layer: `providers.${row.provider}.${MODELS_SEGMENT}.${row.model}` };
+}
+
 /** One resolved result row. `source_layer` names the layer that supplied identity — the role entry, a complexity's defaults, or a model row — and `field_layers` records only the fields supplied by a different layer than identity, which is what makes per-field reporting visible. `complexity` is set by the complexities resolver alone because it may have to select an entry through `defaults.complexity`; it is absent on a providers row. */
 export interface ResolvedRow {
 	provider: string | null;
@@ -763,50 +768,61 @@ function assembleRow(identity: ResolvedIdentity | null, layers: readonly FillLay
 	return row;
 }
 
-/** Resolve one providers-tool result from the rows passed for it. A named input fixes identity first; when only half of an identity is given the plan's rules decide it — a provider alone takes the best-scoring model under it, else that provider's `defaults.model`, and a model id alone takes the provider where that id appears. With neither name and no default supplying a model both stay null with a not-found note. The providers tool walks only its own layers because no complexity was matched for it. */
+/** Resolve one providers-tool result from the rows passed for it. A row reports the candidate it earned its score on; see the comment in the body for why a candidate comes before a name. When only half of an identity is given the plan's rules decide it — a provider alone takes the best-scoring model under it, else that provider's `defaults.model`, and a model id alone takes the provider where that id appears. With neither name and no default supplying a model both stay null with a not-found note. The providers tool walks only its own layers because no complexity was matched for it. */
 export function resolveProviderRow(merged: MergedConfig, signals: ProviderQuerySignals, candidates: readonly ScoredModelRow[]): ResolvedRow {
 	const providersBlock = entryIn(merged.values, "providers");
 	const providerKey = signals.provider ? resolveKey(providersBlock, signals.provider) : undefined;
 	let identity: ResolvedIdentity | null = null;
 	let note = "";
 
-	if (providerKey !== undefined && signals.model) {
-		const modelKey = resolveKey(entryIn(entryIn(providersBlock, providerKey), MODELS_SEGMENT), signals.model);
-		if (modelKey === undefined) note = `identity not found: ${signals.model} is not defined under providers.${providerKey}.${MODELS_SEGMENT}`;
-		else identity = { provider: providerKey, model: modelKey, source_layer: `providers.${providerKey}.${MODELS_SEGMENT}.${modelKey}` };
-	} else if (providerKey !== undefined) {
-		const chosen = bestCandidate(candidates.filter((row) => comparable(row.provider) === comparable(providerKey)));
-		if (chosen !== undefined) {
-			identity = { provider: chosen.provider, model: chosen.model, source_layer: `providers.${chosen.provider}.${MODELS_SEGMENT}.${chosen.model}` };
-		} else {
+	// Explicit names add score and do not filter, so several passing candidates can belong to different entries and each row
+	// must name its own match. A candidate therefore supplies identity before any name-based lookup below, which stays as the
+	// fallback for a row nothing was scored on. A complete candidate needs no restriction; a provider name still decides which
+	// candidates count when the model half has to come from the query rather than from the row itself.
+	if ((signals.provider || signals.model) && candidates.length > 0) {
+		const pool = providerKey !== undefined && !signals.model ? candidates.filter((row) => comparable(row.provider) === comparable(providerKey)) : candidates;
+		const chosen = bestCandidate(pool);
+		if (chosen !== undefined) identity = candidateIdentity(chosen);
+	}
+
+	if (identity === null) {
+		if (providerKey !== undefined && signals.model) {
+			const modelKey = resolveKey(entryIn(entryIn(providersBlock, providerKey), MODELS_SEGMENT), signals.model);
+			if (modelKey === undefined) note = `identity not found: ${signals.model} is not defined under providers.${providerKey}.${MODELS_SEGMENT}`;
+			else identity = { provider: providerKey, model: modelKey, source_layer: `providers.${providerKey}.${MODELS_SEGMENT}.${modelKey}` };
+		} else if (providerKey !== undefined) {
 			const path = `providers.${providerKey}.${DEFAULTS_SEGMENT}`;
 			identity = identityFromModelObject(entryIn(entryIn(providersBlock, providerKey), DEFAULTS_SEGMENT), path);
 			if (identity === null) note = `identity not found: ${path} has no model rows to score and no ${MODEL_FIELD}`;
+		} else if (signals.model) {
+			for (const key of Object.keys(providersBlock ?? {})) {
+				const modelKey = resolveKey(entryIn(entryIn(providersBlock, key), MODELS_SEGMENT), signals.model);
+				if (modelKey === undefined) continue;
+				identity = { provider: key, model: modelKey, source_layer: `providers.${key}.${MODELS_SEGMENT}.${modelKey}` };
+				break;
+			}
+			if (identity === null) note = `identity not found: model id ${signals.model} does not appear under any provider`;
+		} else {
+			// Nothing named: the top-level default chain keeps precedence over any candidate, which is what ao-resolve records.
+			identity = identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
+			if (identity === null) note = "identity not found: no name was given and no default supplies a provider and model";
 		}
-	} else if (signals.model) {
-		for (const key of Object.keys(providersBlock ?? {})) {
-			const modelKey = resolveKey(entryIn(entryIn(providersBlock, key), MODELS_SEGMENT), signals.model);
-			if (modelKey === undefined) continue;
-			identity = { provider: key, model: modelKey, source_layer: `providers.${key}.${MODELS_SEGMENT}.${modelKey}` };
-			break;
-		}
-		if (identity === null) note = `identity not found: model id ${signals.model} does not appear under any provider`;
-	} else {
-		identity = identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
-		if (identity === null) note = "identity not found: no name was given and no default supplies a provider and model";
 	}
 
 	// The query override is the only layer here that can come from outside the config.
 	return assembleRow(identity, [overrideLayer(signals), ...lowerLayers(merged, identity)], note === "" ? [] : [note]);
 }
 
-/** Resolve one complexities-tool result from the rows passed for it. A named complexity fixes the entry first; otherwise the best-scoring candidate does, and a query with nothing to score falls to `defaults.complexity`, which is reported as null with an unresolved note when that is unset too — nothing here picks an entry on its own. The role never scores: it selects the entry inside the matched complexity, and an unknown role is not an error because that complexity's defaults act as its role entry. Identity comes from the role entry, else the complexity's defaults, else the top-level default chain. This tool reads only its own layers plus the resolved model row; the providers tool reads no complexity layers for the same reason. */
+/** Resolve one complexities-tool result from the rows passed for it. The entry this row scored on decides what the row names, ahead of the name the caller wrote, because explicit names add score and do not filter; see the comment in the body. A row nothing was scored on falls back to the named entry, then to `defaults.complexity`, which is reported as null with an unresolved note when that is unset too — nothing here picks an entry on its own. The role never scores: it selects the entry inside the matched complexity, and an unknown role is not an error because that complexity's defaults act as its role entry. Identity comes from the role entry, else the complexity's defaults, else the top-level default chain. This tool reads only its own layers plus the resolved model row; the providers tool reads no complexity layers for the same reason. */
 export function resolveComplexityRow(merged: MergedConfig, signals: ComplexityQuerySignals, candidates: readonly ScoredComplexityRow[]): ResolvedRow {
 	const topDefaults = entryIn(merged.values, DEFAULTS_SEGMENT);
 	const complexitiesBlock = entryIn(merged.values, "complexities");
 	const selected = signals.complexity ? resolveKey(complexitiesBlock, signals.complexity) : undefined;
-	const chosen = selected === undefined ? bestCandidate(candidates) : undefined;
-	const name = selected ?? (chosen ? chosen.complexity : (topDefaults === undefined ? undefined : resolveKey(complexitiesBlock, String(topDefaults["complexity"] ?? ""))));
+	// Same rule as the providers resolver: names add score and do not filter, so the entry this row scored on may not be the
+	// entry the caller named, and the row must name its own match. The named lookup stays as the fallback for a row nothing
+	// was scored on, then defaults.complexity as it does today.
+	const chosen = bestCandidate(candidates);
+	const name = (chosen ? chosen.complexity : undefined) ?? selected ?? (topDefaults === undefined ? undefined : resolveKey(complexitiesBlock, String(topDefaults["complexity"] ?? "")));
 	if (name === undefined) return withComplexity(assembleRow(null, [overrideLayer(signals), ...lowerLayers(merged, null)], ["complexity is null: no signal matched an entry and defaults.complexity is unset, so nothing selects one"]), null);
 
 	const entryPath = `complexities.${name}`;
@@ -989,10 +1005,6 @@ function defaultChainNote(id: string, sourceLayer: string): string {
 }
 
 /** The config path naming a candidate, spelled the way every other reported path here is spelled, so a note can name the closest candidate rather than only its score. */
-function modelCandidatePath(row: ScoredModelRow): string {
-	return `providers.${row.provider}.${MODELS_SEGMENT}.${row.model}`;
-}
-
 function complexityCandidatePath(row: ScoredComplexityRow): string {
 	return `complexities.${row.complexity}`;
 }
@@ -1034,7 +1046,7 @@ export function buildProviderResponse(merged: MergedConfig, queries: readonly Pr
 		echo.best_score = selection.best_score;
 		echo.tie = selection.tie;
 		if (selection.emitted.length === 0) {
-			const closestPath = selection.closest === undefined ? "" : modelCandidatePath(selection.closest);
+			const closestPath = selection.closest === undefined ? "" : candidateIdentity(selection.closest).source_layer;
 			echo.notes.push(nothingPassedNote(id, scoring.threshold, selection.best_score, closestPath));
 			return;
 		}

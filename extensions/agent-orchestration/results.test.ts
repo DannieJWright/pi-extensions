@@ -6,6 +6,10 @@
 // authoring"; award arithmetic itself is asserted in score.test.ts, so candidates are used exactly as the engines return
 // them. Fixtures put attribute values on the layer that supplies identity so field_layers stays empty unless a test is
 // about a field coming from elsewhere.
+// For a tag-only providers query these checks follow the reading ao-resolve recorded and asserts in resolve.test.ts: with
+// nothing named the top-level default chain supplies identity, so every fixture below includes top-level defaults and the
+// assertion states what that chain produces. The plan's Tool contracts example words the same case as the model row path;
+// that wording difference is reported as a limitation, not decided here.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -81,7 +85,8 @@ test("queries are echoed in request order with positional ids and labels unchang
 });
 
 // The comparison is inclusive, so a row at exactly the threshold passes while one below it does not. Here the passing row
-// earns its last tenth from a name match, which is what puts it on the line.
+// earns its last tenth from a name match, which is what puts it on the line. Nothing is named, so identity still comes
+// from the top-level defaults in the fixture rather than from the scored candidate.
 test("a row at exactly the threshold passes and one below it does not", () => {
 	const fixture = {
 		providers: { strata: { models: { alphagamma: { tags: ["cheap"] }, betadelta: { tags: ["cheap"] } } } },
@@ -145,6 +150,47 @@ test("a tie is still reported when the cap shows only one of the tied rows", () 
 	assert.equal(response.results.length, 1);
 	assert.equal(response.results[0].truncated, true);
 	assert.equal(response.results[0].tie, true);
+});
+
+// Names add score and they do not filter, so a query naming provider and model can still answer with rows belonging to
+// other entries. Each of those rows names the entry it scored on, otherwise several passing rows read as one match.
+// The second candidate reaches the threshold on tags alone, so its own row carries its own names and path.
+test("each row names the candidate it matched rather than the entry the query named", () => {
+	const fixture = {
+		providers: {
+			strata: { models: { alpha: { tags: ["cheap", "local"], thinking: "low", parallel: 2 } } },
+			"github-copilot": { models: { beta: { tags: ["cheap", "local"], thinking: "high", parallel: -1 } } },
+		},
+	};
+
+	assert.deepEqual(buildProviderResponse(merged(fixture), [{ label: "worker", provider: "strata", model: "alpha", tags: ["cheap", "local"] }], effectiveScoring({})), {
+		queries: [{ id: "q1", label: "worker", provider: "strata", model: "alpha", tags: ["cheap", "local"], best_score: 0.8, tie: false, notes: [] }],
+		effective_config: { threshold: 0.3, result_cap: 3 },
+		results: [
+			{ queryId: "q1", label: "worker", provider: "strata", model: "alpha", thinking: "low", parallel: 2, score: 0.8, truncated: false, source_layer: "providers.strata.models.alpha", field_layers: {} },
+			{ queryId: "q1", label: "worker", provider: "github-copilot", model: "beta", thinking: "high", parallel: -1, score: 0.4, truncated: false, source_layer: "providers.github-copilot.models.beta", field_layers: {} },
+		],
+	});
+});
+
+// The same contract for a complexities query: the named complexity earns its award on one entry while another entry passes
+// on tags, and each row names the entry it scored on plus the layer that supplied its values.
+test("a named complexity does not make every row name that entry", () => {
+	const fixture = {
+		complexities: {
+			low: { tags: ["cheap"], agents: { worker: { model: { provider: "strata", id: "alpha" }, thinking: "low", parallel: 2 } } },
+			remote: { tags: ["cheap", "local"], agents: { worker: { model: { provider: "github-copilot", id: "beta" }, thinking: "max", parallel: 7 } } },
+		},
+	};
+
+	assert.deepEqual(buildComplexityResponse(merged(fixture), [{ label: "worker", role: "worker", complexity: "low", tags: ["cheap", "local"] }], effectiveScoring({})), {
+		queries: [{ id: "q1", label: "worker", role: "worker", tags: ["cheap", "local"], best_score: 0.6, tie: false, notes: [] }],
+		effective_config: { threshold: 0.3, result_cap: 3 },
+		results: [
+			{ queryId: "q1", label: "worker", role: "worker", complexity: "low", provider: "strata", model: "alpha", thinking: "low", parallel: 2, score: 0.6, truncated: false, source_layer: "complexities.low.agents.worker", field_layers: {} },
+			{ queryId: "q1", label: "worker", role: "worker", complexity: "remote", provider: "github-copilot", model: "beta", thinking: "max", parallel: 7, score: 0.4, truncated: false, source_layer: "complexities.remote.agents.worker", field_layers: {} },
+		],
+	});
 });
 
 // A single top-scoring row is not a tie, so tie stays false and no tie note is written.
