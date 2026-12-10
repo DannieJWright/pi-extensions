@@ -33,7 +33,7 @@ function parseMap(entries: Entry[], rawLines: string[], i: number, indent: numbe
 	while (i < entries.length && entries[i].indent === indent && !entries[i].text.startsWith("- ")) {
 		const match = KEY.exec(entries[i].text);
 		if (!match) throw new Error(`bad line ${entries[i].lineNo + 1}: ${entries[i].text}`);
-		const key = String(scalar(match[1]));
+		const key = String(valueOnLine(match[1], entries[i].lineNo));
 		if (key === "__proto__") throw new Error(`forbidden key at line ${entries[i].lineNo + 1}: __proto__`);
 		if (Object.hasOwn(map, key)) throw new Error(`duplicate key ${key} on line ${entries[i].lineNo + 1}`);
 		const rest = match[2];
@@ -59,7 +59,7 @@ function parseMap(entries: Entry[], rawLines: string[], i: number, indent: numbe
 			}
 			continue;
 		}
-		map[key] = scalar(rest);
+		map[key] = valueOnLine(rest, entries[i].lineNo);
 		i += 1;
 	}
 	return [map, i];
@@ -84,7 +84,7 @@ function parseList(entries: Entry[], rawLines: string[], i: number, indent: numb
 			i = next;
 			continue;
 		}
-		let value = scalar(content);
+		let value = valueOnLine(content, entries[i].lineNo);
 		i += 1;
 		// A wrapped list item continues on deeper-indented lines; join them back.
 		while (i < entries.length && entries[i].indent > indent && !KEY.test(entries[i].text)) {
@@ -117,6 +117,17 @@ function readFoldedBlock(entries: Entry[], rawLines: string[], entryIndex: numbe
 	let next = entryIndex + 1;
 	while (next < entries.length && entries[next].lineNo < j) next += 1;
 	return [folded, next];
+}
+
+// Every parse failure names the line it happened on, so a caller can report the file and its position.
+// Value checks report field paths instead, so this is the only place a line number comes from.
+function valueOnLine(text: string, lineNo: number): Value {
+	try {
+		return scalar(text);
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		throw new Error(/line \d+/.test(detail) ? detail : `bad line ${lineNo + 1}: ${detail}`);
+	}
 }
 
 // A quote opens a quoted scalar only at a node's start, not inside a plain scalar.
