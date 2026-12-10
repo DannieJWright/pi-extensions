@@ -448,14 +448,14 @@ ledger:
           - 7caedf088f40632f8efb946ff57cd1aba9a0a673
           - 12d40e3bdb09c26bb6829a04b7c7a44135869bad
     - id: ao-query-tools
-      status: in-progress
+      status: done
       goal: "Expose the two query tools in Pi. See plan/2026-12-09_agent-orchestration.md, section Tool contracts (orchestrate_providers, orchestrate_complexities)."
       short_goal: Register orchestrate_providers and orchestrate_complexities in index.ts and in package.json.
       review: true
       failed_reviews: 2
       findings:
         - id: finding-18d64247-c14a-4952-9579-544040a996c8
-          status: open
+          status: closed
           details: "The type half of decision 5 cannot fire on the live tool path. pi-ai/dist/utils/validation.js compiles tool schemas with coerce: true (line 13) and validateToolArguments parses through that coercing validator (lines 49-61); pi-schema/dist/coerce.js converts any number, boolean or bigint to String(value) for a node typed string (tryString, and coercePrimitive case \"string\"). So a call sending label: 7 is accepted at argument-validation time as the string \"7\", reaches extensions/agent-orchestration/config.ts:923 checkQueryLabels already coerced, passes its typeof guard, and is echoed as \"7\" rather than as written. Nothing in extensions/agent-orchestration/tools.test.ts asserts what happens for such an input; the test only asserts the schema declares label as a required string and covers whitespace-only labels via checkQueryLabels."
           rationale: "Decision 5 requires every query label to be a non-empty string after trimming and echoed unchanged. On the tool path the value is never challenged as a non-string, so the observable behaviour for a model that sends a scalar differs from what the plan states, and the recorded limitation leaves it undocumented by any assertion. The duplicate rule itself is unaffected because comparison happens after coercion."
           severity: minor
@@ -489,13 +489,20 @@ ledger:
         - "No conflict found between the plan's Tool contracts section and behaviour already recorded by earlier items."
         - "The guard cannot see the original type on the JSON-encoded path because decode validates through the same coercing validator; that behaviour is asserted rather than enforced."
         - "No TypeScript compiler is installed in this repository, so no typecheck was run beyond the tests."
-      summary: "Added requireStringLabels in extensions/agent-orchestration/index.ts and wired it into prepareArguments for both tools: it reads arguments after JSON decoding and before Pi's coercing validator, refuses a label the caller sent that is not a string naming queries[N].label, and leaves absence to the schema so label content stays with checkQueryLabels. tools.test.ts now runs an argument-stage failure as Pi reports it (message unchanged, no tool-name prefix) and asserts a numeric label on both tools, that this refusal reaches the caller ahead of the config gate, that a valid numeric-looking string label is echoed unchanged on the echo entry and its row, and that inside JSON-encoded text the scalar arrives as the converted \"7\". just_test passes with agent-orchestration pass=110 fail=0."
+        - "pi-schema validates with coercion enabled, so a scalar such as label: 7 is accepted at argument-validation time; the test asserts the schema declares label as a required string and covers empty-after-trimming content through checkQueryLabels instead of asserting runtime rejection of a coerced scalar."
+        - "Refusals reach the caller as isError text prefixed with the tool name, following extensions/feature-ledger/index.ts error style; the problem lines themselves are unchanged."
+        - "No conflict found between the plan's Tool contracts section and behaviour already recorded by earlier items."
+        - "The guard cannot see the original type on the JSON-encoded path because decode validates through the same coercing validator; that behaviour is asserted rather than enforced."
+        - "No TypeScript compiler is installed in this repository, so no typecheck was run beyond the tests."
+        - "Accepted limitation (user decision): the split behaviour stays as it is. A non-string label such as 7 is refused naming the query index on the direct tool-call argument path, and accepted as its coerced string form on the JSON-encoded path, because Pi's validator coerces before the content check runs. The plan does not settle scalar types, so engine behaviour is not changed to make the two paths agree; the tests document what each path observes. This iteration changed only a test name and comment wording, no assertion logic."
+      summary: "Confirmed finding-18d64247-c14a-4952-9579-544040a996c8 against the live path before recording anything: extensions/agent-orchestration/tools.test.ts already asserts the observed outcome on both paths, so no assertion logic was changed. The direct tool-call argument path refuses a non-string label naming queries[0].label through requireStringLabels, which reads arguments ahead of Pi's coercing validator; the JSON-encoded path accepts the same input as its coerced string \\\"7\\\" because decode validates through that same coercing validator, so the original type is gone before checkQueryLabels runs. Both assertions still pass. Only wording changed: the case title now names each path's observed behaviour instead of reading as a single enforcement rule, and two comments state plainly that the difference is documented, not enforced. just_test reports agent-orchestration test pass=110 fail=0 before and after the wording change; the full suite reports fail 0 for every group. Engine behaviour was left untouched as decided."
       commits:
         start: 4eb5568718ce191aa8b8d8e0d86e599a1fad9a59
-        end: 0998099e37b0b909ebdf099a70cda1d190c99131
+        end: f572ed2360b1b1a20f0bf1f1c765cfbc9c27232c
         submissions:
           - 07f98bff1bbb4e73f3ec96347ee1d3daf6f16186
           - 0998099e37b0b909ebdf099a70cda1d190c99131
+          - f572ed2360b1b1a20f0bf1f1c765cfbc9c27232c
     - id: ao-check-tool
       status: todo
       goal: "Add the diagnostic tool, its CLI, and the example config. See plan/2026-12-09_agent-orchestration.md, sections orchestrate_check, resources/example.yaml, and decisions 6, 11, 12, 13, and 14 in \"Decisions made during ledger authoring\"."
