@@ -549,10 +549,32 @@ ledger:
         submissions:
           - 91a2aff8578c293c560f526ccc1d6a1e8cc28e08
     - id: ao-skill-resources
-      status: todo
+      status: in-progress
       goal: "Write the single-source rule files for the skill. See plan/2026-12-09_agent-orchestration.md, sections Skill file contents (resources/config-format.md, resources/query-rules.md) and the Decisions section."
       short_goal: Write resources/config-format.md and resources/query-rules.md with a test that ties them to the constants.
       review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-e01dd82b-86ff-4d49-b5c9-c8ff2b21e37f
+          status: open
+          details: "skills/agent-orchestration/resources/config-format.md 'Quoting caveats' says a bare numeric scalar becomes a number so 'a tag that reads as a number or an id containing a dot must be quoted'. Only fully numeric scalars are converted by lib/yaml.ts scalar() (`^-?(?:0$)|...|^-?(?:0|[1-9]\\d*)\\.\\d+$`); the key regex allows dots, so `qwen3.8-flash-next:` stays a string. The plan wording is narrower ('a tag such as `5` or an id such as `3.5`'), and resources/example.yaml uses unquoted dotted ids (`qwen3.8-flash-next`, `claude-sonnet-5.5`) and passes validation."
+          rationale: "The doc states a quoting requirement the parser does not enforce and contradicts the example file shipped in the same item, so a reader would quote ids unnecessarily or distrust the example. Narrowing to 'an id that reads as a number (such as `3.5`)' matches both the implementation and the plan."
+          severity: minor
+          required_checks:
+            - "narrow the bullet to ids that read as numbers, not any id containing a dot"
+            - "confirm example.yaml's unquoted dotted model ids still parse as strings under lib/yaml.ts scalar()"
+            - re-run the skills test group through just_test
+          first_found_iteration: 0
+        - id: finding-da462ff1-a864-4b10-9121-f79664a59b2f
+          status: open
+          details: "skills/agent-orchestration/resources/query-rules.md 'One award per term' presents an absolute precedence ('In order: 1. exact equality ... 2. membership in that item's tag list; 3. substring') plus unconditional claims ('A substring hit loses to tag membership, and an exact-name equality beats tag membership'). config.ts termAward returns Math.max(...qualified) (config.ts:549-556) and its comment at config.ts:548 states nothing enforces the built-in size order between groups because every weight accepts (0, 1]. A consumer scoring block deep-merges over the constants (effectiveScoring, config.ts:471-477), so shared.tags=0.4 with complexity.exact=0.3 flips the stated order."
+          rationale: "These resource files are the single source for the rule and the ordering claim can be wrong for any tuned weights block. Qualifying the order as applying to the default values while stating max(award) is the actual rule removes the contradiction without changing documented defaults."
+          severity: minor
+          required_checks:
+            - state that taking the highest configured award is the rule regardless of configured sizes
+            - qualify the numbered order as the order of the default values only
+            - keep the documented default numbers equal to QUERY_SCORES and re-run the skills test group through just_test
+          first_found_iteration: 0
       acceptance_criteria:
         - "resources/config-format.md holds the top-level keys, where roles and models may appear, root priority and the deep-merge rule, array replacement, atomic model object, shorthand normalisation, the YAML quoting caveats, and the thinking vocabulary."
         - "resources/query-rules.md holds the weights, the term definition, the inclusive threshold, the cap, tie reporting, unresolved-value reporting, zero-passing-row behaviour, the complexity field, and the one-award-per-term rule."
@@ -568,12 +590,22 @@ ledger:
           - skills/agent-orchestration/resources/config-format.md
           - skills/agent-orchestration/resources/query-rules.md
           - skills/agent-orchestration/skill.test.mjs
-        out: []
+        out:
+          - skills/agent-orchestration/resources/config-format.md
+          - skills/agent-orchestration/resources/query-rules.md
+          - skills/agent-orchestration/skill.test.mjs
       tests:
         - skills/agent-orchestration/skill.test.mjs
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "SKILL.md does not exist yet, so the scan currently covers only the two resource files and example.yaml; it will cover SKILL.md when another item adds it."
+        - "The scan treats a forbidden name as a violation only in command position (after `just `, as a whole inline-code span, or as the first token of a fenced line), which is what keeps tool names such as orchestrate_check from being reported as the recipe check."
+        - "No fixture path was added for the test beyond reading repository files; nothing in this item reads HOME, env, or live session state."
+      summary: "Wrote skills/agent-orchestration/resources/config-format.md (top-level keys, where roles and models may appear, root priority order, field-by-field deep merge, array replacement, atomic model object, shorthand normalisation before merge, YAML quoting caveats, thinking vocabulary) and resources/query-rules.md (weights as the values read from config.ts, term definition, inclusive threshold, cap, tie reporting, unresolved-value reporting, zero-passing-row behaviour, complexity name field, one-award-per-term rule, and the reader decision rule stated once). Added skills/agent-orchestration/skill.test.mjs: it parses the weights block in query-rules.md and compares it to QUERY_SCORES, checks every number written next to a scoring key in either file against the imported constants plus rejects stray decimals, asserts the thinking vocabulary is stated once and only in config-format.md as THINKING_VOCABULARY, asserts each decision-rule sentence appears once, and scans every file under the skill folder excluding *.test.mjs for recipe calls matched by \\bjust\\s+[a-z][\\w-]*, explicitly listed forbidden names (recipes check, test, skills, agent-orchestration; scripts check.ts and generate.ts) treated as command references rather than prose, and literal personal paths such as /home/<name>; all patterns are assembled from fragments so they cannot match themselves. Validation: just test full suite green (skills group pass=18 fail=0, including the five new cases; agent-orchestration check and test groups unchanged and passing); scan coverage confirmed over resources/config-format.md, resources/example.yaml, resources/query-rules.md. Tool names are used as an agent reads them (orchestrate_providers, orchestrate_complexities, orchestestrate_check), no recipe or script defined here appears in a skill file, and merge-keyword/shared-agent-base semantics are not restated."
+      commits:
+        start: 8a4909a6c5344b1d7512b1ad8ca3e11b33eb3b00
+        end: 13fef6b2f638e48658fcd1eea39db70cfc1d9562
+        submissions:
+          - 13fef6b2f638e48658fcd1eea39db70cfc1d9562
     - id: ao-skill-router
       status: todo
       goal: "Write the router and the workflow for the orchestrating agent. See plan/2026-12-09_agent-orchestration.md, sections Skill file contents (SKILL.md, resources/orchestrator-workflow.md), Skill behavior, Parallel ceiling rules, and decisions 2 and 3."
