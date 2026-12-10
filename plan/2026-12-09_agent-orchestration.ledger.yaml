@@ -218,10 +218,12 @@ ledger:
         submissions:
           - 635793e8d8f7e233886255c79f882af0c32d4463
     - id: ao-terms
-      status: todo
+      status: done
       goal: "Normalise query terms and role names. See plan/2026-12-09_agent-orchestration.md, section Scoring (matching rules), and decision 4 in \"Decisions made during ledger authoring\"."
       short_goal: Add term and role normalisation as pure functions.
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - "A term is one whitespace-delimited token, lowercased, with surrounding punctuation stripped."
         - Terms shorter than three characters are skipped.
@@ -232,12 +234,20 @@ ledger:
       files:
         in:
           - extensions/agent-orchestration/config.ts
-        out: []
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/terms.test.ts
       tests:
         - extensions/agent-orchestration/terms.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "Splitting prose into whitespace-delimited tokens is left with the skill per the plan; these functions take one token already, so no splitter is added here."
+        - "The functions are not yet called by the scoring engine or role lookup; wiring belongs to the later scoring item."
+      summary: "Added MIN_TERM_LENGTH (3), normalizeTerm(raw) in extensions/agent-orchestration/config.ts — trims, lowercases, strips surrounding punctuation only at the edges (internal punctuation such as qwen3.8-flash-next is kept), returns null for a term below three characters so the caller skips it; and normalizeRole(raw) — trim, lowercase, remove exactly one trailing s, applied to query roles and config role keys alike. No fuzzy correction, no other stemming. Unit tests in extensions/agent-orchestration/terms.test.ts cover case, edge punctuation, internal punctuation, short-term skipping plus the three-character boundary, and plural/single/odd-case roles (\"reviewers\" matches \"reviewer\", \"Process\" equals the key \"process\"). Validation: `just test` through just_test — every group passed, agent-orchestration group pass=46 fail=0 (was 45+1 before fixing my own wrong expectation that 'analysis' lost an 'is'; correct behaviour is one trailing s -> 'analysi'). Nothing else in the repo was touched."
+      commits:
+        start: 1ce5cbf1225189d0331a4d29cd4029adc1c75eee
+        end: 9730249896bf9172b9ee52e9ca79aca7afdae511
+        submissions:
+          - 9730249896bf9172b9ee52e9ca79aca7afdae511
     - id: ao-score-providers
       status: todo
       goal: "Score model rows for the providers tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations A and C), Fixture coverage, and decisions 8 and 9 in \"Decisions made during ledger authoring\"."
