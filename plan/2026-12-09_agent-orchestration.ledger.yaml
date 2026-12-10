@@ -389,10 +389,31 @@ ledger:
         submissions:
           - 61f59e382ce70bc856b81fb0138a0edfceb449fa
     - id: ao-results
-      status: todo
+      status: in-progress
       goal: "Turn scored and resolved candidates into the response shape. See plan/2026-12-09_agent-orchestration.md, sections Scoring (threshold, cap, ties, no-signal exception), Tool contracts, and decisions 5 and 10 in \"Decisions made during ledger authoring\"."
       short_goal: "Apply threshold, cap, ties, best_score, and the no-signal default chain per query."
       review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-d9844a16-8125-41e7-9bbe-ae8a27489f37
+          status: open
+          details: "config.ts:773-776 fixes provider/model identity from the named query fields before reading `candidates`, and config.ts:807-809 (`const chosen = selected === undefined ? bestCandidate(candidates) : undefined`) does the same for a named complexity, so the per-candidate loop at config.ts:1043 and config.ts:1086 gives every passing row the same identity. Repro: providers.strata.models.alpha{tags:[cheap]} plus providers.github-copilot.models.beta{tags:[cheap]}, query {label:\"worker\",provider:\"strata\",model:\"alpha\",tags:[\"cheap\"]} -> alpha scores 0.6 (provider_model 0.4 + tag 0.2), beta 0.5 (provider 0.3 + tag 0.2); both are >= threshold 0.3, so results holds two rows that both name strata/alpha with source_layer providers.strata.models.alpha and differ only in score. The same shape occurs when a complexities query names an entry while another entry passes on tags."
+          rationale: "The plan states explicit names add score and do not filter, so rows from other entries can still pass, and each row must name its own match (`complexity` is \"the matched complexity name\"; source_layer names the path that supplied that row's values). As written the caller cannot tell which config entry earned a score, and duplicate identities read as a bug in the response. No test covers multi-row output with name fields - every results.test.ts fixture uses single-row or unnamed-field queries, so the contract gap is untested."
+          severity: major
+          required_checks:
+            - "Add a results.test.ts case where a providers query names both provider and model and two candidates pass, asserting each row reports its own provider/model and source_layer."
+            - "Add the matching complexities case where a named complexity coexists with another entry passing on tags, asserting each row names its own entry."
+            - Re-run just_test and confirm the agent-orchestration group still passes.
+          first_found_iteration: 0
+        - id: finding-00646cac-d9a7-430f-9bb1-2f02be5942ed
+          status: open
+          details: "results.test.ts:77 and results.test.ts:95 assert `source_layer: \"defaults\"` for tag-only providers queries, but the plan's Tool contracts example JSON for orchestrate_providers shows `\"source_layer\": \"providers.strata.models.qwen3.8-flash-next\"` for input `{queries:[{label,tags}]}`. The asserted behavior follows the earlier item's choice recorded at resolve.test.ts:270-281 (\"the top-level default chain supplies identity when no name is given\")."
+          rationale: "Both readings produce identical effective values here, so this is a documentation/assertion contradiction rather than a behavioral defect: a reader comparing tool output to the plan's documented example gets a different source_layer. It needs reconciliation of the plan text against the assertion, decided by the supervisor because the semantics belong to ao-resolve, not re-decided in this item."
+          severity: minor
+          required_checks:
+            - "Confirm which reading is authoritative for a tag-only providers query - the plan Tool contracts example or resolve.test.ts:270-281 - and make results.test.ts:77/:95 agree with it."
+            - "If the plan text is authoritative, update the plan example instead of the code and note the dependency on ao-resolve."
+          first_found_iteration: 0
       acceptance_criteria:
         - "Query ids are positional (q1, q2, ...) in request order."
         - "Presence and type are owned by the tool schema (ao-query-tools). This item owns content: a label must be a non-empty string after trimming, and two queries with the same label in one call refuse the whole call with a problem naming the query index. The label is echoed unchanged on the query echo entry and on every result row."
@@ -406,12 +427,21 @@ ledger:
       files:
         in:
           - extensions/agent-orchestration/config.ts
-        out: []
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/results.test.ts
       tests:
         - extensions/agent-orchestration/results.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "checkQueryLabels is exported but not yet wired into a tool handler; ao-query-tools owns the schema and calls it before scoring."
+        - "The no-signal path returns one row, so its cap can never truncate (cap is always 1 or more)."
+        - "No CLI or skill documentation was added for the response shape; this item's files.out covers config.ts and results.test.ts only."
+      summary: "Added the response-shape section to extensions/agent-orchestration/config.ts (carried over from the timed-out run, reviewed against every acceptance criterion and found complete): ProviderQueryInput/ComplexityQueryInput, QueryEchoEntry, ResultRow, ToolResponse, EffectiveConfigReport, checkQueryLabels (non-empty after trimming, duplicate labels refuse the whole call naming both query indices), selectPassing (inclusive >= threshold, sorted by score descending with equal scores keeping config order, cap with truncated flag, tie detection over the pre-cap passing set), note builders, and buildProviderResponse/buildComplexityResponse echoing positional ids q1..qn plus effective_config. Per-query status stays on the echo entry; rows carry only their own values plus tie when tied. No-signal queries answer through the default chain at score 0 regardless of threshold. Added results.test.ts: 13 tests covering request-order ids, label echo on entries and rows plus missing/empty/duplicate/non-string labels, threshold inclusivity, cap and truncated true/false, ties including a tie partly hidden by the cap, zero passing rows for both tools, no-signal queries for both tools, and notes landing on the entry not the row. Validation: just test via just_test - agent-orchestration group pass=101 fail=0, feature-ledger check pass=1, all other groups pass, exit code 0; confirmed results.test.ts cases ran in the recorded log."
+      commits:
+        start: 80eb7fb1fd00da4ee5b80f3eeb64886284528953
+        end: 7caedf088f40632f8efb946ff57cd1aba9a0a673
+        submissions:
+          - 7caedf088f40632f8efb946ff57cd1aba9a0a673
     - id: ao-query-tools
       status: todo
       goal: "Expose the two query tools in Pi. See plan/2026-12-09_agent-orchestration.md, section Tool contracts (orchestrate_providers, orchestrate_complexities)."
