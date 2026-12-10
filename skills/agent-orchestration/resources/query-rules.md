@@ -29,13 +29,15 @@ Explicit name fields carry their own awards. The `orchestrate_providers` input h
 
 ## One award per term
 
-Each term earns exactly one award: the highest-value award among the sources it hits. Values are ordered by size, so there is no separate stage tie-break — taking the maximum award is the rule. In order:
+Each term earns exactly one award: the highest-value award among the sources it qualifies for. A term can qualify for several at once — exact equality with a name is also a substring hit, and tag membership can sit alongside either — so the rule is the maximum of everything it qualifies for, not the first stage in source order. There is no tie-break between stages and awards do not stack.
+
+The order below is the order these default values happen to produce, not a claim about which kind of match is stronger. Every weight accepts a value above zero and at most one, and a consumer `scoring` block deep-merges over them, so a config that puts one award past another changes which award applies; taking the largest qualifying award is the part that does not change. With the values stated above, the largest qualifying award is:
 
 1. exact equality with an item name;
 2. membership in that item's tag list;
 3. substring against an item name, in either direction.
 
-A substring hit loses to tag membership, and an exact-name equality beats tag membership. Two consequences follow: the name-partial award can only fire for a term that is not a member of any tag list, and on its own it can never reach the threshold — it reorders rows that already pass. Awards do not stack.
+Two consequences follow from those default values: the name-partial award can only fire for a term that is not a member of any tag list, and on its own it cannot reach the threshold — it reorders rows that already pass. Both depend on the numbers rather than on the rule: put the name-partial award past the tag award and a term that is a tag member can earn it instead, and give it a value at or above the threshold and it passes on its own.
 
 The total for a candidate is clamped at one full point. A scored unit is a model row for `orchestrate_providers` and a complexity entry for `orchestrate_complexities`; a model row reads its own signals first and falls back to its parent provider only for terms the model entry does not carry. Role presence never scores: it selects which entry inside a matched complexity supplies the values.
 

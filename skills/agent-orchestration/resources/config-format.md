@@ -30,7 +30,7 @@ Cross-reference checks run on the merged result: `defaults.complexity` must name
 
 The shared YAML subset reads some scalars as something other than a string, so quote them when you mean the text:
 
-- a bare numeric scalar becomes a number, so a tag that reads as a number or an id containing a dot must be quoted;
+- a scalar becomes a number only when the whole value is numeric on its own, so quote a tag such as `5` when you mean the text; an id whose letters sit around the dots — every model id in `example.yaml` — is not numeric and stays a string unquoted;
 - `true`, `false`, `null`, and `~` become booleans or null, not strings;
 - keys containing `/` or `:` need quoting;
 - duplicate keys are a parse error.
