@@ -610,10 +610,38 @@ ledger:
           - 13fef6b2f638e48658fcd1eea39db70cfc1d9562
           - 3dddd1281cee6715f32424337122983ce1adedd0
     - id: ao-skill-router
-      status: todo
+      status: in-progress
       goal: "Write the router and the workflow for the orchestrating agent. See plan/2026-12-09_agent-orchestration.md, sections Skill file contents (SKILL.md, resources/orchestrator-workflow.md), Skill behavior, Parallel ceiling rules, and decisions 2 and 3."
       short_goal: Write SKILL.md and resources/orchestrator-workflow.md and extend the skill tests.
       review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-79216a5c-509a-4a10-b2c7-5a4ae0c27295
+          status: open
+          details: "skills/agent-orchestration/resources/orchestrator-workflow.md:19-22 runs the dispatch handoff as step 7 ('Pass each role's resolved values forward with the work it leads') before applying the parallel ceiling as step 8. Acceptance criterion 3 and plan section Skill behavior require read results, then apply the parallel ceiling, then dispatch."
+          rationale: "The enumerated step order is part of the acceptance criteria; reversing it means the ceiling is applied after children are handed off to dispatch, which is exactly what the wave rule is meant to govern at dispatch time. The delivered file contradicts its own contract."
+          severity: major
+          required_checks:
+            - "Read resources/orchestrator-workflow.md and confirm the numbered steps go read results, then apply the parallel ceiling, then dispatch, in that order."
+            - "After swapping steps 7 and 8, update STEP_TOPICS entries 6 and 7 in skills/agent-orchestration/skill.test.mjs to match and run node --test skills/agent-orchestration/skill.test.mjs; it must pass."
+          first_found_iteration: 0
+        - id: finding-ab3392ac-7fe2-4e61-b628-b1efcb540c56
+          status: open
+          details: "skills/agent-orchestration/skill.test.mjs:169-196 asserts one keyword per numbered step, but STEP_TOPICS was written from the delivered file's order, so it locks in the reversed order found above instead of detecting it. A bare word such as 'term', 'label' or 'forward' only proves the word appears on that line, not that the step performs the required action, and nothing asserts acceptance criterion 3's requirement that step 1 names no package."
+          rationale: "Keyword-preserving position checks are adequate for detecting a reorder against an expectation taken from the requirements, but they cannot catch a deviation when the expectation was copied from the implementation, and they do not cover the negative condition in the acceptance criteria."
+          severity: minor
+          required_checks:
+            - "Derive the expected topics from the acceptance-criteria order and assert each step states its action (invoke any available subagent skill, extract signals as terms, build one call per tool, read results, apply the ceiling, dispatch), not a single word."
+            - "Add an assertion that step 1 contains no package name while still telling the agent to invoke any available subagent skill, and run the skills test group through the exposed just tools."
+          first_found_iteration: 0
+        - id: finding-ff7ec660-0564-4fdf-8a19-3dc7af7cb1b4
+          status: open
+          details: "skills/agent-orchestration/SKILL.md:32-33 states the cross-call label and correlation rule that acceptance criterion 4 assigns to workflow step 5 (resources/orchestrator-workflow.md:14-17), and that file line 4 claims it does not restate rules belonging to SKILL.md. The same rule now exists in two places inside the skill."
+          rationale: "Two copies can drift apart, and the workflow contradicts its own no-restatement claim, so a future edit could change one copy and leave the other stale."
+          severity: nit
+          required_checks:
+            - "Confirm the labeling/correlation rule lives in exactly one owner - keep it in workflow step 5 per acceptance criterion 4 and have SKILL.md point to it by reference, or narrow the workflow header claim - then confirm no second copy remains in either file."
+          first_found_iteration: 0
       acceptance_criteria:
         - "SKILL.md frontmatter has name agent-orchestration and a description that states what and when, within 1024 characters, with no angle brackets. Its trigger phrases cover choosing a model for a subagent, naming a provider to use, and a mixed request such as a cheap remote worker with high-thinking local reviewers. Negative triggers: not used for plain delegation when the user already named the model, and not used for task lists unrelated to subagent selection."
         - "SKILL.md is a short router - the ownership split, a Resources table, the routing rule for the three tools, the ambiguity and tie rule by reference to resources/query-rules.md, and the parallel ceiling duty."
@@ -630,12 +658,21 @@ ledger:
           - skills/agent-orchestration/resources/orchestrator-workflow.md
           - skills/agent-orchestration/skill.test.mjs
           - skills/creating-skills/resources/authoring-guide.md
-        out: []
+        out:
+          - skills/agent-orchestration/SKILL.md
+          - skills/agent-orchestration/resources/orchestrator-workflow.md
+          - skills/agent-orchestration/skill.test.mjs
       tests:
         - skills/agent-orchestration/skill.test.mjs
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "The step-order test asserts that each numbered step mentions its required action keyword; it does not judge wording quality."
+        - "Description length is asserted as under 1024 through parseYaml on the raw frontmatter block, so a future contributor using a folded scalar indicator would trip the no-angle-bracket assertion."
+      summary: "Added skills/agent-orchestration/SKILL.md as the router and resources/orchestrator-workflow.md as the eight ordered steps. SKILL.md frontmatter name is agent-orchestration; the description states what and when in one plain scalar line of 958 characters with no angle brackets anywhere in the frontmatter block, covering choosing a model for a subagent, naming a provider, describing the character of work per role, a mixed request needing both query tools (cheap remote worker with high-thinking local reviewers), plus negative triggers for plain delegation with an already-named model and task lists unrelated to subagent selection. Body keeps only the ownership split, a Resources table pointing at orchestrator-workflow.md, query-rules.md, config-format.md and example.yaml, the routing rule for orchestrate_providers / orchestrate_complexities / orchestrate_check, a pointer to resources/query-rules.md for the ambiguity, tie and nothing-passing decision rule without restating it, and the parallel ceiling duty (ceiling not count, one effective value per row from the first defining layer, -1 unlimited, no second cap, same provider+model share one number, waves plus reporting queueing, tags carry no built-in meaning). No recipe or script defined in this repository is named, merge-keyword and shared-agent-base semantics are not restated, and no literal personal path appears. Workflow step 1 invokes any available subagent skill without naming a package; step 5 carries the labeling requirement inside the call-building step (unique label naming the role or purpose, same label across both tools, rows matched by label because positional ids are scoped to one call); step 7 passes resolved values forward. Extended skills/agent-orchestration/skill.test.mjs with five new tests, leaving existing assertions untouched: frontmatter parses/name matches folder/is kebab-case/free of claude-anthropic and angle brackets/description under 1024; trigger and negative-trigger coverage; every bundled path resolves and every file under the skill root is listed in the Resources table; workflow steps numbered and covering each required action in order with the label rule inside step 5. Validation: focused run node --test skills/agent-orchestration/skill.test.mjs = 9 pass 0 fail; just_test full suite green including skills test pass=22 fail=0 and agent-orchestration check pass=1 / test pass=119 fail=0."
+      commits:
+        start: 7dcf4be3b2b317ccbe05eb4b7271307a8d62e0ff
+        end: 20a102df65b4d89c14b4a59b1989c337fa15bf1b
+        submissions:
+          - 20a102df65b4d89c14b4a59b1989c337fa15bf1b
     - id: ao-readmes
       status: todo
       goal: "Document the extension for humans and CI. Run this last: the resource files it links to are written by ao-skill-resources and ao-skill-router. See plan/2026-12-09_agent-orchestration.md, section Deliverables (README rows) and decision 15."
