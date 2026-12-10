@@ -20,10 +20,15 @@ just agent-orchestration test                         # run the agent-orchestrat
 Both recipes are groups of `just test`, so they run under the suite isolation guard. Skill-side checks
 (`skills/agent-orchestration/skill.test.mjs`) run through the skills group.
 
-The CLI validates one file through the same gate the three tools use, prints the response
-`orchestrate_check` would return, and exits 1 when problems exist. A file named on the command line is read
+The CLI validates one file through the same gate the three tools use. A file named on the command line is read
 as the whole config and no root is consulted, so the CLI cannot decide differently about a file than a tool
 would. Its default target is `skills/agent-orchestration/resources/example.yaml`.
+
+Keep the tool contract and the CLI output apart. As a tool, `orchestrate_check` reports problems as data (see
+Tool contracts). The script prints the same result by outcome only: a passing file writes the JSON response to
+stdout and exits 0; a failing file writes the checked path and then each problem line, indented, to stderr and
+exits 1, leaving nothing parseable on stdout. A caller that needs machine-readable output for a failing config
+must call the tool, not the recipe.
 
 ## Single sources
 
@@ -46,8 +51,13 @@ the `.yaml` wins:
 
 Relative paths resolve from the current working directory of the process running the tool. When
 `PI_AGENT_ORCHESTRATION_PATH` names a file, that single file is the whole config and none of the three roots
-is read; a file it names that cannot be read is a problem, while an absent root file is only reported as
-unreadable by `orchestrate_check`. An empty value counts as unset. No tool takes a path argument, so all
+is read. A file the variable itself names is judged differently from a root: failing to read it is a problem,
+while a root with no such file is only a report entry for `orchestrate_check`, with reason `file not present`,
+and a root file that exists but cannot be read keeps its reason as `could not be read` without becoming a
+problem. Failing to parse any file is a problem wherever it comes from.
+[Config format](../../skills/agent-orchestration/resources/config-format.md) uses "unreadable" loosely for
+both report-entry cases; the reason strings above are what the tool actually reports. An empty value counts as
+unset. No tool takes a path argument, so all
 three read the same resolved config and cannot disagree about which file is in force. The loader takes an
 injected `{ cwd, home, env }` rather than reading the real home, because two roots sit under `~`; tests point
 `HOME` at a temporary directory, clear both Pi path variables, and never read live state.
@@ -100,8 +110,10 @@ rows by the label, which is echoed unchanged.
 ### `orchestrate_check`
 
 Takes no arguments, and none accepted — not even an optional path or detail level, because it reads the same
-resolved config the other two would. Input `{}`. Reports `ok`, `sources` (every root in priority order with
-whether it was read), `effective_config` as it resolves including top-level defaults, the sorted unique
+resolved config the other two would. Input `{}`. Reports `ok`, `sources` — every root in priority order with
+whether it was read and why not, except when `PI_AGENT_ORCHESTRATION_PATH` names a file, where the list holds
+exactly one entry naming the variable instead of a root — `effective_config` as it resolves including
+top-level defaults, the sorted unique
 inventory of providers with their models, complexity names, role entries, and tags, plus `problems`. Nothing
 here is scored, so inventory arrays are ordered by name. It is the only tool that reports filesystem findings,
 and the only one that turns validation failure into data instead of a refusal. Call it before building a query
