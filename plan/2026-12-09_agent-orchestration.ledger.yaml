@@ -249,7 +249,7 @@ ledger:
         submissions:
           - 9730249896bf9172b9ee52e9ca79aca7afdae511
     - id: ao-score-providers
-      status: in-progress
+      status: done
       goal: "Score model rows for the providers tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations A and C), Fixture coverage, and decisions 8 and 9 in \"Decisions made during ledger authoring\"."
       short_goal: "Score each model row against provider, model, and tag terms with one award per term."
       review: true
@@ -280,7 +280,7 @@ ledger:
             - "Remove the duplicated limitation lines and qualify or delete the blanket silent-skip line so only the two-sided statement remains, then re-read the item with ledger_get_feature and confirm no duplicate limitation entries remain."
           first_found_iteration: 1
         - id: finding-0561e016-62aa-47f4-a7c1-18e5ab72a6b0
-          status: open
+          status: closed
           details: "extensions/agent-orchestration/config.ts:534-541 termAward returns awards in a fixed source order (exact provider name, exact model name, own tags, parent tags, name substring), which equals max(award) only while the effective weights keep the built-in size order. weightValue at config.ts:281-283 accepts any finite weight in (0, 1] per award and no check anywhere enforces ordering between groups, so a valid config such as scoring.weights.shared.name_partial = 0.5 with shared.tags = 0.2 makes a term that is both a tag member and a name substring take 0.2 instead of the highest award it qualifies for."
           rationale: "Acceptance criterion 4 requires each term to take the highest award it qualifies for, and criterion 6 requires scores to come from the effective config; score.test.ts shows an override of shared.tags works, so once a consumer reorders two award values the engine silently takes the lower one and no test asserts either behaviour, so the deviation stays invisible until a user config triggers it."
           severity: minor
@@ -309,15 +309,17 @@ ledger:
       limitations:
         - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
         - "Non-string entries in a tags list contribute nothing on either side: a config-side list drops them in comparableTags (config.ts:515) and scoreProviderRows filters them before normalizeTerm (config.ts:550). Element types belong to the tool schema, so this records behaviour, not validation. [Orchestrator note: earlier rounds appended duplicate and superseded entries here; submit appends, so the duplicates were removed by hand under the user's authorization.]"
-      summary: "Round 3 implementation. Verified the two carried-over edits and committed them. Guard added on the query side so both sides of a tags list behave alike: scoreProviderRows filters entries that are not strings before normalizeTerm (config.ts:550), matching comparableTags (config.ts:515); a numeric entry now contributes nothing instead of throwing TypeError at config.ts:44. score.test.ts:145-157 was updated to assert the skip on both sides — a numeric query tag leaves every fixture row at 0 — while the config-side case still shows the drop. Required check for finding-a1ec48e1 recorded as observed: { tags: [7] } passed as query signals threw TypeError before the guard and is skipped after it. Validation through the exposed just test recipe: agent-orchestration group pass=64 fail=0, all fifteen groups pass, exit code 0. Limitations appended state actual committed behaviour, one statement per point. Still open and not mine to change here: finding-4914cbda's duplicate limitation lines (two exact duplicates plus the unqualified blanket silent-skip claim, which this change supersedes) remain in the ledger because submit appends; cleanup needs the orchestrator under the user's authorization."
+        - "termAward takes the maximum of the awards a term qualifies for rather than enforcing the documented size order between weight groups; that follows acceptance criterion 4 as written, so no new validation rule was added to checkValues."
+      summary: "Round 4 for finding-0561e016 only. Required check observed before the change: scoreProviderRows on the plan fixture with effectiveScoring({ weights: { shared: { tags: 0.2, name_partial: 0.5 } } }) and the term \"github\" (a member of claude-sonnet-5.5's own tags and a substring of github-copilot) awarded 0.2 — the lower value — because termAward returned awards in fixed source order. Chose the first option the finding allows, compute the maximum across qualifying awards, since acceptance criterion 4 states the highest award is the rule and criterion 6 requires scores from the effective config; no ordering constraint between weight groups was added. termAward now collects every award the term qualifies for and returns Math.max over them, so exact equality also compares against the substring award it qualifies for by definition, and membership counts once whichever list answers. Added score.test.ts test \"the highest qualifying award wins even when a config reverses the built-in order of two values\": asserts 0.5 for the reversed table on the plan fixture, plus an exact-name term taking 0.5 over its 0.1... asserting max(name award, substring award). Validation through the exposed just test recipe: agent-orchestration group pass=65 fail=0 (was 64), all fifteen groups pass, exit code 0. No other item touched and no existing assertion changed."
       commits:
         start: 54317c510de3a501de17d82b66ecf2ebb63357c4
-        end: 8e9c25a7ef7e29626c1e1abf7201f2fd655b8cd4
+        end: 2af6ba816cad27280eee3c1559c939b9686a3d24
         submissions:
           - d73b3f1ae5bceef626c7bbb5206a01743f87b8f8
           - 5ef34af64e73d78af5b91a659c0e2a80fc290c24
           - 8697586aae0185b4ef9934f10fb3e83c2209db38
           - 8e9c25a7ef7e29626c1e1abf7201f2fd655b8cd4
+          - 2af6ba816cad27280eee3c1559c939b9686a3d24
     - id: ao-score-complexities
       status: todo
       goal: "Score complexity entries for the complexities tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations B and D), Fixture coverage, and decision 7 in \"Decisions made during ledger authoring\"."
