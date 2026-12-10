@@ -1,4 +1,4 @@
-// Config file discovery and parsing, the built-in scoring defaults, the scoring engines for provider model rows and complexity entries, and the thinking vocabulary for agent-orchestration.
+// Config file discovery and parsing, the built-in scoring defaults, the scoring engines for provider model rows and complexity entries, the fill-order resolution that turns a scored candidate into dispatch values, and the thinking vocabulary for agent-orchestration.
 // This module is the single fallback source for the weights: a consumer config's `scoring` block deep-merges
 // over it, and any key it leaves out takes the value here. The skill's resources files state the same numbers,
 // and a test asserts they are equal. Nothing here reads os.homedir() or process.env directly; index.ts and
@@ -474,11 +474,13 @@ export function effectiveScoring(scoring: Record<string, unknown>): EffectiveSco
 // with whatever score it earned, including a score below the threshold. Explicit name fields add score only; they never
 // filter rows out, so a row under another provider stays a candidate.
 
-/** A providers query's signals: the optional explicit name fields and the tag terms. Presence and type belong to the tool schema; this reads what is present. */
+/** A providers query's signals: the optional explicit name fields and the tag terms. Presence and type belong to the tool schema; this reads what is present. The two override fields are layer 1 of the fill order, not scored signals, so only resolution reads them. */
 export interface ProviderQuerySignals {
 	provider?: string;
 	model?: string;
 	tags: readonly string[];
+	thinking?: string | null;
+	parallel?: number | null;
 }
 
 /** One scored model row. Names are reported exactly as the config writes them. */
@@ -574,11 +576,13 @@ export function scoreProviderRows(merged: MergedConfig, signals: ProviderQuerySi
 // back with whatever score it earned, including a score below the threshold. Role presence does not score: it selects
 // which entry inside a matched complexity supplies values afterwards, so nothing here reads it.
 
-/** A complexities query's signals: the optional explicit name field, the tag terms, and the role. Only the first two reach the score; the role is carried through for the caller that resolves the entry later. Presence and type belong to the tool schema; this reads what is present. */
+/** A complexities query's signals: the optional explicit name field, the tag terms, and the role. Only the first two reach the score; the role is carried through for the caller that resolves the entry later. Presence and type belong to the tool schema; this reads what is present. The two override fields are layer 1 of the fill order, not scored signals, so only resolution reads them. */
 export interface ComplexityQuerySignals {
 	complexity?: string;
 	role?: string;
 	tags: readonly string[];
+	thinking?: string | null;
+	parallel?: number | null;
 }
 
 /** One scored complexity entry. Names are reported exactly as the config writes them. */
@@ -623,6 +627,220 @@ export function scoreComplexityRows(merged: MergedConfig, signals: ComplexityQue
 		rows.push({ complexity: name, score: reportedScore(total) });
 	}
 	return rows;
+}
+
+// Resolution turns one scored candidate into the values a caller dispatches with. Identity is fixed first, then each
+// attribute field fills down its own chain taking the first layer that defines it. Nothing here invents a value: a
+// field no layer defines stays null with an unresolved note, and an identity nothing supplies stays null with a
+// not-found note. Shape belongs to the gate, which runs before anything is scored, so whatever reaches here is used
+// exactly as written. Threshold, cap, ties, and per-query reporting belong to ao-results.
+
+/** The two attribute fields, in fill order. Only `model` names another part of the config; these are plain values. */
+const ATTRIBUTE_FIELDS = [THINKING_FIELD, PARALLEL_FIELD] as const;
+
+/** Path segments named inside a reported layer path. They match the config keys exactly so a reported path reads like the file. */
+const DEFAULTS_SEGMENT = "defaults";
+const MODELS_SEGMENT = "models";
+const AGENTS_SEGMENT = "agents";
+
+/** One layer in a fill order: the path reported for a value taken from it plus the block read. A layer that does not exist contributes no block and drops out of the walk, so the field passes to the next layer down. The query override is layer 1 and has no config path, so a field taken from it reports as `query`. */
+interface FillLayer {
+	path: string;
+	block: Record<string, unknown> | undefined;
+}
+
+/** Identity as it is reported: both names plus the config path that supplied them. A null name means nothing supplied it. */
+interface ResolvedIdentity {
+	provider: string | null;
+	model: string | null;
+	source_layer: string;
+}
+
+/** One resolved result row. `source_layer` names the layer that supplied identity — the role entry, a complexity's defaults, or a model row — and `field_layers` records only the fields supplied by a different layer than identity, which is what makes per-field reporting visible. `complexity` is set by the complexities resolver alone because it may have to select an entry through `defaults.complexity`; it is absent on a providers row. */
+export interface ResolvedRow {
+	provider: string | null;
+	model: string | null;
+	thinking: ThinkingLevelName | null;
+	parallel: number | null;
+	source_layer: string;
+	field_layers: Record<string, string>;
+	notes: string[];
+	complexity?: string | null;
+}
+
+/** Read a name inside a named block the way scoring reads it: exact equality first, otherwise the first substring hit in either direction. Returns the key exactly as the config writes it, because a reported path must match the file. An empty name selects nothing, so an unset field cannot match its way onto a layer. */
+function resolveKey(block: Record<string, unknown> | undefined, wanted: string): string | undefined {
+	if (!isPlainMap(block)) return undefined;
+	const target = comparable(wanted);
+	if (target === "") return undefined;
+	for (const key of Object.keys(block)) if (comparable(key) === target) return key;
+	for (const key of Object.keys(block)) if (nameMatches(target, comparable(key))) return key;
+	return undefined;
+}
+
+/** An entry inside a block, or undefined when the name is absent or is not a mapping. A missing layer simply passes to the next one down. */
+function entryIn(block: Record<string, unknown> | undefined, key: string): Record<string, unknown> | undefined {
+	if (!isPlainMap(block)) return undefined;
+	const entry = block[key];
+	return isPlainMap(entry) ? entry : undefined;
+}
+
+/** One layer of a fill order read from a block that may not exist. A layer with no block contributes nothing, which is what lets a field pass through to the next layer down. */
+function layer(path: string, block: Record<string, unknown> | undefined): FillLayer {
+	return { path, block };
+}
+
+/** The highest-scoring candidate among those passed for one query. Equal scores keep config order, which is how the engines return rows; breaking a tie between queries belongs to ao-results. */
+function bestCandidate<T extends { score: number }>(candidates: readonly T[]): T | undefined {
+	let best: T | undefined;
+	for (const candidate of candidates) if (best === undefined || candidate.score > best.score) best = candidate;
+	return best;
+}
+
+/** A model object read from an attribute block. Shorthand was normalised before merge, so both spellings look like `{ provider, id }` here, and half a pair cannot resolve — same rule as the value pass. `source_layer` names the block that supplied the identity, not the field inside it. */
+function identityFromModelObject(block: Record<string, unknown>, path: string): ResolvedIdentity | null {
+	const value = block[MODEL_FIELD];
+	if (!isPlainMap(value)) return null;
+	return { provider: String(value.provider), model: String(value.id), source_layer: path };
+}
+
+/** Walk one field down its layers and take the first layer that defines it. No layer combines values across layers, so -1 at a higher layer beats a positive number below it. A layer holding null does not define the field, because null means unset there. Undefined when no layer defines it, which the caller reports as null with an unresolved note. */
+function fillField(layers: readonly FillLayer[], field: string): { value: unknown; layer: string } {
+	for (const source of layers) {
+		if (source.block === undefined) continue;
+		const value = source.block[field];
+		if (value === undefined || value === null) continue;
+		return { value, layer: source.path };
+	}
+	return { value: undefined, layer: "" };
+}
+
+/** The query's own overrides as layer 1 of the fill order, holding only the fields the caller actually supplied. */
+function overrideLayer(signals: { thinking?: string | null; parallel?: number | null }): FillLayer {
+	const block: Record<string, unknown> = {};
+	if (signals.thinking !== undefined && signals.thinking !== null) block[THINKING_FIELD] = signals.thinking;
+	if (signals.parallel !== undefined && signals.parallel !== null) block[PARALLEL_FIELD] = signals.parallel;
+	return { path: "query", block: Object.keys(block).length === 0 ? undefined : block };
+}
+
+/** The layers below any tool-specific ones, shared because both fill orders end the same way: the model row named by the resolved identity, that provider's defaults, then the top-level default chain. Both depend on an identity already being fixed, so with no identity only the last layer is left. Names are matched as names are matched everywhere else here, so a reported path always shows the key as the config writes it. */
+function lowerLayers(merged: MergedConfig, identity: ResolvedIdentity | null): FillLayer[] {
+	const topDefaults = entryIn(merged.values, DEFAULTS_SEGMENT);
+	if (identity === null || identity.provider === null) return [layer(DEFAULTS_SEGMENT, topDefaults)];
+	const providersBlock = entryIn(merged.values, "providers");
+	const providerKey = resolveKey(providersBlock, identity.provider) ?? identity.provider;
+	const providerEntry = entryIn(providersBlock, providerKey);
+	const modelsBlock = entryIn(providerEntry, MODELS_SEGMENT);
+	const modelKey = identity.model === null ? undefined : resolveKey(modelsBlock, identity.model);
+	return [
+		layer(`providers.${providerKey}.${MODELS_SEGMENT}.${modelKey ?? identity.model}`, modelKey === undefined ? undefined : entryIn(modelsBlock, modelKey)),
+		layer(`providers.${providerKey}.${DEFAULTS_SEGMENT}`, entryIn(providerEntry, DEFAULTS_SEGMENT)),
+		layer(DEFAULTS_SEGMENT, topDefaults),
+	];
+}
+
+/** Assemble a row from its identity plus the layers its attributes walk, highest first. Identity may be null, in which case the names stay null but a field a lower layer still defines fills normally. Each unresolved field gets its own note; nothing is invented for it. */
+function assembleRow(identity: ResolvedIdentity | null, layers: readonly FillLayer[], notes: string[]): ResolvedRow {
+	const row: ResolvedRow = {
+		provider: identity?.provider ?? null,
+		model: identity?.model ?? null,
+		thinking: null,
+		parallel: null,
+		source_layer: identity?.source_layer ?? "",
+		field_layers: {},
+		notes,
+	};
+	for (const field of ATTRIBUTE_FIELDS) {
+		const filled = fillField(layers, field);
+		if (filled.value === undefined) {
+			notes.push(`${field} is null: no layer in the fill order defines it, so Pi's own default applies`);
+			continue;
+		}
+		if (field === THINKING_FIELD) row.thinking = String(filled.value) as ThinkingLevelName;
+		else row.parallel = Number(filled.value);
+		if (filled.layer !== row.source_layer) row.field_layers[field] = filled.layer;
+	}
+	return row;
+}
+
+/** Resolve one providers-tool result from the rows passed for it. A named input fixes identity first; when only half of an identity is given the plan's rules decide it — a provider alone takes the best-scoring model under it, else that provider's `defaults.model`, and a model id alone takes the provider where that id appears. With neither name and no default supplying a model both stay null with a not-found note. The providers tool walks only its own layers because no complexity was matched for it. */
+export function resolveProviderRow(merged: MergedConfig, signals: ProviderQuerySignals, candidates: readonly ScoredModelRow[]): ResolvedRow {
+	const providersBlock = entryIn(merged.values, "providers");
+	const providerKey = signals.provider ? resolveKey(providersBlock, signals.provider) : undefined;
+	let identity: ResolvedIdentity | null = null;
+	let note = "";
+
+	if (providerKey !== undefined && signals.model) {
+		const modelKey = resolveKey(entryIn(entryIn(providersBlock, providerKey), MODELS_SEGMENT), signals.model);
+		if (modelKey === undefined) note = `identity not found: ${signals.model} is not defined under providers.${providerKey}.${MODELS_SEGMENT}`;
+		else identity = { provider: providerKey, model: modelKey, source_layer: `providers.${providerKey}.${MODELS_SEGMENT}.${modelKey}` };
+	} else if (providerKey !== undefined) {
+		const chosen = bestCandidate(candidates.filter((row) => comparable(row.provider) === comparable(providerKey)));
+		if (chosen !== undefined) {
+			identity = { provider: chosen.provider, model: chosen.model, source_layer: `providers.${chosen.provider}.${MODELS_SEGMENT}.${chosen.model}` };
+		} else {
+			const path = `providers.${providerKey}.${DEFAULTS_SEGMENT}`;
+			identity = identityFromModelObject(entryIn(entryIn(providersBlock, providerKey), DEFAULTS_SEGMENT), path);
+			if (identity === null) note = `identity not found: ${path} has no model rows to score and no ${MODEL_FIELD}`;
+		}
+	} else if (signals.model) {
+		for (const key of Object.keys(providersBlock ?? {})) {
+			const modelKey = resolveKey(entryIn(entryIn(providersBlock, key), MODELS_SEGMENT), signals.model);
+			if (modelKey === undefined) continue;
+			identity = { provider: key, model: modelKey, source_layer: `providers.${key}.${MODELS_SEGMENT}.${modelKey}` };
+			break;
+		}
+		if (identity === null) note = `identity not found: model id ${signals.model} does not appear under any provider`;
+	} else {
+		identity = identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
+		if (identity === null) note = "identity not found: no name was given and no default supplies a provider and model";
+	}
+
+	// The query override is the only layer here that can come from outside the config.
+	return assembleRow(identity, [overrideLayer(signals), ...lowerLayers(merged, identity)], note === "" ? [] : [note]);
+}
+
+/** Resolve one complexities-tool result from the rows passed for it. A named complexity fixes the entry first; otherwise the best-scoring candidate does, and a query with nothing to score falls to `defaults.complexity`, which is reported as null with an unresolved note when that is unset too — nothing here picks an entry on its own. The role never scores: it selects the entry inside the matched complexity, and an unknown role is not an error because that complexity's defaults act as its role entry. Identity comes from the role entry, else the complexity's defaults, else the top-level default chain. This tool reads only its own layers plus the resolved model row; the providers tool reads no complexity layers for the same reason. */
+export function resolveComplexityRow(merged: MergedConfig, signals: ComplexityQuerySignals, candidates: readonly ScoredComplexityRow[]): ResolvedRow {
+	const topDefaults = entryIn(merged.values, DEFAULTS_SEGMENT);
+	const complexitiesBlock = entryIn(merged.values, "complexities");
+	const selected = signals.complexity ? resolveKey(complexitiesBlock, signals.complexity) : undefined;
+	const chosen = selected === undefined ? bestCandidate(candidates) : undefined;
+	const name = selected ?? (chosen ? chosen.complexity : (topDefaults === undefined ? undefined : resolveKey(complexitiesBlock, String(topDefaults["complexity"] ?? ""))));
+	if (name === undefined) return withComplexity(assembleRow(null, [overrideLayer(signals), ...lowerLayers(merged, null)], ["complexity is null: no signal matched an entry and defaults.complexity is unset, so nothing selects one"]), null);
+
+	const entryPath = `complexities.${name}`;
+	const entryBlock = entryIn(complexitiesBlock, name);
+	if (entryBlock === undefined) return withComplexity(assembleRow(null, [overrideLayer(signals), ...lowerLayers(merged, null)], [`identity not found: complexities.${name} is not in the merged config`]), name);
+	const defaultsBlock = entryIn(entryBlock, DEFAULTS_SEGMENT);
+	const agentsBlock = entryIn(entryBlock, AGENTS_SEGMENT);
+	const wantedRole = normalizeRole(signals.role ?? "");
+	let roleEntry: Record<string, unknown> | undefined;
+	let rolePath = "";
+	for (const key of Object.keys(agentsBlock ?? {})) {
+		if (normalizeRole(key) !== wantedRole) continue;
+		roleEntry = entryIn(agentsBlock, key);
+		rolePath = `${entryPath}.${AGENTS_SEGMENT}.${key}`;
+		break;
+	}
+
+	// A role entry that does not exist is not an error: the complexity's defaults act as its role entry.
+	const identity = (roleEntry ? identityFromModelObject(roleEntry, rolePath) : null)
+		?? identityFromModelObject(defaultsBlock ?? {}, `${entryPath}.${DEFAULTS_SEGMENT}`)
+		?? identityFromModelObject(topDefaults ?? {}, DEFAULTS_SEGMENT);
+	const notes = identity === null ? [`identity not found: neither ${rolePath || `the role ${signals.role}`} nor ${entryPath}.${DEFAULTS_SEGMENT} nor the top-level default supplies a provider and model`] : [];
+
+	// Role entries and a complexity's own defaults sit above the model row they point at, which is why an unknown role falls through to those defaults.
+	const layers: FillLayer[] = [overrideLayer(signals)];
+	if (roleEntry !== undefined) layers.push(layer(rolePath, roleEntry));
+	if (defaultsBlock !== undefined) layers.push(layer(`${entryPath}.${DEFAULTS_SEGMENT}`, defaultsBlock));
+	return withComplexity(assembleRow(identity, [...layers, ...lowerLayers(merged, identity)], notes), name);
+}
+
+/** Add the selected complexity to a row. Only the complexities resolver can select one, so only it adds this key. */
+function withComplexity(row: ResolvedRow, complexity: string | null): ResolvedRow {
+	row.complexity = complexity;
+	return row;
 }
 
 /** What one gate call gives every tool: the resolved path, the merged config with its origins, the effective scoring, and the refusal lines. */
