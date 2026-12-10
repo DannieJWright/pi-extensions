@@ -187,10 +187,12 @@ ledger:
           - 657805ae6cefb1311eacfcaa5cab1495fb156453
           - f17e947b26f8cf333458da3a3048436f2bca8503
     - id: ao-config-validate-refs
-      status: todo
+      status: done
       goal: "Cross-reference checks of the validation gate. See plan/2026-12-09_agent-orchestration.md, section Config file (cross-reference checks)."
       short_goal: "Check that defaults and agent entries point at complexities, providers, and models that exist."
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - defaults.complexity must name an existing complexity.
         - "Every model reference ({ provider, id }) in defaults, complexities.<name>.defaults, and complexities.<name>.agents.<role> must point at a provider and model id under providers."
@@ -201,12 +203,20 @@ ledger:
       files:
         in:
           - extensions/agent-orchestration/config.ts
-        out: []
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/validate.test.ts
       tests:
         - extensions/agent-orchestration/validate.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "A name pointing into a block that is not a mapping is treated as absent rather than reported as a shape problem; the plan leaves shape reporting for such blocks undefined."
+        - "Problem-line order follows the document walk, so the cross-reference lines come after the key/value lines in checkConfig output."
+      summary: "Added checkCrossReferences in extensions/agent-orchestration/config.ts, run on the merged result and appended to the gate's problems in checkConfig. It resolves defaults.complexity against complexities, every model object in top-level defaults, complexities.<name>.defaults and complexities.<name>.agents.<role>, and a provider's shorthand defaults.model (normalised before merge, so it reads through the same path). Each line goes through one reporter shared with checkValues, so it names the field path and the file that supplied the field. Resolution is by presence only; half a pair or a non-mapping value stays reported by the value pass, which runs first. Tests in validate.test.ts cover each of the three checks with a passing and a failing case, plus a multi-root gate test where one reference resolves across roots and two lines name their own originating files. Validation observed through just_test: agent-orchestration group pass=38 fail=0, whole suite exit code 0."
+      commits:
+        start: fa11056674f2a8541c988e4e74a29e3851d7bd85
+        end: 635793e8d8f7e233886255c79f882af0c32d4463
+        submissions:
+          - 635793e8d8f7e233886255c79f882af0c32d4463
     - id: ao-terms
       status: todo
       goal: "Normalise query terms and role names. See plan/2026-12-09_agent-orchestration.md, section Scoring (matching rules), and decision 4 in \"Decisions made during ledger authoring\"."
