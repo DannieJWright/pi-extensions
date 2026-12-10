@@ -123,7 +123,7 @@ function readFoldedBlock(entries: Entry[], rawLines: string[], entryIndex: numbe
 // Value checks report field paths instead, so this is the only place a line number comes from.
 function valueOnLine(text: string, lineNo: number): Value {
 	try {
-		return scalar(text);
+		return scalar(text, lineNo);
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		throw new Error(/line \d+/.test(detail) ? detail : `bad line ${lineNo + 1}: ${detail}`);
@@ -165,14 +165,16 @@ function splitFlow(text: string, separator: string): string[] {
 	return parts;
 }
 
-function scalar(text: string): Value {
+// lineNo is the source line the value came from. A flow collection lives on one line, so every nested
+// value shares it, which is what lets a duplicate key inside one name its position like a block mapping does.
+function scalar(text: string, lineNo: number): Value {
 	text = text.trim();
 	scanYaml(text, false, (c, i, depth) => {
 		if (c === "#" && depth === 0 && (i === 0 || /\s/.test(text[i - 1]))) { text = text.slice(0, i).trim(); return false; }
 	});
 	if (text.startsWith("[") && text.endsWith("]")) {
 		const inner = text.slice(1, -1).trim();
-		return inner ? splitFlow(inner, ",").map(scalar) : [];
+		return inner ? splitFlow(inner, ",").map((part) => scalar(part, lineNo)) : [];
 	}
 	if (text.startsWith("{") && text.endsWith("}")) {
 		const inner = text.slice(1, -1).trim();
@@ -180,9 +182,10 @@ function scalar(text: string): Value {
 		if (inner) for (const part of splitFlow(inner, ",")) {
 			const pieces = splitFlow(part, ":");
 			if (pieces.length < 2) throw new Error(`bad flow map entry: ${part}`);
-			const flowKey = String(scalar(pieces.shift()!));
+			const flowKey = String(scalar(pieces.shift()!, lineNo));
 			if (flowKey === "__proto__") throw new Error("forbidden key: __proto__");
-			map[flowKey] = scalar(pieces.join(":"));
+			if (Object.hasOwn(map, flowKey)) throw new Error(`duplicate key ${flowKey} on line ${lineNo + 1}`);
+			map[flowKey] = scalar(pieces.join(":"), lineNo);
 		}
 		return map;
 	}

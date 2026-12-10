@@ -208,6 +208,24 @@ test("a parse failure names the file and its line number", async () => {
 	}
 });
 
+test("a duplicate key inside a flow collection is refused with the file and line", async () => {
+	const f = await fixture("flow-duplicate-key-");
+	try {
+		const roots = rootDirs(f.context);
+		const path = join(roots[1], BASENAME);
+		// The atomic inline model object form the config docs recommend, read through the loader.
+		await writeFile(path, "model: { provider: strata, id: x, id: y }\n");
+		const result = loadConfigFiles(f.context);
+		assert.equal(result.ok, false);
+		assert.deepEqual(result.problems, [`${path}: duplicate key id on line 1`]);
+		assert.equal(result.sources[1].read, false, "the last value did not win silently");
+		assert.match(result.sources[1].reason, /^could not be parsed: duplicate key id on line 1$/);
+		assert.deepEqual(result.documents, []);
+	} finally {
+		await rm(f.dir, { recursive: true, force: true });
+	}
+});
+
 test("the loader reads nothing outside the injected roots", async () => {
 	const f = await fixture("outside-injected-roots-");
 	const decoyHome = await mkdtemp(join(tmpdir(), "agent-orchestration-load-decoy-home-"));
