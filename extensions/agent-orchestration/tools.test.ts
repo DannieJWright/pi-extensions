@@ -1,6 +1,7 @@
 // Integration-style contract tests for the two registered query tools. Every fixture lives in a temporary directory, HOME points at that
 // temporary home, and both Pi path variables are cleared before each case; no fixture reads a real ~/.pi or ~/.agents. The handlers run
-// through the same hooks Pi uses — prepareArguments, validateToolArguments, execute — so nothing here needs a Pi session. index.ts takes home
+// through the same hooks Pi uses — prepareArguments, validateToolArguments, execute — so nothing here needs a Pi session. A failure at the
+// argument stage becomes an error result whose text is the message unchanged, exactly as Pi reports it. index.ts takes home
 // from homedir(), which follows HOME, so setting it is what keeps these cases on fixture data.
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -42,7 +43,8 @@ async function fixture(name: string, configText: string): Promise<Paths> {
 	return { cwd, home, configFile };
 }
 
-/** One call against one fixture. The environment is isolated before the handler runs, and arguments go through the same hooks Pi uses. */
+/** One call against one fixture. The environment is isolated before the handler runs, and arguments go through the same hooks Pi uses,
+ * including how Pi reports an error thrown while preparing or validating them: the message unchanged, with no tool-name prefix. */
 async function call(name: string, args: Record<string, unknown>, paths: Paths): Promise<any> {
 	const previousHome = process.env.HOME;
 	delete process.env[ENV_PATH_NAME];
@@ -52,6 +54,8 @@ async function call(name: string, args: Record<string, unknown>, paths: Paths): 
 		const prepared = tools[name].prepareArguments(args);
 		const validated = validateToolArguments(tools[name], { type: "toolCall", id: "test", name, arguments: prepared } as any);
 		return await tools[name].execute("test", validated, undefined, undefined, { cwd: paths.cwd });
+	} catch (error) {
+		return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], details: {}, isError: true };
 	} finally {
 		if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
 	}
@@ -121,6 +125,41 @@ test("both tools run the gate first and refuse with the problem list unchanged",
 	} finally {
 		await rm(f.cwd, { recursive: true, force: true });
 		await rm(f.home, { recursive: true, force: true });
+	}
+});
+
+test("a label that is not a string is refused from the value the caller sent, before any coercion can turn it into one", async () => {
+	const f = await fixture("label-type", VALID_CONFIG);
+	// A config problem as well, to show which refusal reaches the caller when both are possible.
+	const g = await fixture("label-type-before-gate", BAD_VALUE_CONFIG);
+	try {
+		for (const name of [PROVIDERS, COMPLEXITIES]) {
+			const query = name === PROVIDERS ? { label: 7 } : { label: 7, role: "worker" };
+			const result = await call(name, { queries: [query] }, f);
+			assert.equal(result.isError, true);
+			// The rule reads the arguments before Pi's coercing validator, so this line names the position as checkQueryLabels does, and an
+			// argument-stage failure carries no tool-name prefix. It comes before execute, so even here the label line is what the caller sees.
+			assert.equal(textOf(result), "queries[0].label must be a string");
+			assert.equal(textOf(await call(name, { queries: [query] }, g)), "queries[0].label must be a string");
+		}
+		// Presence stays the schema's decision, so an absent label is still reported there, not by this rule.
+		// A numeric-looking string is the caller's own value, so it passes the rule and is echoed unchanged on the echo entry and its row.
+		const echoed = {
+			queries: [{ id: "q1", label: "7", tags: [], best_score: 0.3, tie: false, notes: [], provider: "strata", model: null }],
+			effective_config: { threshold: 0.3, result_cap: 3 },
+			results: [
+				{ queryId: "q1", label: "7", provider: "strata", model: "alpha", thinking: "low", parallel: 2, score: 0.3, truncated: false, source_layer: "providers.strata.models.alpha", field_layers: {} },
+			],
+		};
+		assert.deepEqual(await answered(PROVIDERS, { queries: [{ label: "7", provider: "strata" }] }, f), echoed);
+		// On the JSON-encoded path the scalar has already become a string inside decode's own validity check, which uses the same coercing
+		// validator, so this rule cannot see the original type there; the handler reports the converted value.
+		assert.deepEqual(await answered(PROVIDERS, { queries: '[{"label": 7, "provider": "strata"}]' }, f), echoed);
+	} finally {
+		for (const paths of [f, g]) {
+			await rm(paths.cwd, { recursive: true, force: true });
+			await rm(paths.home, { recursive: true, force: true });
+		}
 	}
 });
 

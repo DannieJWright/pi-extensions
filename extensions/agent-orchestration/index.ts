@@ -22,10 +22,11 @@ import {
 const PROVIDERS_TOOL = "orchestrate_providers";
 const COMPLEXITIES_TOOL = "orchestrate_complexities";
 
-// These schemas decide presence and type only. Label content belongs to checkQueryLabels, which runs after this gate and before anything is
-// scored, so a label that is empty after trimming or shared by two queries reaches that function rather than being decided here. Value
-// vocabularies are referenced through the constants config.ts exports, never copied, and no signal field is required: a query with no signal
-// is allowed because the default chain answers it.
+// These schemas decide presence and declared type. Label content belongs to checkQueryLabels, which runs after this gate and before anything is
+// scored, so a label that is empty after trimming or shared by two queries reaches that function rather than being decided here. A node typed
+// string cannot refuse a scalar, because Pi validates tool arguments through a coercing validator, so the type half of the same rule is decided
+// by requireStringLabels at the argument stage. Value vocabularies are referenced through the constants config.ts exports, never copied, and no
+// signal field is required: a query with no signal is allowed because the default chain answers it.
 const LABEL = { type: "string", minLength: 1, description: "What the query asks for, echoed back unchanged. A label that is empty after trimming is refused, and two queries cannot share one." };
 const TAGS = { type: "array", items: { type: "string" }, description: "Terms scored against the candidate's tags. An omitted or empty list means the query has no tag signal." };
 const THINKING_LEVEL = { enum: [...THINKING_VOCABULARY], description: "Thinking level for the result. Omitted leaves the decision to the fill order." };
@@ -83,10 +84,28 @@ function readQueries<Q extends { label: string; tags: readonly string[] }>(queri
 	return queries.map((query) => ({ ...query, tags: Array.isArray(query.tags) ? query.tags : [] }) as Q);
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
 // Both tools refuse with the problem list unchanged, one line per problem, before anything is scored, and do nothing when there is no problem
 // to report. The gate runs first, so a call with both a bad value and a duplicate label reports only the config problems.
 function refuse(problems: readonly string[]): void {
 	if (problems.length > 0) throw new Error(problems.join("\n"));
+}
+
+/* Presence stays the schema's decision, so only a label the caller actually sent can be refused here: a number, boolean or bigint arrives as
+   String(value) once Pi's coercing validator has run, which is why this reads the arguments before that validator. JSON-encoded text is decoded
+   first because it can carry a scalar too, but its validity check goes through the same coercing validator, so on that path the original type is
+   already gone and the handler sees the converted string. Label content still belongs to checkQueryLabels, which runs after the config gate. An
+   error thrown from an argument hook reaches the caller as its message unchanged, without the tool-name prefix the handlers add. */
+function requireStringLabels(params: TSchema, args: unknown): unknown {
+	const prepared = normalizeJsonEncoded(params, args);
+	if (!isObject(prepared)) return prepared;
+	const problems: string[] = [];
+	(Array.isArray(prepared.queries) ? prepared.queries : []).forEach((query, index) => {
+		if (isObject(query) && "label" in query && typeof query.label !== "string") problems.push(`queries[${index}].label must be a string`);
+	});
+	refuse(problems);
+	return prepared;
 }
 
 export default function agentOrchestration(pi: ExtensionAPI): void {
@@ -95,7 +114,7 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 		label: "Agent orchestration providers",
 		description: `Resolve model rows for a set of queries against the merged agent-orchestration config: each query scores provider and model id names plus its tags, and the rows at or above the threshold are reported with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
 		parameters: PROVIDERS_PARAMS,
-		prepareArguments: (args) => normalizeJsonEncoded(PROVIDERS_PARAMS, args) as never,
+		prepareArguments: (args) => requireStringLabels(PROVIDERS_PARAMS, args) as never,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			try {
 				const gate = checkConfig(callContext(ctx));
@@ -114,7 +133,7 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 		label: "Agent orchestration complexities",
 		description: `Resolve complexity entries for a set of queries against the merged agent-orchestration config: each query scores complexity names plus its tags, and the entries at or above the threshold are reported through their role entry with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
 		parameters: COMPLEXITIES_PARAMS,
-		prepareArguments: (args) => normalizeJsonEncoded(COMPLEXITIES_PARAMS, args) as never,
+		prepareArguments: (args) => requireStringLabels(COMPLEXITIES_PARAMS, args) as never,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			try {
 				const gate = checkConfig(callContext(ctx));
