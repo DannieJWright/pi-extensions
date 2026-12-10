@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { access, readdir, readFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml } from "../../lib/yaml.ts";
 import { QUERY_SCORES, THINKING_VOCABULARY } from "../../extensions/agent-orchestration/config.ts";
@@ -112,6 +112,88 @@ test("query-rules.md carries the decision rule for the reader", async () => {
 	for (const rule of rules) assert.equal(queryRules.split(rule).length - 1, 1, `stated once: ${rule}`);
 	// The reader is pointed here rather than given a second copy of the rule.
 	assert.match(queryRules, new RegExp(frag("`SKILL", ".md` points to this file instead of repeating it")));
+});
+
+// A backticked span that reads as a bundled path, so each one can be checked against the skill folder.
+function bundledPaths(text) {
+	return [...text.matchAll(INLINE_CODE)].map(span => span[1]).filter(path => path.includes("/") && new RegExp(frag("\\.(m", "d)|\\.(y", "am", "l)$")).test(path));
+}
+
+const FRONTMATTER = new RegExp(frag("^---\\n([", "\\s\\S]*?)\\n---\\n"));
+
+test("SKILL.md frontmatter parses, its name matches the folder, and the description stays within the limits", async () => {
+	const block = (await readScanned("SKILL.md")).match(FRONTMATTER);
+	assert.ok(block, "frontmatter delimiters");
+	const frontmatter = parseYaml(block[1]);
+
+	// The folder name is derived rather than written as a literal, so this check cannot drift from the folder it guards.
+	assert.equal(frontmatter.name, basename(skillRoot), "name matches the folder");
+	assert.match(String(frontmatter.name), new RegExp(frag("^[a-z0-9]+(?:-[a-z0-9]+)*", "$")));
+	assert.doesNotMatch(String(frontmatter.name), new RegExp(frag("clau", "de") + "|" + frag("anthro", "pic")));
+
+	// The raw block is checked rather than only the parsed value, so a description cannot carry an angle bracket
+	// as text or through a folded scalar indicator.
+	assert.doesNotMatch(block[1], /[<>]/);
+	const description = String(frontmatter.description);
+	assert.ok(description.length < 1024, `description length ${description.length}`);
+});
+
+test("the description states what and when, including the mixed request and the excluded cases", async () => {
+	const block = (await readScanned("SKILL.md")).match(FRONTMATTER);
+	const description = String(parseYaml(block[1]).description).toLowerCase();
+	for (const phrase of [
+		frag("which model a subagent should use"),
+		frag("names a provider to use"),
+		frag("character of the work for roles such as worker or reviewer"),
+		frag("mixed request needing both query tools"),
+		frag("cheap remote worker with high-thinking local reviewers"),
+	]) assert.ok(description.includes(phrase), `trigger coverage: ${phrase}`);
+	for (const excluded of [frag("not used for plain delegation when the user already named the model"), frag("task lists unrelated to subagent selection")]) assert.ok(description.includes(excluded), excluded);
+});
+
+test("every bundled path SKILL.md names resolves from the skill root", async () => {
+	const paths = bundledPaths(await readScanned("SKILL.md"));
+	assert.ok(paths.length > 0, "the router names paths to check");
+	for (const path of paths) await access(join(skillRoot, path));
+
+	// A reader can only load what the Resources table names, so every file in the folder has to appear there.
+	const named = new Set(paths);
+	for (const file of await scannedFiles()) {
+		if (file === "SKILL.md") continue;
+		assert.ok(named.has(file), `${file} missing from the Resources table`);
+	}
+});
+
+// Each numbered step is checked for the action it must cover, in order. Wrapped lines belong to the step
+// they continue, so a step is read as one statement rather than as separate physical lines.
+const STEP_TOPICS = [
+	"subagent skill",
+	"resource",
+	"orchestrate_check",
+	"term",
+	"label",
+	"decision rule",
+	"forward",
+	"ceiling",
+];
+
+function workflowSteps(text) {
+	const steps = [];
+	for (const line of text.split("\n")) {
+		if (/^\d+\. /.test(line)) steps.push(line);
+		else if (steps.length > 0 && line.trim() !== "") steps[steps.length - 1] += " " + line.trim();
+	}
+	return steps;
+}
+
+test("the workflow steps are numbered and cover each required action in order", async () => {
+	const steps = workflowSteps(await readScanned("resources/orchestrator-workflow.md"));
+	assert.equal(steps.length, STEP_TOPICS.length, `steps ${steps.length}`);
+	for (let i = 0; i < steps.length; i += 1) {
+		assert.ok(steps[i].includes(STEP_TOPICS[i]), `step ${i + 1} covers ${STEP_TOPICS[i]}`);
+	}
+	// The labeling rule belongs inside the call-building step, not as its own step.
+	assert.ok(steps[4].includes("unique label"), "step 5 states the labeling requirement");
 });
 
 test("no skill file names a command defined in this repository or a literal personal path", async () => {
