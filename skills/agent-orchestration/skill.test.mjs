@@ -164,18 +164,25 @@ test("every bundled path SKILL.md names resolves from the skill root", async () 
 	}
 });
 
-// Each numbered step is checked for the action it must cover, in order. Wrapped lines belong to the step
-// they continue, so a step is read as one statement rather than as separate physical lines.
-const STEP_TOPICS = [
-	"subagent skill",
-	"resource",
-	"orchestrate_check",
-	"term",
-	"label",
-	"decision rule",
-	"forward",
-	"ceiling",
+// The expected actions come from the acceptance criteria, not from the delivered file, so reversing two steps
+// fails instead of confirming the implementation. Each step must state its action - the verb and the object it
+// acts on - not a single word that only proves a term appears somewhere on the line. Wrapped lines belong to
+// the step they continue, so a step is read as one statement rather than as separate physical lines.
+const STEP_ACTIONS = [
+	["invoke", "subagent skill"],
+	["read", "resource file"],
+	["run", "orchestrate_check"],
+	["extract", "signal", "term"],
+	["build", "one call per tool"],
+	["read", "result"],
+	["apply", "parallel ceiling"],
+	["dispatch"],
 ];
+
+// A package named in step 1 would be written as an inline code span or a hyphenated identifier. This is the
+// package this repository's tests may import, so naming it here cannot match the scanned files.
+const PACKAGE_NAMES = [frag("pi-", "subagents")];
+const PACKAGE_SHAPE = new RegExp(frag("[a-z0-9]+(-[a-z0-9]+)+"));
 
 function workflowSteps(text) {
 	const steps = [];
@@ -186,14 +193,24 @@ function workflowSteps(text) {
 	return steps;
 }
 
-test("the workflow steps are numbered and cover each required action in order", async () => {
-	const steps = workflowSteps(await readScanned("resources/orchestrator-workflow.md"));
-	assert.equal(steps.length, STEP_TOPICS.length, `steps ${steps.length}`);
+test("the workflow steps state each required action in the order the acceptance criteria give", async () => {
+	const steps = workflowSteps(await readScanned("resources/orchestrator-workflow.md")).map(step => step.toLowerCase());
+	assert.equal(steps.length, STEP_ACTIONS.length, `steps ${steps.length}`);
 	for (let i = 0; i < steps.length; i += 1) {
-		assert.ok(steps[i].includes(STEP_TOPICS[i]), `step ${i + 1} covers ${STEP_TOPICS[i]}`);
+		for (const action of STEP_ACTIONS[i]) assert.ok(steps[i].includes(action), `step ${i + 1} states ${action}`);
 	}
-	// The labeling rule belongs inside the call-building step, not as its own step.
+	// Kept from the earlier checks: the labeling rule belongs inside the call-building step, not as its own step,
+	// and reading results applies the decision rule owned by resources/query-rules.md.
 	assert.ok(steps[4].includes("unique label"), "step 5 states the labeling requirement");
+	assert.ok(steps[5].includes("decision rule"), "step 6 applies the decision rule by reference to its owner");
+});
+
+test("workflow step 1 asks for any available subagent skill without naming a package", async () => {
+	const step = workflowSteps(await readScanned("resources/orchestrator-workflow.md"))[0].toLowerCase();
+	for (const phrase of ["invoke", "any", "available", "subagent skill"]) assert.ok(step.includes(phrase), `step 1 states ${phrase}`);
+	for (const pkg of PACKAGE_NAMES) assert.ok(!step.includes(pkg), `step 1 names no package: ${pkg}`);
+	assert.doesNotMatch(step, INLINE_CODE, "no package name written as a code span");
+	assert.doesNotMatch(step, PACKAGE_SHAPE, "no package-shaped identifier");
 });
 
 test("no skill file names a command defined in this repository or a literal personal path", async () => {

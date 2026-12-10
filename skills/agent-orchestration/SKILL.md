@@ -29,8 +29,8 @@ Read one resource per phase; do not preload.
 - Roles, tags, or available names are unknown → `orchestrate_check` first. It takes no arguments and is the
   only tool that reports what exists and which files were read.
 
-A request whose signals need both kinds of answer produces two calls. Query ids are scoped to one call, so
-correlate rows across responses by the label you gave each query, not by its positional id.
+A request whose signals need both kinds of answer produces two calls. Apply the labeling and row-correlation
+rule stated once in `resources/orchestrator-workflow.md`.
 
 ## Ambiguity and ties
 

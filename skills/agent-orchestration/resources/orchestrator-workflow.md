@@ -1,7 +1,8 @@
 # Orchestrator Workflow
 
-The order of a run. The rules themselves belong to `SKILL.md` (routing and the parallel ceiling) and to
-`resources/query-rules.md` and `resources/config-format.md`; this file does not restate them.
+The order of a run. Rules belong to their owners: routing and the parallel ceiling to `SKILL.md`, scoring to
+`resources/query-rules.md`, config shape to `resources/config-format.md`. This file owns the order itself and
+the labeling rule in step 5, and it does not restate the other rules.
 
 1. Invoke any subagent skill available to you, so you know which roles and tools you actually have. This skill
    defines neither roles nor dispatch mechanics.
@@ -16,7 +17,8 @@ The order of a run. The rules themselves belong to `SKILL.md` (routing and the p
    `worker` or `reviewer-security`, and use the same label in both tools for a mixed request. Match result
    rows back to roles by label, because positional ids are scoped to one call.
 6. Read the results and apply the decision rule in `resources/query-rules.md`.
-7. Pass each role's resolved values forward with the work it leads - provider name, model id, thinking level,
-   and any extra settings - matched to the role by its label, and say plainly when a value was not resolved.
-8. Apply the parallel ceiling stated in `SKILL.md`, run children in waves when more are needed than one row
+7. Apply the parallel ceiling stated in `SKILL.md`: run children in waves when more are needed than one row
    allows, and say where queueing happened.
+8. Dispatch through the working project's subagent tooling, passing each role's resolved values forward with
+   the work it leads - provider name, model id, thinking level, and any extra settings - matched to the role by
+   its label, and say plainly when a value was not resolved.
