@@ -10,7 +10,6 @@ import { test } from "node:test";
 import { checkConfig, checkValues, effectiveScoring, mergeDocuments, QUERY_SCORES, type LoadContext, type ParsedDocument, type SourceRoot } from "./config.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
-const PI_ROOT = "<pi-home>/.pi/agent/agent-orchestration.yaml";
 const BASENAME = "agent-orchestration.yaml";
 
 /** One parsed document as the loader hands it over, already placed at its root. */
@@ -113,6 +112,18 @@ test("scoring values are refused outside their ranges", () => {
 
 	// The documented boundaries that pass: a weight may equal 1, a threshold may not.
 	assert.deepEqual(refuse({ scoring: { threshold: 0.3, result_cap: 1, weights: { complexity: { exact: 1 } } } }), []);
+});
+
+// An award name inside a weight group is checked against the constants of that same group, so there is no second list.
+test("unknown weight award names are refused against their own group", () => {
+	assert.deepEqual(refuse({ scoring: { weights: { shared: { extra_award: 0.1 } } } }), [
+		problem(WORKSPACE, "scoring.weights.shared.extra_award", "is an unknown key (expected one of tags, name_partial)"),
+	], "the award list comes from the constants of its group");
+	// The same rule read through a second root, so the line still names the file that supplied the award.
+	const piFile = "<pi-home>/.pi/agent/agent-orchestration.yaml";
+	assert.deepEqual(refuse({ scoring: { weights: { provider: { extra_award: 0.1 } } } }, piFile), [
+		problem(piFile, "scoring.weights.provider.extra_award", "is an unknown key (expected one of provider, model, provider_model)"),
+	], "a line names the file that supplied the award, not only the field path");
 });
 
 test("scoring.weights deep-merges over the built-in constants", () => {
