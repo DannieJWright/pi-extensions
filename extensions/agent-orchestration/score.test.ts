@@ -88,8 +88,32 @@ test("an explicit model field alone awards the model weight", () => {
 	]);
 });
 
+test("an explicit model field combines with a tag term on the same row", () => {
+	// 0.3 for the model field plus 0.2 for `cheap`, which is a member of this row's own tags.
+	assert.deepEqual(scored(PLAN_FIXTURE, { model: "qwen3.8-flash-next", tags: ["cheap"] }), [
+		{ provider: "strata", model: "qwen3.8-flash-next", score: 0.5 },
+		{ provider: "github-copilot", model: "claude-sonnet-5.5", score: 0.2 },
+	]);
+});
+
 test("both fields matching the same row total the pair value, not the sum of two single-name awards", () => {
 	assert.equal(scored(PLAN_FIXTURE, { provider: "strata", model: "qwen3.8-flash-next", tags: [] })[0].score, 0.4);
+});
+
+test("the pair award plus a tag term stacks, so the row reads as the pair value plus that term", () => {
+	// 0.4 for the pair, not 0.6, plus 0.2 for `cheap`. The other row still scores on its own membership.
+	assert.deepEqual(scored(PLAN_FIXTURE, { provider: "strata", model: "qwen3.8-flash-next", tags: ["cheap"] }), [
+		{ provider: "strata", model: "qwen3.8-flash-next", score: 0.6 },
+		{ provider: "github-copilot", model: "claude-sonnet-5.5", score: 0.2 },
+	]);
+});
+
+test("a name-substring term sits alongside a tag-membership term on one row", () => {
+	// `sonnet` takes the substring award because it is in neither tag list; `remote` is a member of this row's own tags.
+	assert.deepEqual(scored(PLAN_FIXTURE, { tags: ["sonnet", "remote"] }), [
+		{ provider: "strata", model: "qwen3.8-flash-next", score: 0 },
+		{ provider: "github-copilot", model: "claude-sonnet-5.5", score: 0.3 },
+	]);
 });
 
 test("fields are matched exactly or as a substring in either direction", () => {
@@ -116,6 +140,18 @@ test("totals come from the effective scoring config, not from numbers written he
 	const raised = { weights: { shared: { tags: 0.4 } } };
 	assert.equal(scored(PLAN_FIXTURE, { tags: ["cheap", "local"] }, raised)[0].score, 0.8);
 	assert.equal(scored(PLAN_FIXTURE, { tags: ["sonnet"] }, raised)[1].score, 0.1);
+});
+
+test("a non-string tag entry is skipped on the config side and throws on the query side", () => {
+	// The two sides differ, so the recorded limitation has to name them separately. A config list still drops an entry
+	// that is not a string; a query term goes straight into normalisation, which expects a string.
+	assert.deepEqual(scored({ providers: { strata: { tags: [7, "local"], models: { "qwen3.8-flash-next": {} } } } }, { tags: ["local"] }), [
+		{ provider: "strata", model: "qwen3.8-flash-next", score: 0.2 },
+	]);
+	// An unquoted YAML-style numeric reaching the query path is not type-checked here: presence and element types belong
+	// to the tool schema, so this asserts the throw rather than claiming the engine tolerates it.
+	const numericTag = { tags: [7] } as unknown as ProviderQuerySignals;
+	assert.throws(() => scored(PLAN_FIXTURE, numericTag), TypeError);
 });
 
 test("a total above 1.0 is clamped to 1.0", () => {
