@@ -14,6 +14,22 @@ of that behaviour: consumers match these lines against their own parsing, so the
   defaults, pass-through arguments after `--`, groups with one-line doc comments, and a default
   recipe that lists all recipes. A full worked recipe sits in
   `skills/justfile-recipes/resources/example-justfile.md`.
+- The `agent-orchestration` extension. Three read-only tools resolve which provider, model id, thinking
+  level and parallel ceiling a subagent should use from a user-authored YAML config:
+  `orchestrate_providers`, `orchestrate_complexities` and `orchestrate_check`. They score query terms,
+  report ties and the nothing-passed case, and never dispatch. The config is read from three roots
+  (workspace, Pi root, agent root) and merged field by field. A named provider limits which rows can answer
+  an `orchestrate_providers` query; rows outside the matched group are left out and the result carries the
+  note `<label>: rows outside the matched provider group were left out`. Every position of the config is
+  checked against its expected type, and a refusal names the file and the dotted field path, for example
+  `<file>: providers.acme.models.m must be a mapping of tags, thinking and parallel`. A root file that exists but
+  cannot be read adds a warning naming it, so a partial merge is not silent. Human and CI reference:
+  `extensions/agent-orchestration/README.md`.
+- The `agent-orchestration` skill, which tells an agent in another project when to call these tools, how to
+  build queries and how to report results. Its resources hold the single source for scoring, config shape
+  and workflow order.
+- The recipe `just agent-orchestration` with actions `check` and `test`, and two groups in `just test`,
+  `agent-orchestration check` and `agent-orchestration test`, so the suite summary now has two more lines.
 
 ### Changed
 
@@ -58,3 +74,13 @@ reports problems for the same content.
   `just just-tools test` becomes `just just-tools`, and the same for `git-tools`, `ui-capture`, and
   `skills`. A recipe serving several actions keeps its validated action argument and its existing call
   form. Pass-through arguments after `--` reach the guarded command as before.
+
+Behaviour changes to the shared YAML parser in `lib/yaml.ts`, used by `feature-ledger` and `ui-capture`.
+Valid inputs parse as before; some input that was read quietly now fails.
+
+- **A duplicate key inside a flow collection is refused.** `{a: 1, a: 2}` used to parse with the last value
+  winning; it now fails with `duplicate key a on line N`, the same wording a block mapping already used.
+  A ledger or capture spec that contains such a collection newly fails.
+- **A scalar or flow error carries a `bad line N:` prefix.** The line number is the one-based source line, for
+  example `bad line 3: <detail>`. An error that already names its line is left as it was. A consumer that
+  matched the old unprefixed wording must match the prefixed form.
