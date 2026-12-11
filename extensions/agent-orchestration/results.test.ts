@@ -46,8 +46,8 @@ function tieNote(id: string, count: number, score: number): string {
 	return `${id}: ${count} rows share the top score ${score}, so the choice stays open for the user to resolve`;
 }
 
-function defaultChainNote(id: string, sourceLayer: string): string {
-	return `${id}: the query has no signal, so the default chain supplies this result at score 0 regardless of the threshold through ${sourceLayer}`;
+function defaultChainNote(id: string, threshold: number, sourceLayer: string): string {
+	return `${id}: the query has no signal, so the default chain supplies this result at the threshold score ${threshold} through ${sourceLayer}`;
 }
 
 /** A field no layer defines is reported as null with this note; nothing is invented for it. */
@@ -322,26 +322,35 @@ test("nothing passing leaves results empty and reports the best score seen", () 
 	});
 });
 
-// A query with no signal is exempt from the threshold, so it answers through the default chain at score 0 even when the
-// threshold is raised above it. The note says which layer supplied the answer.
-test("a providers query with no signal returns the default-chain result at score 0", () => {
+// A query with no signal is requesting the default, so it answers through the default chain and reports the effective
+// threshold as its score, which never reads as below it. Here the threshold is overridden to 0.9. The note says which layer
+// supplied the answer.
+test("a providers query with no signal returns the default-chain result at the effective threshold", () => {
 	const fixture = {
 		providers: { strata: { models: { alpha: { tags: ["cheap"] } } } },
 		defaults: { model: { provider: "strata", id: "alpha" }, thinking: "medium", parallel: 1 },
 	};
 
 	assert.deepEqual(buildProviderResponse(merged(fixture), [{ label: "worker", tags: [] }], effectiveScoring({ threshold: 0.9 })), {
-		queries: [{ id: "q1", label: "worker", tags: [], best_score: 0, tie: false, notes: [defaultChainNote("q1", "defaults")], provider: null, model: null }],
+		queries: [{ id: "q1", label: "worker", tags: [], best_score: 0.9, tie: false, notes: [defaultChainNote("q1", 0.9, "defaults")], provider: null, model: null }],
 		effective_config: { threshold: 0.9, result_cap: 3 },
 		results: [
-			{ queryId: "q1", label: "worker", provider: "strata", model: "alpha", thinking: "medium", parallel: 1, score: 0, truncated: false, source_layer: "defaults", field_layers: {} },
+			{ queryId: "q1", label: "worker", provider: "strata", model: "alpha", thinking: "medium", parallel: 1, score: 0.9, truncated: false, source_layer: "defaults", field_layers: {} },
 		],
 	});
 });
 
+// With the built-in threshold the no-signal row reports 0.3.
+test("a no-signal query reports the built-in threshold 0.3 as its score", () => {
+	const fixture = { providers: { strata: { models: { alpha: { tags: ["cheap"] } } } }, defaults: { model: { provider: "strata", id: "alpha" } } };
+	const response = buildProviderResponse(merged(fixture), [{ label: "worker", tags: [] }], effectiveScoring({}));
+	assert.equal(response.results[0].score, 0.3);
+	assert.equal(response.queries[0].best_score, 0.3);
+});
+
 // The same exemption for a complexities query, answered by defaults.complexity. Its echo carries role where a providers
 // echo carries provider and model; the matched entry name belongs to the row.
-test("a complexities query with no signal returns the default-chain result at score 0", () => {
+test("a complexities query with no signal returns the default-chain result at the effective threshold", () => {
 	const fixture = {
 		providers: { strata: { models: { alpha: { tags: ["cheap"], thinking: "low", parallel: 2 } } } },
 		defaults: { complexity: "low" },
@@ -349,10 +358,10 @@ test("a complexities query with no signal returns the default-chain result at sc
 	};
 
 	assert.deepEqual(buildComplexityResponse(merged(fixture), [{ label: "worker", role: "worker", tags: [] }], effectiveScoring({ threshold: 0.9 })), {
-		queries: [{ id: "q1", label: "worker", tags: [], best_score: 0, tie: false, notes: [defaultChainNote("q1", "complexities.low.agents.worker")], role: "worker" }],
+		queries: [{ id: "q1", label: "worker", tags: [], best_score: 0.9, tie: false, notes: [defaultChainNote("q1", 0.9, "complexities.low.agents.worker")], role: "worker" }],
 		effective_config: { threshold: 0.9, result_cap: 3 },
 		results: [
-			{ queryId: "q1", label: "worker", role: "worker", complexity: "low", provider: "strata", model: "alpha", thinking: "medium", parallel: 5, score: 0, truncated: false, source_layer: "complexities.low.agents.worker", field_layers: {} },
+			{ queryId: "q1", label: "worker", role: "worker", complexity: "low", provider: "strata", model: "alpha", thinking: "medium", parallel: 5, score: 0.9, truncated: false, source_layer: "complexities.low.agents.worker", field_layers: {} },
 		],
 	});
 });

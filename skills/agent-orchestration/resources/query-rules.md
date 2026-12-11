@@ -55,7 +55,7 @@ Name fields normally add score and never remove a row. The one exception is the 
 
 Rows below the threshold are dropped, and the comparison is inclusive (`>=`). The cap limits how many rows a single query returns, ordered by score; a row reports when it was cut off. When two or more candidates share the top score, report them together with a tie note so the user resolves the choice — do not break a tie silently. Surfacing ties keeps the weights debuggable.
 
-When no row passes, results are empty for that query and the response still reports the best score observed plus a note saying why nothing passed. Report unresolved values as null with an unresolved note rather than inventing a value: if nothing in the layers defines a field, the agent uses Pi's own default. A query with no signals at all keeps the default-chain result regardless of the threshold, reported with a zero score, because otherwise "nothing specified" would return nothing.
+When no row passes, results are empty for that query and the response still reports the best score observed plus a note saying why nothing passed. Report unresolved values as null with an unresolved note rather than inventing a value: if nothing in the layers defines a field, the agent uses Pi's own default. A query with no signals at all keeps the default-chain result, because otherwise "nothing specified" would return nothing. The agent is explicitly requesting the default, so the row reports the effective threshold (0.3 built in, or the configured `threshold`) as its score and `best_score`, never 0, so it does not read as below the threshold.
 
 ## What to do with the results
 

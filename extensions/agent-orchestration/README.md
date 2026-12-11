@@ -92,7 +92,7 @@ terms the model entry does not carry.
 
 Input: `{ queries: [{ label, role, complexity?, tags?, thinking?, parallel? }] }`. `label` and `role` are
 required. Use it when the user describes the character of the work, or specifies nothing at all — a query with
-no signal answers through the default chain regardless of the threshold.
+no signal answers through the default chain and reports the effective threshold as its score.
 
 The response has the same three parts. Rows add `role` (echoed from the query) and `complexity` (the matched
 entry). `role` is the subagent role name the caller will launch a child as; it never scores. It selects which

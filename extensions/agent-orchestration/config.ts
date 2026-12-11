@@ -1011,7 +1011,7 @@ function reportEffectiveConfig(scoring: EffectiveScoring): EffectiveConfigReport
 	return { threshold: scoring.threshold, result_cap: scoring.result_cap };
 }
 
-/** A query has no signal when its tags array is empty and no name field was given — the case exempt from the threshold, so it is decided before any candidate is scored. Terms dropped by normalisation do not make an empty array empty, so such a query still goes through scoring and reports best_score 0 with a nothing-passed note. */
+/** A query has no signal when its tags array is empty and no name field was given — the case that explicitly requests the default, so it is decided before any candidate is scored and reports the effective threshold as its score. Terms dropped by normalisation do not make an empty array empty, so such a query still goes through scoring and reports best_score 0 with a nothing-passed note. */
 function hasNoSignals(tags: readonly string[], namedFields: readonly (string | null | undefined)[]): boolean {
 	return tags.length === 0 && namedFields.every((field) => field === undefined || field === "");
 }
@@ -1067,9 +1067,9 @@ function tieNote(id: string, count: number, score: number): string {
 	return `${id}: ${count} rows share the top score ${score}, so the choice stays open for the user to resolve`;
 }
 
-function defaultChainNote(id: string, sourceLayer: string): string {
+function defaultChainNote(id: string, threshold: number, sourceLayer: string): string {
 	const through = sourceLayer === "" ? "" : ` through ${sourceLayer}`;
-	return `${id}: the query has no signal, so the default chain supplies this result at score 0 regardless of the threshold${through}`;
+	return `${id}: the query has no signal, so the default chain supplies this result at the threshold score ${threshold}${through}`;
 }
 
 /** The config path naming a candidate, spelled the way every other reported path here is spelled, so a note can name the closest candidate rather than only its score. */
@@ -1131,9 +1131,11 @@ function buildResponse<Q extends { label: string; tags: readonly string[] }, C e
 		if (rules.hasNoSignals(query)) {
 			// No signal means nothing to score, so the default chain answers instead of the threshold. An empty candidates list is exactly what resolveProviderRow and resolveComplexityRow read as "nothing matched".
 			const resolved = rules.resolve(query, []);
-			echo.notes.push(defaultChainNote(id, resolved.source_layer));
+			// The agent explicitly requested the default, so the row reports the effective threshold as its score and never reads as below it.
+			echo.best_score = scoring.threshold;
+			echo.notes.push(defaultChainNote(id, scoring.threshold, resolved.source_layer));
 			echo.notes.push(...resolved.notes);
-			response.results.push(rules.report(query, id, resolved, 0, false, false));
+			response.results.push(rules.report(query, id, resolved, scoring.threshold, false, false));
 			return;
 		}
 		const { candidates } = rules.prepare(query, id, echo);

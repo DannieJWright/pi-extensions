@@ -33,6 +33,13 @@ of that behaviour: consumers match these lines against their own parsing, so the
 
 ### Changed
 
+- **A no-signal `agent-orchestration` query reports the effective threshold as its score.** A query with
+  no tags and no name answers through the default chain; the agent is explicitly requesting the default,
+  so its row `score` and the query's `best_score` equal the effective `threshold` (0.3 built in, or the
+  configured value) instead of 0, and never read as below it. The note now reads
+  `q1: the query has no signal, so the default chain supplies this result at the threshold score 0.3 through defaults`
+  (before: `... at score 0 regardless of the threshold ...`). Scored rows are unchanged: the threshold stays absolute.
+
 - **The shared YAML parser keeps the line number for a quoted value that reads like a line reference.**
   A parse error is reported as `bad line N: <detail>`; only a duplicate key inside a flow map, which
   already names its line, is passed through as it was. Before, any inner message containing `line <digits>`
