@@ -123,12 +123,16 @@ function readFoldedBlock(entries: Entry[], rawLines: string[], entryIndex: numbe
 
 // Every parse failure names the line it happened on, so a caller can report the file and its position.
 // Value checks report field paths instead, so this is the only place a line number comes from.
+// An error that already names its line is a LocatedError and passes through; any other error gets the line added here.
+class LocatedError extends Error {}
+
 function valueOnLine(text: string, lineNo: number): Value {
 	try {
 		return scalar(text, lineNo);
 	} catch (error) {
+		if (error instanceof LocatedError) throw error;
 		const detail = error instanceof Error ? error.message : String(error);
-		throw new Error(/line \d+/.test(detail) ? detail : `bad line ${lineNo + 1}: ${detail}`);
+		throw new Error(`bad line ${lineNo + 1}: ${detail}`);
 	}
 }
 
@@ -186,7 +190,7 @@ function scalar(text: string, lineNo: number): Value {
 			if (pieces.length < 2) throw new Error(`bad flow map entry: ${part}`);
 			const flowKey = String(scalar(pieces.shift()!, lineNo));
 			if (flowKey === "__proto__") throw new Error("forbidden key: __proto__");
-			if (Object.hasOwn(map, flowKey)) throw new Error(`duplicate key ${flowKey} on line ${lineNo + 1}`);
+			if (Object.hasOwn(map, flowKey)) throw new LocatedError(`duplicate key ${flowKey} on line ${lineNo + 1}`);
 			map[flowKey] = scalar(pieces.join(":"), lineNo);
 		}
 		return map;

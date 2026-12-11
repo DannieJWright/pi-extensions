@@ -33,6 +33,13 @@ of that behaviour: consumers match these lines against their own parsing, so the
 
 ### Changed
 
+- **The shared YAML parser keeps the line number for a quoted value that reads like a line reference.**
+  A parse error is reported as `bad line N: <detail>`; only a duplicate key inside a flow map, which
+  already names its line, is passed through as it was. Before, any inner message containing `line <digits>`
+  skipped the prefix, so `second: {"see line 3"}` was reported as `bad flow map entry: "see line 3"` with no
+  line. It now reads `bad line 2: bad flow map entry: "see line 3"`. This applies to `feature-ledger`,
+  `agent-orchestration` and `ui-capture`.
+
 Behaviour changes to the feature-ledger validation gate. One shared gate serves every action and runs
 before any work, reads included, so a file with problems is refused by every tool and by the CLI. A
 consuming project's existing ledger can newly fail here: a file accepted before these rules landed now

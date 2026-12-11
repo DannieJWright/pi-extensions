@@ -137,6 +137,11 @@ test("rejects duplicate keys and unconsumed nested content instead of discarding
 	assert.throws(() => parseYaml("review: true\n  ignored: value\n"), /bad line 2/);
 });
 
+test("a quoted value that reads like a line reference keeps its own line number", () => {
+	assert.throws(() => parseYaml('first: 1\nsecond: {"see line 3"}\n'), /^Error: bad line 2: bad flow map entry: "see line 3"$/);
+	assert.throws(() => parseYaml("first: {id: 1, id: 2}\n"), /^Error: duplicate key id on line 1$/);
+});
+
 test("empty flow arrays and empty flow maps parse and round-trip", () => {
 	const doc = parseYaml(`
 conditions: []
