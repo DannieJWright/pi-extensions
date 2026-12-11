@@ -214,33 +214,51 @@ test("a tie inside the group is reported as a tie", () => {
 	assert.deepEqual(response.results.map((row) => [row.provider, row.tie]), [["strata", true], ["strata-remote", true]]);
 });
 
-test("when nothing in the group passes, the member with the highest row score answers through its defaults", () => {
+// The threshold is absolute: nothing in the group passing gives the nothing-passed state, never a row answered through defaults.
+test("when nothing in the group passes, no row is returned even though the group has defaults", () => {
 	const fixture = {
 		providers: {
 			strata: { models: { x: { tags: ["slow"] } }, defaults: { model: "d-strata", thinking: "low", parallel: 1 } },
-			"strata-remote": { models: { y: { tags: ["fast"], } }, defaults: { model: "d-remote", thinking: "high", parallel: 2 } },
+			"strata-remote": { models: { y: { tags: ["fast"] } }, defaults: { model: "d-remote", thinking: "high", parallel: 2 } },
 			other: { models: { z: { tags: ["cheap", "local"] } } },
 		},
 	};
-	// Threshold raised so the 0.1/0.3 rows inside the group fail while `other` is outside the group.
 	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["fast"] }], effectiveScoring({ threshold: 0.9 }));
-	assert.deepEqual(response.results.map((row) => [row.provider, row.model, row.thinking, row.parallel, row.source_layer]), [["strata-remote", "d-remote", "high", 2, "providers.strata-remote.defaults"]]);
+	assert.deepEqual(response.results, []);
 	assert.equal(response.queries[0].best_score, 0.5);
+	assert.ok(response.queries[0].notes.includes(nothingPassedNote("q1", 0.9, 0.5, "providers.strata-remote.models.y")));
 });
 
 // Case 2: no defaults block used to throw a TypeError.
-test("a named provider with no defaults block reports a not-found note instead of throwing", () => {
+test("a named provider with no defaults block and nothing passing gives the nothing-passed state without throwing", () => {
 	const fixture = { providers: { strata: { models: { "s-one": { tags: ["fast"] } } }, "github-copilot": { models: { "c-fast": { tags: ["cheap", "local"] } } } } };
 	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["cheap", "local"] }], effectiveScoring({ threshold: 0.9 }));
 	assert.deepEqual(response.results, []);
-	assert.ok(response.queries[0].notes.some((note) => note.includes("identity not found") && note.includes("providers.strata.defaults")));
+	assert.ok(response.queries[0].notes.some((note) => note.includes("nothing passed")));
 });
 
-test("a defaults.model that points outside the group gives the not-found state", () => {
+test("a defaults.model that points outside the group is never returned when nothing passes", () => {
 	const fixture = { providers: { strata: { models: { x: { tags: ["slow"] } }, defaults: { model: { provider: "github-copilot", id: "c-fast" } } }, "github-copilot": { models: { "c-fast": { tags: ["cheap"] } } } } };
 	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["cheap"] }], effectiveScoring({ threshold: 0.9 }));
 	assert.deepEqual(response.results, []);
-	assert.ok(response.queries[0].notes.some((note) => note.includes("identity not found") && note.includes("providers.strata.defaults") && note.includes("outside the matched provider group")));
+	assert.ok(response.queries[0].notes.some((note) => note.includes("nothing passed")));
+});
+
+test("no returned row ever scores below the threshold", () => {
+	const fixture = {
+		providers: {
+			strata: { models: { x: { tags: ["slow"] }, w: { tags: ["fast"] } }, defaults: { model: "x" } },
+			"strata-remote": { models: { y: { tags: ["fast", "local"] } }, defaults: { model: "y" } },
+			other: { models: { z: { tags: ["cheap"] } } },
+		},
+		defaults: { model: { provider: "other", id: "z" } },
+	};
+	for (const threshold of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+		for (const query of [{ label: "g", provider: "strata", tags: ["fast"] }, { label: "n", provider: "strata", tags: ["cheap"] }, { label: "a", tags: ["fast", "local"] }, { label: "m", model: "y", tags: ["fast"] }]) {
+			const response = buildProviderResponse(merged(fixture), [query], effectiveScoring({ threshold }));
+			for (const row of response.results) assert.ok(row.score >= threshold, `${query.label} at ${threshold} returned ${row.score}`);
+		}
+	}
 });
 
 test("a provider with defaults but no models is not a group member", () => {

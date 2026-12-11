@@ -20,7 +20,7 @@ of that behaviour: consumers match these lines against their own parsing, so the
   report ties and the nothing-passed case, and never dispatch. The config is read from three roots
   (workspace, Pi root, agent root) and merged field by field. A named provider limits which rows can answer
   an `orchestrate_providers` query; rows outside the matched group are left out and the result carries the
-  note `<label>: rows outside the matched provider group were left out`. Every position of the config is
+  note `<label>: rows outside the matched provider group were left out`. The threshold is absolute: when nothing in the matched group passes, the query returns no row and the nothing-passed note, and the group's defaults do not answer. Every position of the config is
   checked against its expected type, and a refusal names the file and the dotted field path, for example
   `<file>: providers.acme.models.m must be a mapping of tags, thinking and parallel`. A root file that exists but
   cannot be read adds a warning naming it, so a partial merge is not silent. Human and CI reference:

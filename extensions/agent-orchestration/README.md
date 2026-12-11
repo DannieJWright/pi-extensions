@@ -39,7 +39,7 @@ threshold, cap, tie reporting, and the nothing-passed case live once in
 [Query rules](../../skills/agent-orchestration/resources/query-rules.md). Those two files are the single
 source rather than a copy because a test asserts that the numbers written there equal the constants exported
 by `config.ts`. Read them before calling a query tool or authoring a config. A provider named in an
-`orchestrate_providers` query limits which rows can answer; that rule is in
+`orchestrate_providers` query limits which rows can answer. The threshold is absolute: a row below it is never returned, and a named group where nothing passes gives the nothing-passed state, not its defaults. The filter rule is in
 [Provider filter](../../skills/agent-orchestration/resources/query-rules.md#a-named-provider-filters-the-providers-tool).
 
 ## Config roots

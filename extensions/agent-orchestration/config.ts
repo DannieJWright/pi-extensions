@@ -537,7 +537,7 @@ export function effectiveScoring(scoring: Record<string, unknown>): EffectiveSco
 // Scoring for the providers tool. The scored unit is one model row: a provider plus one of its model ids. Neither the
 // threshold nor the cap is applied here — `selectPassing` owns those — so every model row walked from the config comes back
 // with whatever score it earned, including a score below the threshold. Explicit name fields add score only; they never
-// filter rows out, so a row under another provider stays a candidate.
+// filter rows here. The providers tool narrows these rows to the named provider group afterwards, in `buildProviderResponse`.
 
 /** A providers query's signals: the optional explicit name fields and the tag terms. Presence and type belong to the tool schema; this reads what is present. The two override fields are layer 1 of the fill order, not scored signals, so only resolution reads them. */
 export interface ProviderQuerySignals {
@@ -1110,39 +1110,12 @@ function providerGroup(merged: MergedConfig, providerField: string): string[] {
 	});
 }
 
-/** Rule 7 and 8: when no row in the group passes, the group member whose best row scored highest answers through its default chain. Members sharing that top score are all answered and reported as a tie. A default whose model names a provider outside the group, or a member without a usable `defaults.model`, gives a not-found note and no row; nothing throws. */
-function answerThroughGroupDefaults(merged: MergedConfig, query: ProviderQueryInput, id: string, group: readonly string[], rows: readonly ScoredModelRow[], response: ToolResponse, echo: QueryEchoEntry): void {
-	const memberScore = new Map<string, number>();
-	for (const row of rows) memberScore.set(row.provider, Math.max(memberScore.get(row.provider) ?? 0, row.score));
-	let top = -1;
-	for (const score of memberScore.values()) if (score > top) top = score;
-	const members = group.filter((key) => memberScore.get(key) === top);
-	if (members.length === 0) return;
-	const tied = members.length > 1;
-	if (tied) {
-		echo.tie = true;
-		echo.notes.push(tieNote(id, members.length, top));
-	}
-	for (const member of members) {
-		const resolved = resolveProviderRow(merged, { ...query, provider: member, model: undefined }, []);
-		const defaultsPath = `providers.${member}.${DEFAULTS_SEGMENT}`;
-		echo.notes.push(...resolved.notes);
-		if (resolved.provider === null) continue;
-		if (!group.some((key) => comparable(key) === comparable(resolved.provider ?? ""))) {
-			echo.notes.push(`${id}: identity not found: ${defaultsPath}.${MODEL_FIELD} names provider ${resolved.provider}, which is outside the matched provider group`);
-			continue;
-		}
-		echo.notes.push(`${id}: nothing in the matched provider group passed, so ${defaultsPath} answers at score ${top}`);
-		response.results.push(reportedRow(id, query.label, resolved, top, false, tied));
-	}
-}
-
 /** What one tool contributes to buildResponse: how its query is echoed, what counts as a signal, which candidates are scored, and how a candidate is resolved and reported. Provider-group filtering is not here; the providers tool supplies it through `prepare`. */
 interface ResponseRules<Q extends { label: string; tags: readonly string[] }, C extends { score: number }> {
 	echo(query: Q, id: string): QueryEchoEntry;
 	hasNoSignals(query: Q): boolean;
-	/** The candidates this query is scored over, plus an optional step that answers when none of them passed. Notes about candidates left out are pushed on the echo here. */
-	prepare(query: Q, id: string, echo: QueryEchoEntry): { candidates: readonly C[]; onNothingPassed?: (response: ToolResponse) => void };
+	/** The candidates this query is scored over. Notes about candidates left out are pushed on the echo here. */
+	prepare(query: Q, id: string, echo: QueryEchoEntry): { candidates: readonly C[] };
 	resolve(query: Q, candidates: readonly C[]): ResolvedRow;
 	report(query: Q, id: string, resolved: ResolvedRow, score: number, truncated: boolean, tied: boolean): ResultRow;
 	closestPath(candidate: C): string;
@@ -1163,14 +1136,13 @@ function buildResponse<Q extends { label: string; tags: readonly string[] }, C e
 			response.results.push(rules.report(query, id, resolved, 0, false, false));
 			return;
 		}
-		const { candidates, onNothingPassed } = rules.prepare(query, id, echo);
+		const { candidates } = rules.prepare(query, id, echo);
 		const selection = selectPassing(candidates, scoring);
 		echo.best_score = selection.best_score;
 		echo.tie = selection.tie;
 		if (selection.emitted.length === 0) {
 			const closestPath = selection.closest === undefined ? "" : rules.closestPath(selection.closest);
 			echo.notes.push(nothingPassedNote(id, scoring.threshold, selection.best_score, closestPath));
-			onNothingPassed?.(response);
 			return;
 		}
 		if (selection.tie) echo.notes.push(tieNote(id, selection.tied_count, selection.top_score));
@@ -1184,7 +1156,7 @@ function buildResponse<Q extends { label: string; tags: readonly string[] }, C e
 	return response;
 }
 
-/** Builds one providers call's response. A query naming a provider is scored over that provider group only; rows outside it are left out with a note, and a group where nothing passed is answered through the group's default chain. */
+/** Builds one providers call's response. A query naming a provider is scored over that provider group only; rows outside it are left out with a note, and a group where nothing passed gives the nothing-passed state, because the threshold is absolute. */
 export function buildProviderResponse(merged: MergedConfig, queries: readonly ProviderQueryInput[], scoring: EffectiveScoring): ToolResponse {
 	return buildResponse(queries, scoring, {
 		echo: (query, id) => ({ id, label: query.label, tags: [...query.tags], best_score: 0, tie: false, notes: [], provider: query.provider ?? null, model: query.model ?? null }),
@@ -1194,7 +1166,7 @@ export function buildProviderResponse(merged: MergedConfig, queries: readonly Pr
 			const group = query.provider ? providerGroup(merged, query.provider) : undefined;
 			const rows = group === undefined ? allRows : allRows.filter((row) => group.includes(row.provider));
 			if (rows.length < allRows.length) echo.notes.push(outsideGroupNote(id));
-			return { candidates: rows, onNothingPassed: group === undefined ? undefined : (response) => answerThroughGroupDefaults(merged, query, id, group, rows, response, echo) };
+			return { candidates: rows };
 		},
 		resolve: (query, candidates) => resolveProviderRow(merged, query, candidates),
 		report: (query, id, resolved, score, truncated, tied) => reportedRow(id, query.label, resolved, score, truncated, tied),
