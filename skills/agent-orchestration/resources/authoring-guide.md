@@ -14,7 +14,9 @@ Work through the stages in order unless the user asks for one stage. Stop when t
 
 ## Instructions
 
-A preview of the process. Each line is one stage; follow the link to work through it.
+A preview of the process. Each line is one stage; follow the link to work through it. 
+
+Note: Show the stage summary to the user at the start of the process so they have an idea of how it will work. Make the links absolute file paths to this file so the user can click them in the agent harness and navigate to this file. Offer to start at stage 1 for setup, or stage 5 for an explanation of how resolution works; alternatively the user can request to start at other stages if you are editing an existing config file.
 
 1. [Stage 1: Where the config goes](#stage-1-where-the-config-goes) — agree on which root the config belongs to, and check whether a config already exists there to edit instead of starting fresh.
 2. [Stage 2: Providers and models](#stage-2-providers-and-models) — find what the harness actually offers, then narrow down with the user provider by provider.
@@ -29,8 +31,11 @@ Ask the user where the config should live before writing anything. The roots and
 the Roots section of `resources/config-format.md`; do not restate them here, point the user at that section and pick a
 root together.
 
-Check first whether a config file already exists at any acceptable location. An existing file can be read as
-reference, edited in place, or overridden by a higher-priority workspace file — ask the user which they want.
+Check first whether a config file already exists at any acceptable location. To see which config files
+the current configuration actually contains, call `orchestrate_check` — it takes no arguments and reports the
+sources and their status without reading them; use its output (and the absent/present status) to pick a root.
+An existing file can be read as reference, edited in place, or overridden by a higher-priority workspace file —
+ask the user which they want.
 If `PI_AGENT_ORCHESTRATION_PATH` names a file, that single file is the whole config, so confirm the variable
 before choosing a root.
 
