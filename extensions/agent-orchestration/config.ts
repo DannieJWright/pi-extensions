@@ -783,13 +783,11 @@ export function resolveProviderRow(merged: MergedConfig, signals: ProviderQueryS
 	let identity: ResolvedIdentity | null = null;
 	let note = "";
 
-	// Explicit names add score and do not filter, so several passing candidates can belong to different entries and each row
-	// must name its own match. A candidate therefore supplies identity before any name-based lookup below, which stays as the
-	// fallback for a row nothing was scored on. A complete candidate needs no restriction; a provider name still decides which
-	// candidates count when the model half has to come from the query rather than from the row itself.
+	// A candidate supplies identity before any name-based lookup below, which stays as the fallback for a row nothing was
+	// scored on. The providers response builder has already restricted candidates to the group of the named provider, so the
+	// pair a row reports is always the pair of the entry it scored on; nothing here filters again.
 	if ((signals.provider || signals.model) && candidates.length > 0) {
-		const pool = providerKey !== undefined && !signals.model ? candidates.filter((row) => comparable(row.provider) === comparable(providerKey)) : candidates;
-		const chosen = bestCandidate(pool);
+		const chosen = bestCandidate(candidates);
 		if (chosen !== undefined) identity = candidateIdentity(chosen);
 	}
 
@@ -800,7 +798,7 @@ export function resolveProviderRow(merged: MergedConfig, signals: ProviderQueryS
 			else identity = { provider: providerKey, model: modelKey, source_layer: `providers.${providerKey}.${MODELS_SEGMENT}.${modelKey}` };
 		} else if (providerKey !== undefined) {
 			const path = `providers.${providerKey}.${DEFAULTS_SEGMENT}`;
-			identity = identityFromModelObject(entryIn(entryIn(providersBlock, providerKey), DEFAULTS_SEGMENT), path);
+			identity = identityFromModelObject(entryIn(entryIn(providersBlock, providerKey), DEFAULTS_SEGMENT) ?? {}, path);
 			if (identity === null) note = `identity not found: ${path} has no model rows to score and no ${MODEL_FIELD}`;
 		} else if (signals.model) {
 			for (const key of Object.keys(providersBlock ?? {})) {
@@ -1035,6 +1033,48 @@ function reportedRow(queryId: string, label: string, resolved: ResolvedRow, scor
 	return row;
 }
 
+/** The note written when rows outside the matched provider group were left out of a providers query. */
+function outsideGroupNote(id: string): string {
+	return `${id}: rows outside the matched provider group were left out`;
+}
+
+/** The provider keys a `provider` field names: every key that matches through nameMatches and has at least one model. A provider without models has no scored unit, so it is never a member and never answers. This is the only place the group is built; the complexities tool has no counterpart because its selection stays on scoring. */
+function providerGroup(merged: MergedConfig, providerField: string): string[] {
+	const wanted = comparable(providerField);
+	const providersBlock = entryIn(merged.values, "providers") ?? {};
+	return Object.keys(providersBlock).filter((key) => {
+		const models = entryIn(entryIn(providersBlock, key), MODELS_SEGMENT);
+		return models !== undefined && Object.keys(models).length > 0 && nameMatches(wanted, comparable(key));
+	});
+}
+
+/** Rule 7 and 8: when no row in the group passes, the group member whose best row scored highest answers through its default chain. Members sharing that top score are all answered and reported as a tie. A default whose model names a provider outside the group, or a member without a usable `defaults.model`, gives a not-found note and no row; nothing throws. */
+function answerThroughGroupDefaults(merged: MergedConfig, query: ProviderQueryInput, id: string, group: readonly string[], rows: readonly ScoredModelRow[], response: ToolResponse, echo: QueryEchoEntry): void {
+	const memberScore = new Map<string, number>();
+	for (const row of rows) memberScore.set(row.provider, Math.max(memberScore.get(row.provider) ?? 0, row.score));
+	let top = -1;
+	for (const score of memberScore.values()) if (score > top) top = score;
+	const members = group.filter((key) => memberScore.get(key) === top);
+	if (members.length === 0) return;
+	const tied = members.length > 1;
+	if (tied) {
+		echo.tie = true;
+		echo.notes.push(tieNote(id, members.length, top));
+	}
+	for (const member of members) {
+		const resolved = resolveProviderRow(merged, { ...query, provider: member, model: undefined }, []);
+		const defaultsPath = `providers.${member}.${DEFAULTS_SEGMENT}`;
+		echo.notes.push(...resolved.notes);
+		if (resolved.provider === null) continue;
+		if (!group.some((key) => comparable(key) === comparable(resolved.provider ?? ""))) {
+			echo.notes.push(`${id}: identity not found: ${defaultsPath}.${MODEL_FIELD} names provider ${resolved.provider}, which is outside the matched provider group`);
+			continue;
+		}
+		echo.notes.push(`${id}: nothing in the matched provider group passed, so ${defaultsPath} answers at score ${top}`);
+		response.results.push(reportedRow(id, query.label, resolved, top, false, tied));
+	}
+}
+
 /** Builds one providers call's response. Labels are assumed already checked by checkQueryLabels, which refuses the whole call before anything is scored. Each query is echoed with its positional id in request order, then answered by its rows in reported order. Status notes come first on the entry, then each row's notes in emitted order. */
 export function buildProviderResponse(merged: MergedConfig, queries: readonly ProviderQueryInput[], scoring: EffectiveScoring): ToolResponse {
 	const response: ToolResponse = { queries: [], effective_config: reportEffectiveConfig(scoring), results: [] };
@@ -1050,12 +1090,17 @@ export function buildProviderResponse(merged: MergedConfig, queries: readonly Pr
 			response.results.push(reportedRow(id, query.label, resolved, 0, false, false));
 			return;
 		}
-		const selection = selectPassing(scoreProviderRows(merged, query, scoring), scoring);
+		const allRows = scoreProviderRows(merged, query, scoring);
+		const group = query.provider ? providerGroup(merged, query.provider) : undefined;
+		const rows = group === undefined ? allRows : allRows.filter((row) => group.includes(row.provider));
+		const selection = selectPassing(rows, scoring);
 		echo.best_score = selection.best_score;
 		echo.tie = selection.tie;
+		if (rows.length < allRows.length) echo.notes.push(outsideGroupNote(id));
 		if (selection.emitted.length === 0) {
 			const closestPath = selection.closest === undefined ? "" : candidateIdentity(selection.closest).source_layer;
 			echo.notes.push(nothingPassedNote(id, scoring.threshold, selection.best_score, closestPath));
+			if (group !== undefined) answerThroughGroupDefaults(merged, query, id, group, rows, response, echo);
 			return;
 		}
 		if (selection.tie) echo.notes.push(tieNote(id, selection.tied_count, selection.top_score));

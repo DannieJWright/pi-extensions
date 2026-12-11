@@ -74,7 +74,7 @@ test("queries are echoed in request order with positional ids and labels unchang
 	assert.deepEqual(buildProviderResponse(merged(fixture), queries, effectiveScoring({})), {
 		queries: [
 			{ id: "q1", label: "worker", tags: ["cheap", "local"], best_score: 0.4, tie: false, notes: [], provider: null, model: null },
-			{ id: "q2", label: "reviewer-security", tags: ["remote", "low"], best_score: 0.7, tie: false, notes: [], provider: "github-copilot", model: null },
+			{ id: "q2", label: "reviewer-security", tags: ["remote", "low"], best_score: 0.7, tie: false, notes: [outsideGroupNote("q2")], provider: "github-copilot", model: null },
 		],
 		effective_config: { threshold: 0.3, result_cap: 3 },
 		results: [
@@ -152,10 +152,10 @@ test("a tie is still reported when the cap shows only one of the tied rows", () 
 	assert.equal(response.results[0].tie, true);
 });
 
-// Names add score and they do not filter, so a query naming provider and model can still answer with rows belonging to
-// other entries. Each of those rows names the entry it scored on, otherwise several passing rows read as one match.
-// The second candidate reaches the threshold on tags alone, so its own row carries its own names and path.
-test("each row names the candidate it matched rather than the entry the query named", () => {
+// A named provider filters the providers tool: rows under another provider are dropped before best_score, ties and the cap
+// are computed, so the row keeps the pair of the entry it scored on and nothing from outside the matched group answers.
+// The github-copilot row would score 0.4 on tags alone; it is left out and the query says so.
+test("a row under another provider is dropped when a provider is named", () => {
 	const fixture = {
 		providers: {
 			strata: { models: { alpha: { tags: ["cheap", "local"], thinking: "low", parallel: 2 } } },
@@ -164,13 +164,99 @@ test("each row names the candidate it matched rather than the entry the query na
 	};
 
 	assert.deepEqual(buildProviderResponse(merged(fixture), [{ label: "worker", provider: "strata", model: "alpha", tags: ["cheap", "local"] }], effectiveScoring({})), {
-		queries: [{ id: "q1", label: "worker", provider: "strata", model: "alpha", tags: ["cheap", "local"], best_score: 0.8, tie: false, notes: [] }],
+		queries: [{ id: "q1", label: "worker", provider: "strata", model: "alpha", tags: ["cheap", "local"], best_score: 0.8, tie: false, notes: [outsideGroupNote("q1")] }],
 		effective_config: { threshold: 0.3, result_cap: 3 },
-		results: [
-			{ queryId: "q1", label: "worker", provider: "strata", model: "alpha", thinking: "low", parallel: 2, score: 0.8, truncated: false, source_layer: "providers.strata.models.alpha", field_layers: {} },
-			{ queryId: "q1", label: "worker", provider: "github-copilot", model: "beta", thinking: "high", parallel: -1, score: 0.4, truncated: false, source_layer: "providers.github-copilot.models.beta", field_layers: {} },
-		],
+		results: [{ queryId: "q1", label: "worker", provider: "strata", model: "alpha", thinking: "low", parallel: 2, score: 0.8, truncated: false, source_layer: "providers.strata.models.alpha", field_layers: {} }],
 	});
+});
+
+/** The note written when rows outside the matched provider group were left out of a providers query. */
+function outsideGroupNote(id: string): string {
+	return `${id}: rows outside the matched provider group were left out`;
+}
+
+// Case 1 of the review: the answer used to come from a row that belongs to another provider.
+const CASE_CONFIG = {
+	providers: {
+		strata: { models: { "s-one": { tags: ["fast"] } }, defaults: { model: "s-default" } },
+		"strata-remote": { models: { "r-one": { tags: ["cheap"] } } },
+		"github-copilot": { models: { "c-fast": { tags: ["cheap", "local"] } } },
+	},
+};
+
+test("a cross-provider row never answers a query that names a provider", () => {
+	const response = buildProviderResponse(merged(CASE_CONFIG), [{ label: "w", provider: "strata", tags: ["cheap", "local"] }], effectiveScoring({}));
+	for (const row of response.results) assert.notEqual(row.provider, "github-copilot");
+	for (const row of response.results) assert.notEqual(row.source_layer, "providers.strata.defaults");
+});
+
+// Case 3: strata and strata-remote both match by contains, the best row in the group wins and keeps its own pair.
+test("every provider the name matches by contains forms one group and the best row keeps its own pair", () => {
+	const response = buildProviderResponse(merged(CASE_CONFIG), [{ label: "w", provider: "strata", tags: ["cheap"] }], effectiveScoring({}));
+	assert.equal(response.queries[0].best_score, 0.5);
+	assert.deepEqual(response.results.map((row) => [row.provider, row.model, row.score, row.source_layer]), [
+		["strata-remote", "r-one", 0.5, "providers.strata-remote.models.r-one"],
+		["strata", "s-one", 0.3, "providers.strata.models.s-one"],
+	]);
+	assert.ok(response.queries[0].notes.includes(outsideGroupNote("q1")));
+});
+
+test("contains matching applies to a short provider key as written", () => {
+	const fixture = { providers: { a: { models: { m1: { tags: ["cheap"] } } }, "github-copilot": { models: { m2: { tags: ["cheap"] } } }, zeta: { models: { m3: { tags: ["cheap"] } } } } };
+	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "a", tags: ["cheap"] }], effectiveScoring({}));
+	// `a` is contained in zeta as well as equal to a, so both join the group; github-copilot does not contain it.
+	assert.deepEqual(response.results.map((row) => row.provider).sort(), ["a", "zeta"]);
+});
+
+test("a tie inside the group is reported as a tie", () => {
+	const fixture = { providers: { strata: { models: { x: { tags: ["cheap"] } } }, "strata-remote": { models: { y: { tags: ["cheap"] } } }, other: { models: { z: { tags: ["cheap"] } } } } };
+	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["cheap"] }], effectiveScoring({}));
+	assert.equal(response.queries[0].tie, true);
+	assert.deepEqual(response.results.map((row) => [row.provider, row.tie]), [["strata", true], ["strata-remote", true]]);
+});
+
+test("when nothing in the group passes, the member with the highest row score answers through its defaults", () => {
+	const fixture = {
+		providers: {
+			strata: { models: { x: { tags: ["slow"] } }, defaults: { model: "d-strata", thinking: "low", parallel: 1 } },
+			"strata-remote": { models: { y: { tags: ["fast"], } }, defaults: { model: "d-remote", thinking: "high", parallel: 2 } },
+			other: { models: { z: { tags: ["cheap", "local"] } } },
+		},
+	};
+	// Threshold raised so the 0.1/0.3 rows inside the group fail while `other` is outside the group.
+	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["fast"] }], effectiveScoring({ threshold: 0.9 }));
+	assert.deepEqual(response.results.map((row) => [row.provider, row.model, row.thinking, row.parallel, row.source_layer]), [["strata-remote", "d-remote", "high", 2, "providers.strata-remote.defaults"]]);
+	assert.equal(response.queries[0].best_score, 0.5);
+});
+
+// Case 2: no defaults block used to throw a TypeError.
+test("a named provider with no defaults block reports a not-found note instead of throwing", () => {
+	const fixture = { providers: { strata: { models: { "s-one": { tags: ["fast"] } } }, "github-copilot": { models: { "c-fast": { tags: ["cheap", "local"] } } } } };
+	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["cheap", "local"] }], effectiveScoring({ threshold: 0.9 }));
+	assert.deepEqual(response.results, []);
+	assert.ok(response.queries[0].notes.some((note) => note.includes("identity not found") && note.includes("providers.strata.defaults")));
+});
+
+test("a defaults.model that points outside the group gives the not-found state", () => {
+	const fixture = { providers: { strata: { models: { x: { tags: ["slow"] } }, defaults: { model: { provider: "github-copilot", id: "c-fast" } } }, "github-copilot": { models: { "c-fast": { tags: ["cheap"] } } } } };
+	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["cheap"] }], effectiveScoring({ threshold: 0.9 }));
+	assert.deepEqual(response.results, []);
+	assert.ok(response.queries[0].notes.some((note) => note.includes("identity not found") && note.includes("providers.strata.defaults") && note.includes("outside the matched provider group")));
+});
+
+test("a provider with defaults but no models is not a group member", () => {
+	const fixture = { providers: { strata: { defaults: { model: "s-default" } }, "github-copilot": { models: { c: { tags: ["cheap", "local"] } } } } };
+	const response = buildProviderResponse(merged(fixture), [{ label: "w", provider: "strata", tags: ["cheap", "local"] }], effectiveScoring({}));
+	// The group is empty, so the github-copilot row that would pass on tags is left out and strata's defaults never answer.
+	assert.deepEqual(response.results, []);
+});
+
+test("a tag term equal to a provider name earns points and never filters", () => {
+	// A tag-only query takes its identity from the top-level default chain, so the rows are told apart by score here.
+	const fixture = { providers: { strata: { models: { x: { tags: ["cheap", "local"] } } }, "github-copilot": { models: { c: { tags: ["cheap", "local"] } } } }, defaults: { model: { provider: "strata", id: "x" } } };
+	const response = buildProviderResponse(merged(fixture), [{ label: "w", tags: ["strata", "cheap", "local"] }], effectiveScoring({}));
+	assert.deepEqual(response.results.map((row) => row.score), [0.7, 0.4]);
+	assert.deepEqual(response.queries[0].notes.filter((note) => note.includes("left out")), []);
 });
 
 // The same contract for a complexities query: the named complexity earns its award on one entry while another entry passes

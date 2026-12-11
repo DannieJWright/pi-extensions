@@ -151,7 +151,7 @@ test("fields are matched exactly or as a substring in either direction", () => {
 });
 
 test("explicit fields add score only; rows under another provider stay candidates", () => {
-	// `strata` names one provider, but the engine does not filter on it, so github-copilot is still scored.
+	// The scoring engine returns every row unfiltered; the providers response builder drops rows outside a named provider group (results.test.ts).
 	assert.deepEqual(scored(PLAN_FIXTURE, { provider: "strata", tags: ["remote", "low", "cheap", "dumb"] }), [
 		{ provider: "strata", model: "qwen3.8-flash-next", score: 0.5 },
 		{ provider: "github-copilot", model: "claude-sonnet-5.5", score: 0.8 },

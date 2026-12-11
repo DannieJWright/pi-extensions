@@ -41,6 +41,16 @@ Two consequences follow from those default values: the name-partial award can on
 
 The total for a candidate is clamped at one full point. A scored unit is a model row for `orchestrate_providers` and a complexity entry for `orchestrate_complexities`; a model row reads its own signals first and falls back to its parent provider only for terms the model entry does not carry. Role presence never scores: it selects which entry inside a matched complexity supplies the values.
 
+## A named provider filters the providers tool
+
+Name fields normally add score and never remove a row. The one exception is the `provider` field of an `orchestrate_providers` query: when it is given, only rows under a matching provider can be returned. It covers provider names only. A model id alone filters nothing, a tag term that equals a provider name only earns points, and `orchestrate_complexities` has no filter at all, so its selection stays on scoring.
+
+- **Group.** Every provider whose name matches the `provider` field by the same contains rule used everywhere (so `strata` matches `strata` and `strata-remote` together) and that defines at least one model. One group, one pool. A provider with no models is not a member and never answers.
+- **Scoring in the group.** Scores are computed as above and award values do not change. Each row reports the provider and model of the entry it scored on, and its own source layer. When both a provider and a model are named, the model matters only as score, and the row must still sit under a provider in the group.
+- **Numbers.** `best_score`, ties and the cap describe the group only, so `best_score` can be lower than the best score over the whole config. A query that left rows out says so in a note, and a tie inside the group is reported as a tie.
+- **Nothing passes.** The group member whose best model row scored highest answers through its default chain (its `defaults.model`, then thinking and parallel in the fill order); members sharing that top score are all reported and tied. If that default model names a provider outside the group, or the member has no `defaults` block, the answer is the not-found state: no row and a note naming the `defaults` path.
+- **Roles.** A role is matched by exact name after normalisation and is not a scoring target.
+
 ## Threshold, cap, ties, and nothing passing
 
 Rows below the threshold are dropped, and the comparison is inclusive (`>=`). The cap limits how many rows a single query returns, ordered by score; a row reports when it was cut off. When two or more candidates share the top score, report them together with a tie note so the user resolves the choice — do not break a tie silently. Surfacing ties keeps the weights debuggable.

@@ -201,9 +201,9 @@ test("the providers tool walks only its own layers", () => {
 	assert.equal(row.complexity, undefined);
 });
 
-// Identity rules for the providers tool: a provider alone takes the best-scoring model under it, not the best-scoring
-// row overall.
-test("a provider alone resolves to the best-scoring model under it", () => {
+// Identity rules for the providers tool: a provider alone takes the best-scoring candidate it is given. Keeping other
+// providers' rows out is the response builder's job (results.test.ts), so the resolver is passed only the named group.
+test("a provider alone resolves to the best-scoring candidate it is given", () => {
 	const fixture = {
 		providers: {
 			strata: { models: { alpha: { thinking: "low", parallel: 2 }, beta: { thinking: "high", parallel: -1 } } },
@@ -212,7 +212,6 @@ test("a provider alone resolves to the best-scoring model under it", () => {
 	};
 	const candidates: ScoredModelRow[] = [
 		{ provider: "strata", model: "alpha", score: 0.2 },
-		{ provider: "github-copilot", model: "gamma", score: 0.9 },
 		{ provider: "strata", model: "beta", score: 0.5 },
 	];
 	assert.deepEqual(resolveProviderRow(merged(fixture), { provider: "strata", tags: [] }, candidates), {
