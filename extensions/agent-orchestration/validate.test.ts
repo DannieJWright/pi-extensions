@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { serializeYaml } from "../../lib/yaml.ts";
 import { checkConfig, checkCrossReferences, checkValues, effectiveScoring, mergeDocuments, QUERY_SCORES, type LoadContext, type ParsedDocument, type SourceRoot } from "./config.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
@@ -256,6 +257,83 @@ test("the gate reports effective scoring for a config that passes", async () => 
 			result_cap: 2,
 			weights: { provider: structuredClone(QUERY_SCORES.provider), complexity: structuredClone(QUERY_SCORES.complexity), shared: { ...structuredClone(QUERY_SCORES.shared), tags: 0.25 } },
 		}, "values as they resolve, with the constants behind them");
+	} finally {
+		await rm(f.dir, { recursive: true, force: true });
+	}
+});
+
+// Every position is checked against its own expected type; each refusal names the field path, and the same config
+// through the gate makes orchestrate_check report ok: false.
+const MAPPING_REFUSALS: { position: string; values: Record<string, unknown>; fieldPath: string; expectation: string }[] = [
+	{ position: "top-level block", values: { providers: 5 }, fieldPath: "providers", expectation: "must be a mapping of provider names to provider entries" },
+	{ position: "scoring block", values: { scoring: "fast" }, fieldPath: "scoring", expectation: "must be a mapping of threshold, result_cap and weights" },
+	{ position: "defaults block", values: { defaults: 5 }, fieldPath: "defaults", expectation: "must be a mapping of model, thinking, parallel and complexity" },
+	{ position: "provider entry", values: { providers: { acme: 5 } }, fieldPath: "providers.acme", expectation: "must be a mapping of tags, defaults and models" },
+	{ position: "provider defaults block", values: { providers: { acme: { defaults: 5 } } }, fieldPath: "providers.acme.defaults", expectation: "must be a mapping of model, thinking and parallel" },
+	{ position: "provider models block", values: { providers: { acme: { models: 5 } } }, fieldPath: "providers.acme.models", expectation: "must be a mapping of model ids to model entries" },
+	{ position: "model entry", values: { providers: { acme: { models: { m: 5 } } } }, fieldPath: "providers.acme.models.m", expectation: "must be a mapping of tags, thinking and parallel" },
+	{ position: "complexity entry", values: { complexities: { low: 5 } }, fieldPath: "complexities.low", expectation: "must be a mapping of tags, defaults and agents" },
+	{ position: "complexity defaults block", values: { complexities: { low: { defaults: "x" } } }, fieldPath: "complexities.low.defaults", expectation: "must be a mapping of model, thinking and parallel" },
+	{ position: "agents block", values: { complexities: { low: { agents: 5 } } }, fieldPath: "complexities.low.agents", expectation: "must be a mapping of role names to role entries" },
+	{ position: "role entry", values: { complexities: { low: { agents: { worker: 5 } } } }, fieldPath: "complexities.low.agents.worker", expectation: "must be a mapping of model, thinking and parallel" },
+	{ position: "weight group", values: { scoring: { weights: { provider: 0.5 } } }, fieldPath: "scoring.weights.provider", expectation: "must be a mapping of award names to numbers" },
+	{ position: "weights table", values: { scoring: { weights: 5 } }, fieldPath: "scoring.weights", expectation: "must be a mapping of weight groups to award tables" },
+];
+
+test("a value of the wrong shape where a mapping belongs is refused at every position", () => {
+	for (const { position, values, fieldPath, expectation } of MAPPING_REFUSALS) {
+		assert.deepEqual(refuse(values), [problem(WORKSPACE, fieldPath, expectation)], position);
+	}
+	for (const value of ["text", ["a"], 1.5, null]) {
+		assert.deepEqual(refuse({ providers: { acme: { models: { m: value } } } }), [problem(WORKSPACE, "providers.acme.models.m", "must be a mapping of tags, thinking and parallel")], `a ${JSON.stringify(value)} model entry`);
+	}
+});
+
+test("tags must be a list of strings", () => {
+	const positions: [string, Record<string, unknown>, string][] = [
+		["provider tags", { providers: { acme: { tags: "fast" } } }, "providers.acme.tags"],
+		["model tags", { providers: { acme: { models: { m: { tags: "fast" } } } } }, "providers.acme.models.m.tags"],
+		["complexity tags", { complexities: { low: { tags: "fast" } } }, "complexities.low.tags"],
+	];
+	for (const [position, values, fieldPath] of positions) {
+		assert.deepEqual(refuse(values), [problem(WORKSPACE, fieldPath, "must be a list of strings")], `${position}: a single value`);
+	}
+	assert.deepEqual(refuse({ providers: { acme: { models: { m: { tags: ["fast", 5, ["x"]] } } } } }), [
+		problem(WORKSPACE, "providers.acme.models.m.tags[1]", "must be a string"),
+		problem(WORKSPACE, "providers.acme.models.m.tags[2]", "must be a string"),
+	], "an element that is not a string");
+	assert.deepEqual(refuse({ providers: { acme: { tags: [], models: { m: { tags: ["fast"] } } } } }), [], "lists of strings are accepted");
+});
+
+test("thinking is one string from the vocabulary and nothing else", () => {
+	const expectation = "must be one of off, minimal, low, medium, high, xhigh, max";
+	assert.deepEqual(refuse({ defaults: { thinking: ["high"] } }), [problem(WORKSPACE, "defaults.thinking", expectation)], "a list is not a string");
+	assert.deepEqual(refuse({ providers: { acme: { models: { m: { thinking: 1 } } } } }), [problem(WORKSPACE, "providers.acme.models.m.thinking", expectation)], "a number is not a string");
+	assert.deepEqual(refuse({ complexities: { low: { agents: { worker: { thinking: null } } } } }), [problem(WORKSPACE, "complexities.low.agents.worker.thinking", expectation)], "an empty value is not a string");
+});
+
+test("defaults.complexity must be one string", () => {
+	const expectation = "must be a string naming a complexity";
+	assert.deepEqual(refuseAll({ defaults: { complexity: ["low"] }, complexities: { low: {} } }), [problem(WORKSPACE, "defaults.complexity", expectation)]);
+	assert.deepEqual(refuseAll({ defaults: { complexity: 5 }, complexities: { low: {} } }), [problem(WORKSPACE, "defaults.complexity", expectation)]);
+});
+
+test("the allowed shapes still pass the type checks", () => {
+	assert.deepEqual(refuseAll({
+		scoring: { threshold: 0.4, result_cap: 2, weights: { provider: { provider: 0.5 }, shared: { tags: 0.25 } } },
+		defaults: { thinking: "high", parallel: 2, complexity: "low", model: { provider: "acme", id: "m" } },
+		providers: { acme: { tags: ["fast"], defaults: { model: "m", thinking: "low", parallel: -1 }, models: { m: { tags: ["cheap"], thinking: "off", parallel: 1 } } } },
+		complexities: { low: { tags: ["small"], defaults: { thinking: "medium" }, agents: { worker: { model: { provider: "acme", id: "m" }, thinking: "max", parallel: 3 } } } },
+	}), []);
+});
+
+test("the gate reports ok false for every wrong-shaped position", async () => {
+	const f = await fixture("type-gate-");
+	try {
+		for (const { position, values } of MAPPING_REFUSALS) {
+			await writeFile(join(f.context.cwd, ".agents", BASENAME), serializeYaml(values as Record<string, any>));
+			assert.equal(checkConfig(f.context).ok, false, position);
+		}
 	} finally {
 		await rm(f.dir, { recursive: true, force: true });
 	}

@@ -8,6 +8,8 @@ const KEY = /^((?:[A-Za-z_][\w.-]*)|(?:'(?:[^']|'')*')|(?:"(?:[^"\\]|\\.)*")):\s
 type Entry = { indent: number; text: string; lineNo: number };
 type Value = unknown;
 
+// Limitation: a mapping key is always a string. The parser stores keys as JavaScript object keys and does not record
+// whether a key was quoted, so `5:` and `"5":` produce the same key and cannot be told apart by a caller.
 export function parseYaml(text: string): Record<string, Value> {
 	const rawLines = text.split("\n");
 	const entries: Entry[] = [];

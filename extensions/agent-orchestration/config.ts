@@ -25,7 +25,10 @@ export const QUERY_SCORES = {
 		tags: 0.2, // per query term matching a config item's tags
 		name_partial: 0.1, // per query term where item_name.contains(term) || term.contains(item_name)
 	},
-};
+} as const;
+
+/** The same constants indexed by a name read from a config file, so a name outside the set reads as undefined without a cast. */
+const SCORE_GROUPS: Readonly<Record<string, unknown>> = QUERY_SCORES;
 
 /** Thinking levels accepted by the config, following Pi's documented set. Validation rejects anything outside it. */
 export const THINKING_VOCABULARY = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -260,6 +263,8 @@ const MODEL_ID_KEYS = ["provider", "id"];
 const ENTRY_KEYS: Record<string, readonly string[]> = { defaults: DEFAULTS_KEYS, models: MODEL_ENTRY_KEYS, agents: ROLE_KEYS };
 const THINKING_FIELD = "thinking";
 const PARALLEL_FIELD = "parallel";
+const COMPLEXITY_FIELD = "complexity";
+const TAGS_FIELD = "tags";
 
 /** A problem line for one field. Every line comes through here so it always names the file that supplied the field. */
 type ProblemLine = (fieldPath: string, expectation: string) => void;
@@ -278,6 +283,29 @@ function allowedList(values: readonly string[]): string {
 
 function unknownKey(fieldPath: string, allowed: readonly string[], report: ProblemLine): void {
 	report(fieldPath, `is an unknown key (expected one of ${allowedList(allowed)})`);
+}
+
+/** Plain-language list: `a`, `a and b`, `a, b and c`. */
+function joinNames(names: readonly string[]): string {
+	return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** A block of attributes or entries must be a mapping; anything else (number, string, list, empty value) is refused. The wording names what the mapping holds, so each position states its own shape. */
+function requireMapping(value: unknown, fieldPath: string, holds: string, report: ProblemLine): value is Record<string, unknown> {
+	if (isPlainMap(value)) return true;
+	report(fieldPath, `must be a mapping of ${holds}`);
+	return false;
+}
+
+/** `tags` is a list of strings: a single value is refused, and so is any element that is not a string. */
+function checkTags(value: unknown, fieldPath: string, report: ProblemLine): void {
+	if (!Array.isArray(value)) {
+		report(fieldPath, "must be a list of strings");
+		return;
+	}
+	value.forEach((entry, index) => {
+		if (typeof entry !== "string") report(`${fieldPath}[${index}]`, "must be a string");
+	});
 }
 
 function safeInteger(value: unknown): value is number {
@@ -318,8 +346,12 @@ function checkAttributeBlock(block: Record<string, unknown>, path: string, allow
 			continue;
 		}
 		if (key === MODEL_FIELD) checkModelObject(value, fieldPath, report);
-		else if (key === THINKING_FIELD) {
-			if (!(THINKING_VOCABULARY as readonly string[]).includes(String(value))) report(fieldPath, `must be one of ${allowedList(THINKING_VOCABULARY)}`);
+		else if (key === COMPLEXITY_FIELD) {
+			if (typeof value !== "string") report(fieldPath, "must be a string naming a complexity");
+		} else if (key === TAGS_FIELD) {
+			checkTags(value, fieldPath, report);
+		} else if (key === THINKING_FIELD) {
+			if (typeof value !== "string" || !(THINKING_VOCABULARY as readonly string[]).includes(value)) report(fieldPath, `must be one of ${allowedList(THINKING_VOCABULARY)}`);
 		} else if (key === PARALLEL_FIELD && !parallelValue(value)) {
 			report(fieldPath, "must be an integer, -1 or 1 or greater");
 		}
@@ -342,15 +374,15 @@ function checkScoringBlock(scoring: Record<string, unknown>, report: ProblemLine
 			continue;
 		}
 		// Weight groups and their keys come from the built-in constants, so there is no second list to drift apart.
-		if (!isPlainMap(value)) continue;
+		if (!requireMapping(value, fieldPath, "weight groups to award tables", report)) continue;
 		for (const [group, awards] of Object.entries(value)) {
 			const groupPath = `scoring.weights.${group}`;
-			const baseGroup = QUERY_SCORES[group as keyof typeof QUERY_SCORES];
+			const baseGroup = SCORE_GROUPS[group];
 			if (!isPlainMap(baseGroup)) {
 				unknownKey(groupPath, Object.keys(QUERY_SCORES).filter((name) => name !== "threshold" && name !== "result_cap"), report);
 				continue;
 			}
-			if (!isPlainMap(awards)) continue;
+			if (!requireMapping(awards, groupPath, "award names to numbers", report)) continue;
 			for (const [award, weight] of Object.entries(awards)) {
 				const awardPath = `${groupPath}.${award}`;
 				if (!Object.hasOwn(baseGroup, award)) unknownKey(awardPath, Object.keys(baseGroup), report);
@@ -369,33 +401,42 @@ export function checkValues(merged: MergedConfig): string[] {
 			unknownKey(key, TOP_LEVEL_KEYS, report);
 			continue;
 		}
-		// A block that is not a mapping has nothing to walk; a name pointing into one resolves as missing in the cross-reference pass.
-		if (!isPlainMap(block)) continue;
 		if (key === "scoring") {
-			checkScoringBlock(block, report);
+			if (requireMapping(block, key, joinNames(SCORING_KEYS), report)) checkScoringBlock(block, report);
 			continue;
 		}
 		if (key === "defaults") {
-			checkAttributeBlock(block, "defaults", [...DEFAULTS_KEYS, "complexity"], report);
+			const keys = [...DEFAULTS_KEYS, COMPLEXITY_FIELD];
+			if (requireMapping(block, key, joinNames(keys), report)) checkAttributeBlock(block, key, keys, report);
 			continue;
 		}
+		const isProviders = key === "providers";
+		if (!requireMapping(block, key, isProviders ? "provider names to provider entries" : "complexity names to complexity entries", report)) continue;
+		const allowed = isProviders ? PROVIDER_KEYS : COMPLEXITY_KEYS;
+		const subBlock = isProviders ? "models" : "agents";
+		const subEntryHolds = isProviders ? "tags, thinking and parallel" : "model, thinking and parallel";
 		for (const [name, entry] of Object.entries(block)) {
-			if (!isPlainMap(entry)) continue;
 			const path = `${key}.${name}`;
-			const allowed = key === "providers" ? PROVIDER_KEYS : COMPLEXITY_KEYS;
+			if (!requireMapping(entry, path, joinNames(allowed), report)) continue;
 			for (const [field, value] of Object.entries(entry)) {
+				const fieldPath = `${path}.${field}`;
 				if (!allowed.includes(field)) {
-					unknownKey(`${path}.${field}`, allowed, report);
+					unknownKey(fieldPath, allowed, report);
 					continue;
 				}
-				if (!isPlainMap(value)) continue;
+				if (field === TAGS_FIELD) {
+					checkTags(value, fieldPath, report);
+					continue;
+				}
 				if (field === "defaults") {
-					checkAttributeBlock(value, `${path}.defaults`, DEFAULTS_KEYS, report);
+					if (requireMapping(value, fieldPath, joinNames(DEFAULTS_KEYS), report)) checkAttributeBlock(value, fieldPath, DEFAULTS_KEYS, report);
 					continue;
 				}
-				// A model id or a role name is free-form, so only its own keys are checked, never the name itself.
+				// `models` or `agents`. A model id or a role name is free-form, so only its own keys are checked, never the name itself.
+				if (!requireMapping(value, fieldPath, isProviders ? "model ids to model entries" : "role names to role entries", report)) continue;
 				for (const [entryName, subEntry] of Object.entries(value)) {
-					if (isPlainMap(subEntry)) checkAttributeBlock(subEntry, `${path}.${field}.${entryName}`, ENTRY_KEYS[field], report);
+					const entryPath = `${fieldPath}.${entryName}`;
+					if (requireMapping(subEntry, entryPath, subEntryHolds, report)) checkAttributeBlock(subEntry, entryPath, ENTRY_KEYS[subBlock], report);
 				}
 			}
 		}
@@ -433,8 +474,8 @@ export function checkCrossReferences(merged: MergedConfig): string[] {
 		if (!isPlainMap(block)) continue;
 		if (key === "defaults") {
 			// The top-level defaults block is the only one that names a complexity.
-			if (Object.hasOwn(block, "complexity")) {
-				const name = String(block.complexity);
+			if (typeof block.complexity === "string") {
+				const name = block.complexity;
 				if (!isPlainMap(complexitiesBlock) || !Object.hasOwn(complexitiesBlock, name)) {
 					report("defaults.complexity", `names complexity ${name}, which is not defined under complexities`);
 				}

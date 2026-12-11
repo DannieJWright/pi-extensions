@@ -10,6 +10,18 @@ Roles may appear only under `complexities.<name>.agents`. Models may appear only
 
 Every field under `scoring` is optional, including `threshold`, `result_cap`, and `weights`; a missing key takes the value stated in `query-rules.md`, and `weights` deep-merges over the built-in set. `defaults` holds `model`, `thinking`, `parallel`, and `complexity`. A provider block holds `tags`, `defaults`, and `models`. A complexity block holds `tags`, `defaults`, and `agents`. Range checks apply to what is written: weights above zero and at most one, threshold above zero and below one, cap a whole number at least one, `parallel` a whole number where minus one means unlimited. An invalid value is refused.
 
+## Types
+
+The config has a known structure and nothing is accepted quietly: a value of the wrong shape or type is refused, and the problem names the file and the dotted field path (`providers.acme.models.m`). Only a parse error carries a line number.
+
+- Mapping positions refuse a number, a string, a list, or an empty value: every top-level block, each provider, model, complexity and role entry, each `defaults` block, the `models` and `agents` blocks, `scoring.weights`, and each weight group under it.
+- `tags` is a list of strings. A single value is refused, and so is a list element that is not a string.
+- `thinking` is one string from the vocabulary in `query-rules.md`. A list, such as `[high]`, and a number are refused.
+- `defaults.complexity`, in the top-level `defaults` block only, is one string naming a complexity.
+- Weights, `threshold`, `result_cap`, and `parallel` are numbers within the ranges above.
+- A model reference is a mapping with `provider` and `id` everywhere. The one string form is `providers.<name>.defaults.model: <id>`, which names a model id under that provider. Any other string in a model position is refused.
+- Entry names are always read as text, so a key such as `5` is the name `5`; the parser does not record whether a key was quoted.
+
 ## Roots and priority order
 
 Priority order, highest first. Both `.yaml` and `.yml` are accepted at every root; when both exist at the same root, `.yaml` wins and the other file is ignored with a note naming it. Relative paths resolve from the current working directory of the process running the tool.
