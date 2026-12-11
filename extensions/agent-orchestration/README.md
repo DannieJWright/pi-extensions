@@ -53,25 +53,23 @@ the `.yaml` wins:
 
 Relative paths resolve from the current working directory of the process running the tool. When
 `PI_AGENT_ORCHESTRATION_PATH` names a file, that single file is the whole config and none of the three roots
-is read. A file the variable itself names is judged differently from a root: failing to read it is a problem,
-while a root with no such file is only a report entry for `orchestrate_check`, with reason `file not present`,
-and a root file that exists but cannot be read keeps its reason as `could not be read` and adds a warning naming the
-file, without becoming a problem. Failing to parse any file is a problem wherever it comes from.
-[Config format](../../skills/agent-orchestration/resources/config-format.md) uses "unreadable" loosely for
-both report-entry cases; the reason strings above are what the tool actually reports. An empty value counts as
-unset. No tool takes a path argument, so all
-three read the same resolved config and cannot disagree about which file is in force. The loader takes an
-injected `{ cwd, home, env }` rather than reading the real home, because two roots sit under `~`; tests point
-`HOME` at a temporary directory, clear both Pi path variables, and never read live state.
+is read. A file the variable itself names is judged differently from a root: failing to read it is a
+problem, while a root with no such file is only a report entry for `orchestrate_check`, with reason `file
+not present`, and a root file that exists but cannot be read keeps its reason as `could not be read` and
+adds a warning naming the file, without becoming a problem. Failing to parse any file is a problem wherever
+it comes from. An empty value counts as unset. No tool takes a path argument, so all three read the same
+resolved config and cannot disagree about which file is in force. The loader takes an injected `{ cwd, home,
+env }` rather than reading the real home, because two roots sit under `~`; tests point `HOME` at a temporary
+directory, clear both Pi path variables, and never read live state.
 
 ## Shared gate and refusal
 
-One entry point serves every action: resolve the path, read once, check parsed values. Problem lines name the
-field and its position, and they match across the tools and the CLI for the same file. The two query tools
-refuse with the problem list unchanged (`isError` set); `orchestrate_check` reports the same lines as data,
-because it is the diagnostic tool and scores nothing. A query call is also refused when a label is empty after
-trimming or two queries in one call share a label — labels decide which row belongs to which role, so they
-must be distinguishable.
+One entry point serves every action: resolve the path, read once, check parsed values. Problem lines name
+the file and the dotted field path (parse errors give a line number), and they match across the tools and
+the CLI for the same file. The two query tools refuse with the problem list unchanged (`isError` set);
+`orchestrate_check` reports the same lines as data, because it is the diagnostic tool and scores nothing. A
+query call is also refused when a label is empty after trimming or two queries in one call share a label —
+labels decide which row belongs to which role, so they must be distinguishable.
 
 ## Tool contracts
 
@@ -129,8 +127,9 @@ guessed.
   concurrency, and a cap is applied by the orchestrator at dispatch time, not enforced here.
 - Values are reported as they resolve. An unset default stays null, a field no layer defines is reported as
   unresolved, and ties are surfaced rather than broken silently so the user resolves the choice.
-- `parallel` is a ceiling for the scope it is written on, not a requested count; `-1` means unlimited. Two
-  roles resolving to the same provider and model share that one number.
+- `parallel` is a ceiling for the scope it is written on, not a requested count; `-1` means unlimited. Each result
+  row reports the ceiling for its own request item. A row's value applies to that row only; never carry it to
+  another row.
 - Tests author fixtures in temporary directories and inject the context, so a passing suite does not depend on
   a real `~/.pi` or `~/.agents`. Live-session behaviour is verified manually and is out of scope for
   repository checks.

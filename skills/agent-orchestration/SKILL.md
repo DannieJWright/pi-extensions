@@ -19,7 +19,7 @@ project has, so it does not restate them.
 | `resources/config-format.md` | Config shape, roots, precedence, merge rules, quoting caveats, thinking vocabulary. Single source for those. |
 | `resources/example.yaml` | A worked example in the documented shapes. Load only when comparing a config against an example. |
 
-Read one resource per phase; do not preload.
+Read resources as needed.
 
 ## Which tool to call
 
@@ -42,8 +42,8 @@ reply.
 
 The value a row reports for `parallel` is a ceiling, not a requested count: the maximum number of children
 allowed at the same time for the scope it was written on. One effective value per result row, taken from the
-first layer that defines it; minus one means unlimited, and there is no second cap to combine. Two roles that
-resolve to the same provider and model share that one number. When more children are needed than the ceiling
+first layer that defines it; minus one means unlimited, and there is no second cap to combine. Each result row reports
+the ceiling for its own request item. A row's value applies to that row only; never carry it to another row. When more children are needed than the ceiling
 allows, run them in waves of the ceiling size and say that queueing happened; ask only when the user explicitly
 wanted every child at once. Tags carry no built-in meaning — a tag such as `sequential` means whatever the
 config author intended.

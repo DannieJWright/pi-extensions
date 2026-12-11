@@ -6,8 +6,7 @@ the labeling rule in step 5, and it does not restate the other rules.
 
 1. Invoke any subagent skill available to you, so you know which roles and tools you actually have. This skill
    defines neither roles nor dispatch mechanics.
-2. Read the resource files named in the Resources table in `SKILL.md`. Open `resources/query-rules.md` before
-   calling either query tool, and `resources/config-format.md` only when a config needs authoring or editing.
+2. Read the resource files as `SKILL.md` directs: as needed.
 3. Run `orchestrate_check` at the start of the process to learn what is available: names, tags, roles,
    effective defaults, and which roots were read. Never guess a role, tag, or name.
 4. Extract signals per role from the user's phrasing as terms, using the term definition in

@@ -4,7 +4,7 @@ The single source for scoring. Read this before calling `orchestrate_providers` 
 
 ## Terms
 
-A term is one whitespace-delimited token, lowercased, with surrounding punctuation stripped. The orchestrator turns prose into terms before calling the tools; the tools receive terms, not sentences. Matching against names and tag lists is case-insensitive. A term shorter than three characters is skipped, so a single letter cannot satisfy a substring test against every name. There is no fuzzy spelling correction: the matching stages decide only whether a term hits a source, never which award it takes beyond the rule below.
+A term is one whitespace-delimited token, lowercased, with surrounding punctuation stripped. The orchestrator turns prose into terms before calling the tools; the tools receive terms, not sentences. Terms go into each query's `tags` field. Matching against names and tag lists is case-insensitive. A term shorter than three characters is skipped, so a single letter cannot satisfy a substring test against every name. There is no fuzzy spelling correction: the matching stages decide only whether a term hits a source, never which award it takes beyond the rule below.
 
 ## Weights
 
