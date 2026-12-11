@@ -1,0 +1,91 @@
+# Worked example for the agent-orchestration skill: two access paths, two kinds of work, and role entries under each kind.
+# Every value below is something a tool reads, so this file also serves as the fixture the check action validates by default. It is an example,
+# not a live user config, and nothing here points at a personal path.
+
+# Top-level defaults apply to any query nothing else resolves. The model field stays absent on purpose: both names are required together, so an
+# example that cannot name a real pair reports null instead of inventing one.
+defaults:
+  model:
+    provider: strata
+    id: qwen3.8-flash-next
+  thinking: medium
+  parallel: 1
+  complexity: low-local
+
+providers:
+  strata:
+    tags: [local, sequential]
+    models:
+      # A small local model worth using when cost and locality matter more than depth.
+      qwen3.8-flash-next:
+        tags: [cheap, local, medium, smart, high, sequential]
+        thinking: medium
+        parallel: 1
+  llama.cpp:
+    tags: [local]
+    models:
+      # A small quick local model
+      qwen4-35B:
+        tags: [cheap, local, low, dumb, quick, fast]
+        thinking: medium
+        parallel: -1
+  github-copilot:
+    tags: [remote, parallel, expensive]
+    models:
+      # A remote model worth using when the work needs its full reasoning depth.
+      claude-sonnet-5.5:
+        tags: [remote, low, cheap, dumb, github, copilot]
+        thinking: high
+        parallel: -1
+
+complexities:
+  low-local:
+    tags: [cheap, low, local, dumb, low-complexity]
+    agents:
+      worker:
+        model: { provider: strata, id: qwen3.8-flash-next }
+        thinking: medium
+      scout:
+        model: { provider: llama.cpp, id: qwen4-35B }
+        thinking: low
+        parallel: 5
+      reviewer:
+        model: { provider: strata, id: qwen3.8-flash-next }
+        thinking: high
+        parallel: 1
+  medium-remote:
+    tags: [remote, medium, smart, github, copilot]
+    agents:
+      worker:
+        model: { provider: github-copilot, id: claude-sonnet-5.5 }
+        thinking: high
+      scout:
+        model: { provider: github-copilot, id: claude-sonnet-5.5 }
+        thinking: off
+        parallel: 5
+      reviewer:
+        model: { provider: github-copilot, id: claude-sonnet-5.5 }
+        thinking: medium
+        parallel: 3
+
+# Optional scoring overrides. Every key under scoring is optional; a missing key keeps its built-in default,
+# so this block shows the accepted shape. Each group under weights maps award names to numbers and
+# deep-merges over the built-in set; the values below happen to equal the defaults stated in
+# resources/query-rules.md.
+scoring:
+  threshold: 0.3
+  result_cap: 3
+  # Awards for an explicit provider or model name field.
+  weights:
+    provider:
+      provider: 0.3
+      model: 0.3
+      provider_model: 0.4
+    # Awards for an explicit complexity name field.
+    complexity:
+      partial: 0.3
+      exact: 0.4
+    # Per-term awards against names and tag lists.
+    shared:
+      tags: 0.2
+      name_partial: 0.1

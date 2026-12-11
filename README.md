@@ -8,6 +8,7 @@ Pi extensions, skills, and an agent as one package:
 - `extensions/feature-ledger/` — provides feature ledger tools.
 - `extensions/git-tools/` — provides the Git tools. Its tools today are read-only inspection. See its README.
 - `extensions/ui-capture/` — captures and checks before/after UI evidence. See its README.
+- `extensions/agent-orchestration/` — resolves the provider, model id, thinking level, and parallel ceiling a subagent should use from a user-authored YAML config through three read-only tools that never dispatch. See its README.
 - `agents/ui-worker.md` — implements UI work with capture and ledger tools. Requires pi-subagents.
 
 ## Setup on a new machine

@@ -8,6 +8,8 @@ const KEY = /^((?:[A-Za-z_][\w.-]*)|(?:'(?:[^']|'')*')|(?:"(?:[^"\\]|\\.)*")):\s
 type Entry = { indent: number; text: string; lineNo: number };
 type Value = unknown;
 
+// Limitation: a mapping key is always a string. The parser stores keys as JavaScript object keys and does not record
+// whether a key was quoted, so `5:` and `"5":` produce the same key and cannot be told apart by a caller.
 export function parseYaml(text: string): Record<string, Value> {
 	const rawLines = text.split("\n");
 	const entries: Entry[] = [];
@@ -33,7 +35,7 @@ function parseMap(entries: Entry[], rawLines: string[], i: number, indent: numbe
 	while (i < entries.length && entries[i].indent === indent && !entries[i].text.startsWith("- ")) {
 		const match = KEY.exec(entries[i].text);
 		if (!match) throw new Error(`bad line ${entries[i].lineNo + 1}: ${entries[i].text}`);
-		const key = String(scalar(match[1]));
+		const key = String(valueOnLine(match[1], entries[i].lineNo));
 		if (key === "__proto__") throw new Error(`forbidden key at line ${entries[i].lineNo + 1}: __proto__`);
 		if (Object.hasOwn(map, key)) throw new Error(`duplicate key ${key} on line ${entries[i].lineNo + 1}`);
 		const rest = match[2];
@@ -59,7 +61,7 @@ function parseMap(entries: Entry[], rawLines: string[], i: number, indent: numbe
 			}
 			continue;
 		}
-		map[key] = scalar(rest);
+		map[key] = valueOnLine(rest, entries[i].lineNo);
 		i += 1;
 	}
 	return [map, i];
@@ -84,7 +86,7 @@ function parseList(entries: Entry[], rawLines: string[], i: number, indent: numb
 			i = next;
 			continue;
 		}
-		let value = scalar(content);
+		let value = valueOnLine(content, entries[i].lineNo);
 		i += 1;
 		// A wrapped list item continues on deeper-indented lines; join them back.
 		while (i < entries.length && entries[i].indent > indent && !KEY.test(entries[i].text)) {
@@ -117,6 +119,21 @@ function readFoldedBlock(entries: Entry[], rawLines: string[], entryIndex: numbe
 	let next = entryIndex + 1;
 	while (next < entries.length && entries[next].lineNo < j) next += 1;
 	return [folded, next];
+}
+
+// Every parse failure names the line it happened on, so a caller can report the file and its position.
+// Value checks report field paths instead, so this is the only place a line number comes from.
+// An error that already names its line is a LocatedError and passes through; any other error gets the line added here.
+class LocatedError extends Error {}
+
+function valueOnLine(text: string, lineNo: number): Value {
+	try {
+		return scalar(text, lineNo);
+	} catch (error) {
+		if (error instanceof LocatedError) throw error;
+		const detail = error instanceof Error ? error.message : String(error);
+		throw new Error(`bad line ${lineNo + 1}: ${detail}`);
+	}
 }
 
 // A quote opens a quoted scalar only at a node's start, not inside a plain scalar.
@@ -154,14 +171,16 @@ function splitFlow(text: string, separator: string): string[] {
 	return parts;
 }
 
-function scalar(text: string): Value {
+// lineNo is the source line the value came from. A flow collection lives on one line, so every nested
+// value shares it, which is what lets a duplicate key inside one name its position like a block mapping does.
+function scalar(text: string, lineNo: number): Value {
 	text = text.trim();
 	scanYaml(text, false, (c, i, depth) => {
 		if (c === "#" && depth === 0 && (i === 0 || /\s/.test(text[i - 1]))) { text = text.slice(0, i).trim(); return false; }
 	});
 	if (text.startsWith("[") && text.endsWith("]")) {
 		const inner = text.slice(1, -1).trim();
-		return inner ? splitFlow(inner, ",").map(scalar) : [];
+		return inner ? splitFlow(inner, ",").map((part) => scalar(part, lineNo)) : [];
 	}
 	if (text.startsWith("{") && text.endsWith("}")) {
 		const inner = text.slice(1, -1).trim();
@@ -169,9 +188,10 @@ function scalar(text: string): Value {
 		if (inner) for (const part of splitFlow(inner, ",")) {
 			const pieces = splitFlow(part, ":");
 			if (pieces.length < 2) throw new Error(`bad flow map entry: ${part}`);
-			const flowKey = String(scalar(pieces.shift()!));
+			const flowKey = String(scalar(pieces.shift()!, lineNo));
 			if (flowKey === "__proto__") throw new Error("forbidden key: __proto__");
-			map[flowKey] = scalar(pieces.join(":"));
+			if (Object.hasOwn(map, flowKey)) throw new LocatedError(`duplicate key ${flowKey} on line ${lineNo + 1}`);
+			map[flowKey] = scalar(pieces.join(":"), lineNo);
 		}
 		return map;
 	}

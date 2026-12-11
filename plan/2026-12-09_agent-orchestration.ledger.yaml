@@ -1,0 +1,740 @@
+ledger:
+  description: "Agent orchestration extension and skill: three read-only tools that resolve provider, model, thinking level, and parallel ceiling for subagent roles from a user-authored YAML config, plus a router skill that tells an orchestrating agent how to use them. Source plan: plan/2026-12-09_agent-orchestration.md. Its section \"Decisions made during ledger authoring\" wins over any older text in the plan."
+  workspace: .
+  branch: orchestrator-skill
+  max_failed_reviews: 5
+  validation_scripts:
+    - just test
+  features:
+    - id: ao-scaffold-constants
+      status: done
+      goal: "Create the extension directory, the built-in constants, and the just recipe, so every later item has a test group to run in. See plan/2026-12-09_agent-orchestration.md, sections Deliverables, Scoring (the QUERY_SCORES object), and Config file (thinking vocabulary)."
+      short_goal: Add the agent-orchestration constants module and its just test recipe.
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - "extensions/agent-orchestration/config.ts exports the built-in scoring object with threshold 0.3, result_cap 3, provider weights 0.3/0.3/0.4, complexity weights 0.3/0.4, and shared weights tags 0.2 and name_partial 0.1, each value carrying a trailing comment naming the signal it awards."
+        - "config.ts exports the thinking vocabulary off, minimal, low, medium, high, xhigh, max."
+        - "The justfile has a recipe named agent-orchestration with actions check and test, in the same shape as the feature-ledger and provider-rules recipes (arg pattern check|test, group test, forwarded Node options after --)."
+        - "The just test group runs \"agent-orchestration test\" as its own line under the isolation guard. The \"agent-orchestration check\" line is added later by ao-check-tool."
+        - "A unit test asserts the constant values, and just test passes."
+      constraints:
+        - "config.ts and the loader never read os.homedir() or process.env directly. Only index.ts and check.ts may supply cwd, home, and env, once, at the edge."
+        - No new dependencies.
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/constants.test.ts
+          - justfile
+          - extensions/feature-ledger/check.ts
+          - extensions/provider-rules/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/constants.test.ts
+          - justfile
+      tests:
+        - extensions/agent-orchestration/constants.test.ts
+      limitations:
+        - "The check arm of the recipe references extensions/agent-orchestration/check.ts, which this item does not create; a bare `just agent-orchestration` (default action check) cannot run until ao-check-tool adds that file."
+        - "The trailing comments required by criterion 1 are present in config.ts but are not asserted by a test; the unit test asserts values only, as the item's test scope states."
+        - package.json registration and the root README line belong to later items and were not touched.
+      summary: "Created extensions/agent-orchestration/config.ts exporting QUERY_SCORES (threshold 0.3, result_cap 3, provider weights 0.3/0.3/0.4, complexity weights 0.3/0.4, shared weights tags 0.2 and name_partial 0.1), each value carrying a trailing comment naming the signal it awards, plus the thinking vocabulary off, minimal, low, medium, high, xhigh, max as one exported list with its type derived from it. Added the `[group('test')]` just recipe agent-orchestration in the same shape as feature-ledger and provider-rules ([arg('action', pattern='check|test')], forwarded Node options after --), and added only the `run_group \"agent-orchestration test\"` line to the aggregate test group under the isolation guard; the check line is left for ao-check-tool. Unit test extensions/agent-orchestration/constants.test.ts asserts every constant value and the vocabulary order. Validation: `just test` passed with `agent-orchestration test pass=3 fail=0` and no failures in any other group; `just agent-orchestration test -- --test-name-pattern=vocabulary` ran the group through the new recipe and exited 0. No new dependencies; config.ts reads no cwd, home, or env, and the test touches no personal state."
+      commits:
+        start: bcefd47104d6a36620d58e0971e63aa6a24be135
+        end: 2680cb98a899129f483a3bdaa7b5bbaaf5e4f50b
+        submissions:
+          - 2680cb98a899129f483a3bdaa7b5bbaaf5e4f50b
+    - id: ao-config-load
+      status: done
+      goal: "Find and parse the config files. See plan/2026-12-09_agent-orchestration.md, section Config file (root priority, .yaml/.yml rule, PI_AGENT_ORCHESTRATION_PATH, injected cwd/home/env) and section Tests and success criteria (isolation)."
+      short_goal: "Load config files from the three roots or the env-var path with injected cwd, home, and env."
+      review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-46dc80fc-d0f0-447a-8a40-875b509d34e2
+          status: closed
+          details: "Duplicate keys are refused only for block mappings. lib/yaml.ts:38 checks Object.hasOwn while scalar()'s flow-collection branch (lib/yaml.ts:180-186) assigns map[flowKey] without any duplicate check, so a config using the atomic inline model object form, e.g. `model: { provider: strata, id: x, id: y }`, silently takes the last value. plan/2026-12-09_agent-orchestration.md:59 states \"duplicate keys are a parse error\" for this config format, and extensions/agent-orchestration/load.test.ts asserts duplicate-key detection only through a block mapping (load.test.ts:199, 204), so the gap is neither tested nor documented."
+          rationale: "The item lists lib/yaml.ts in its files.in and its acceptance criteria require duplicate keys to be a parse error; the loader reports parser failures as file + line problems, so the rule applies to every mapping the shared parser produces, including the inline model objects the config docs recommend. A silent last-wins here changes which model a request resolves to with no problem reported."
+          severity: minor
+          required_checks:
+            - "Add a case where a duplicated key appears inside a flow collection reached through loadConfigFiles (for example `model: { provider: strata, id: x, id: y }`) and confirm it is refused with a problem naming the file and line, or state explicitly in the extension README that duplicate-key refusal covers block mappings only"
+            - "Re-run `just test` after the added case or documentation change to confirm existing lib/yaml.ts consumers (extensions/ui-capture/spec.ts, extensions/feature-ledger/ledger.ts) still pass"
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "The loader takes injected { cwd, home, env } and never reads os.homedir() or process.env directly."
+        - "Roots, highest priority first: <cwd>/.agents/agent-orchestration.yaml, <home>/.pi/agent/agent-orchestration.yaml, <home>/.agents/configs/agent-orchestration.yaml."
+        - ".yml is accepted at every root. When .yaml and .yml both exist at one root, .yaml is used and the ignored file is recorded as a warning naming it."
+        - "When PI_AGENT_ORCHESTRATION_PATH is set in the injected env, only that file is read and no root is read. A relative path resolves from the injected cwd."
+        - "A missing or unreadable file named by PI_AGENT_ORCHESTRATION_PATH is a problem. A missing root file is not a finding; the loader records it as read false with a reason."
+        - "A file that fails to parse is refused with a problem that names the file and its line number. Duplicate keys are a parse error. Line numbers come only from parse failures; value checks report field paths, not positions."
+        - "The loader returns a sources list in priority order, one entry per root shaped { root, path, read, reason }. Root values are workspace, pi, agent. With PI_AGENT_ORCHESTRATION_PATH set, the single entry's root names the env var."
+        - "Tests use temporary directories only, set HOME to a temp directory, and delete PI_AGENT_ORCHESTRATION_PATH and PI_LEDGER_PATH before each case. One regression test shows that the loader reads nothing outside the injected roots."
+      constraints:
+        - "Use the shared YAML subset in lib/yaml.ts; do not add a YAML dependency."
+        - "Tests must never read a real ~/.pi or ~/.agents."
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+          - lib/yaml.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/load.test.ts
+          - lib/yaml.ts
+      tests:
+        - extensions/agent-orchestration/load.test.ts
+      limitations:
+        - "Merging and value checks are not part of this item; later items consume LoadResult.documents."
+        - "index.ts and check.ts do not exist yet, so the edge that injects { cwd, home, env } is still owned by ao-check-tool."
+        - "The change is in the shared YAML subset, so it applies to every consumer of parseYaml, not only agent-orchestration configs; a previously accepted duplicate key inside a flow collection now fails to parse."
+        - "No fixture or real data was checked for documents that relied on last-wins behaviour inside a flow collection; the full suite passing is the evidence available."
+      summary: "Closed the open finding by making the shared parser refuse duplicate keys in every mapping it produces, not block mappings only. scalar() now takes the source line number from valueOnLine and refuses a repeated key inside a flow map with the same wording as the block path (`duplicate key <key> on line <n>`); a flow collection lives on one line, so nested values share that line. load.test.ts gained a case reached through loadConfigFiles writing `model: { provider: strata, id: x, id: y }`, asserting ok false, a problem naming the file and line 1, the source recorded as read false with reason `could not be parsed: duplicate key id on line 1`, and no document produced. The documentation alternative in the finding was not taken: plan/2026-12-09_agent-orchestration.md:59 states duplicate keys are a parse error for this config format, so the parser rule is the single spelling. Validation ran through just test: exit code 0, agent-orchestration test pass=15 fail=0 including the new case, ui-capture test pass=144 fail=0, feature-ledger check pass=1 and feature-ledger test pass=135 fail=0, so existing lib/yaml.ts consumers (extensions/ui-capture/spec.ts, extensions/feature-ledger/ledger.ts) still pass. The __proto__ message in the flow branch was left unchanged to keep the fix narrow; its position still comes from valueOnLine."
+      commits:
+        start: e98f112abe8897b76be7eaa1b9ed98b20cd3960d
+        end: 06ae8b2f3f9638cd03d7f4ba32d79c0c4400c67d
+        submissions:
+          - 6d1eefd4033fbaa72340628de6c2c16ef19940a6
+          - 06ae8b2f3f9638cd03d7f4ba32d79c0c4400c67d
+    - id: ao-config-merge
+      status: done
+      goal: "Merge the parsed root files into one config. See plan/2026-12-09_agent-orchestration.md, section Config file (field-by-field deep merge) and resources/config-format.md requirements under Skill file contents."
+      short_goal: "Deep-merge the root files field by field, with higher-priority roots winning."
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - "Objects merge recursively; a value in a higher-priority file replaces the same field in a lower-priority file."
+        - "Arrays are replaced, never concatenated."
+        - "A model object ({ provider, id }) is atomic; it is replaced whole, not merged."
+        - "Shorthand defaults.model: <id> under a provider is normalised to { provider, id } before the merge."
+        - "The merged result keeps, for every field, the file it came from, so later problem lines can name the originating file."
+        - Unit tests cover each rule above with in-memory inputs.
+      constraints:
+        - "Unknown-key checks run on the merged result, in ao-config-validate, not here."
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/merge.test.ts
+      tests:
+        - extensions/agent-orchestration/merge.test.ts
+      limitations:
+        - "Origins record the path where a value was taken whole; individual descendants of such a value are resolved by fieldOrigin walking up the path instead of being stored separately."
+        - "Shorthand normalisation covers only string values at providers.<name>.defaults.model; top-level defaults.model requires provider and id together and is validated elsewhere."
+      summary: "Added mergeDocuments() and fieldOrigin() to extensions/agent-orchestration/config.ts. Documents are merged in priority order highest first: plain maps merge key by key, an already-set field keeps the higher-priority file's value, arrays are replaced rather than concatenated, and a model object (a field named model holding a map) is atomic and replaced whole. Shorthand providers.<name>.defaults.model strings are normalised per document into { provider, id } before merging, so a higher-priority model object replaces them as one unit; non-string shorthand is left untouched for the validator. MergedConfig carries origins, a field-path -> source-file map recorded whenever a value is taken from a file; fieldOrigin resolves any field path, walking up so a field inside a value taken whole names its file. Unknown keys are not checked here, per the item constraint. New tests in extensions/agent-orchestration/merge.test.ts cover each rule with in-memory inputs and placeholder paths, plus input purity. Observed: node --test on merge.test.ts 8 pass / 0 fail; just test full suite exit 0, agent-orchestration group 23 pass / 0 fail, all other groups unchanged and passing. No pending findings were assigned."
+      commits:
+        start: e52bff8148b13c193175cf63727a758baf52773e
+        end: e2459e0f7e9892f8e909d11b899aa815eddeb7bd
+        submissions:
+          - e2459e0f7e9892f8e909d11b899aa815eddeb7bd
+    - id: ao-config-validate-values
+      status: done
+      goal: "The value and key checks of the shared validation gate. See plan/2026-12-09_agent-orchestration.md, sections Config file (validation gate, range checks, refusal shape) and Scoring configuration."
+      short_goal: "Validate keys, values, and the scoring block of the merged config through one gate."
+      review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-ecf2920d-8a0c-4871-9631-de5eeb30feca
+          status: closed
+          details: "extensions/agent-orchestration/config.ts:320 refuses an unknown weight award name, but no test exercises that branch. validate.test.ts:60 asserts only an unknown weight group (`extra_group`) and lines 66-71 cover other levels; every award name used in validate.test.ts:113-121 exists in QUERY_SCORES."
+          rationale: "The acceptance criteria require unit tests covering each refusal and the submitted summary claims 'Unit tests cover every refusal'. A wrong allowed list or skipped check on that path would regress silently with a green suite."
+          severity: minor
+          required_checks:
+            - "Add a case asserting `<file>: scoring.weights.shared.<unknown_name> is an unknown key (expected one of provider, model, provider_model)` naming the originating file."
+            - "Run just_test (or `just agent-orchestration test`) and record output showing the added case passes."
+          first_found_iteration: 0
+        - id: finding-1b9ad8cc-dc9a-4f1e-8f16-d53ec7afdd29
+          status: closed
+          details: "extensions/agent-orchestration/validate.test.ts:13 declares PI_ROOT, which is never referenced in that file; the gate test at lines 137-146 builds the pi-root path inline instead."
+          rationale: A dead declaration reads as intended coverage of a second root through checkValues and misleads a reader about what this file proves.
+          severity: nit
+          required_checks:
+            - "Remove PI_ROOT from validate.test.ts or use it in the gate test, then re-run the agent-orchestration tests and confirm they still pass."
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "One gate entry point resolves the path, reads once, merges, and checks. All three tools will use it later."
+        - "The gate returns { path, ok, problems, warnings }; ok is false only when problems is non-empty, and isError is set only when problems is non-empty. A warning does not fail the check."
+        - "Unknown top-level keys (allowed: scoring, defaults, providers, complexities) and unknown block keys are refused on the merged result."
+        - "thinking outside off, minimal, low, medium, high, xhigh, max is refused."
+        - "parallel must be an integer, -1 or 1 or greater."
+        - "A model default needs provider and id together; one without the other is refused."
+        - "scoring: each weight a number in (0, 1]; threshold in (0, 1); result_cap an integer of 1 or more; unknown weight keys refused."
+        - "scoring.weights deep-merges over the built-in constants; a key the user leaves out takes the constant. The gate returns this effective scoring config."
+        - "Each problem line names the field path and the originating file, for example complexities.low-local.agents.worker.thinking must be one of ..."
+        - Unit tests cover each refusal and the effective scoring merge.
+      constraints:
+        - "Cross-reference checks are the next item, not this one."
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/validate.test.ts
+      tests:
+        - extensions/agent-orchestration/validate.test.ts
+      limitations:
+        - "GateResult.path semantics were not defined by the plan (the plan documents per-root sources); chose env-named file, else highest-priority contributed root file, else empty string."
+        - "Non-mapping blocks are skipped without a problem line; shape/type errors belong to the cross-reference item."
+        - "isError belongs to the tool wrappers, not this module."
+        - "No implementation change in config.ts; the finding asked only for coverage of an existing branch."
+        - "isError remains a tool-wrapper concern, not this module."
+      summary: "Review-fix round on the two open findings; no production code changed. Added a unit case for the unknown-weight-award branch at extensions/agent-orchestration/config.ts:320: one assertion for scoring.weights.shared.<unknown_name> against its own group list (tags, name_partial), and one for scoring.weights.provider.<unknown_name> against provider, model, provider_model read through a second root so the line still names the originating file. Removed the dead PI_ROOT declaration from validate.test.ts as finding 1b9ad8cc required; the gate test keeps building its pi-root path inline from the temporary fixture. Ran just_test through the exposed tool: every group passed, including agent-orchestration test pass=34 fail=0, and the added case reported passing. Both findings' required checks are satisfied by this change; nothing outside these two files was touched."
+      commits:
+        start: 44232552ad9bbc163cc208abdddf64598ac6b809
+        end: f17e947b26f8cf333458da3a3048436f2bca8503
+        submissions:
+          - 657805ae6cefb1311eacfcaa5cab1495fb156453
+          - f17e947b26f8cf333458da3a3048436f2bca8503
+    - id: ao-config-validate-refs
+      status: done
+      goal: "Cross-reference checks of the validation gate. See plan/2026-12-09_agent-orchestration.md, section Config file (cross-reference checks)."
+      short_goal: "Check that defaults and agent entries point at complexities, providers, and models that exist."
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - defaults.complexity must name an existing complexity.
+        - "Every model reference ({ provider, id }) in defaults, complexities.<name>.defaults, and complexities.<name>.agents.<role> must point at a provider and model id under providers."
+        - "A provider's shorthand defaults.model must name a model id under that provider."
+        - Each problem names the field path and the originating file.
+        - Unit tests cover each check with a passing and a failing case.
+      constraints: []
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/validate.test.ts
+      tests:
+        - extensions/agent-orchestration/validate.test.ts
+      limitations:
+        - "A name pointing into a block that is not a mapping is treated as absent rather than reported as a shape problem; the plan leaves shape reporting for such blocks undefined."
+        - "Problem-line order follows the document walk, so the cross-reference lines come after the key/value lines in checkConfig output."
+      summary: "Added checkCrossReferences in extensions/agent-orchestration/config.ts, run on the merged result and appended to the gate's problems in checkConfig. It resolves defaults.complexity against complexities, every model object in top-level defaults, complexities.<name>.defaults and complexities.<name>.agents.<role>, and a provider's shorthand defaults.model (normalised before merge, so it reads through the same path). Each line goes through one reporter shared with checkValues, so it names the field path and the file that supplied the field. Resolution is by presence only; half a pair or a non-mapping value stays reported by the value pass, which runs first. Tests in validate.test.ts cover each of the three checks with a passing and a failing case, plus a multi-root gate test where one reference resolves across roots and two lines name their own originating files. Validation observed through just_test: agent-orchestration group pass=38 fail=0, whole suite exit code 0."
+      commits:
+        start: fa11056674f2a8541c988e4e74a29e3851d7bd85
+        end: 635793e8d8f7e233886255c79f882af0c32d4463
+        submissions:
+          - 635793e8d8f7e233886255c79f882af0c32d4463
+    - id: ao-terms
+      status: done
+      goal: "Normalise query terms and role names. See plan/2026-12-09_agent-orchestration.md, section Scoring (matching rules), and decision 4 in \"Decisions made during ledger authoring\"."
+      short_goal: Add term and role normalisation as pure functions.
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - "A term is one whitespace-delimited token, lowercased, with surrounding punctuation stripped."
+        - Terms shorter than three characters are skipped.
+        - "Role names are trimmed and lowercased, then one trailing s is always stripped. The same function is applied to config role keys, so reviewers matches reviewer and process matches process."
+        - "Unit tests cover punctuation, case, short terms, and plural roles."
+      constraints:
+        - No fuzzy spelling correction and no stemming beyond the one trailing s on roles.
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/terms.test.ts
+      tests:
+        - extensions/agent-orchestration/terms.test.ts
+      limitations:
+        - "Splitting prose into whitespace-delimited tokens is left with the skill per the plan; these functions take one token already, so no splitter is added here."
+        - "The functions are not yet called by the scoring engine or role lookup; wiring belongs to the later scoring item."
+      summary: "Added MIN_TERM_LENGTH (3), normalizeTerm(raw) in extensions/agent-orchestration/config.ts — trims, lowercases, strips surrounding punctuation only at the edges (internal punctuation such as qwen3.8-flash-next is kept), returns null for a term below three characters so the caller skips it; and normalizeRole(raw) — trim, lowercase, remove exactly one trailing s, applied to query roles and config role keys alike. No fuzzy correction, no other stemming. Unit tests in extensions/agent-orchestration/terms.test.ts cover case, edge punctuation, internal punctuation, short-term skipping plus the three-character boundary, and plural/single/odd-case roles (\"reviewers\" matches \"reviewer\", \"Process\" equals the key \"process\"). Validation: `just test` through just_test — every group passed, agent-orchestration group pass=46 fail=0 (was 45+1 before fixing my own wrong expectation that 'analysis' lost an 'is'; correct behaviour is one trailing s -> 'analysi'). Nothing else in the repo was touched."
+      commits:
+        start: 1ce5cbf1225189d0331a4d29cd4029adc1c75eee
+        end: 9730249896bf9172b9ee52e9ca79aca7afdae511
+        submissions:
+          - 9730249896bf9172b9ee52e9ca79aca7afdae511
+    - id: ao-score-providers
+      status: done
+      goal: "Score model rows for the providers tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations A and C), Fixture coverage, and decisions 8 and 9 in \"Decisions made during ledger authoring\"."
+      short_goal: "Score each model row against provider, model, and tag terms with one award per term."
+      review: true
+      failed_reviews: 4
+      findings:
+        - id: finding-6a7bdce8-f9f9-4b1b-a2b2-500f82546570
+          status: closed
+          details: "extensions/agent-orchestration/score.test.ts asserts explicit-field awards only with an empty tags list (score.test.ts:78, :85, :92, :97, :99); there is no case combining a model field with tag terms, none combining both fields with tags, and no case where a shared.name_partial term sits alongside tag membership on one row."
+          rationale: "Acceptance criterion 8 and the plan's Fixture Coverage table require each mechanic tested alone AND combined with tags. The combination arithmetic (field award plus per-term awards) is currently only implied by code reading, not asserted, so a regression in the additive path would go unnoticed."
+          severity: minor
+          required_checks:
+            - "Add three cases to extensions/agent-orchestration/score.test.ts: model field plus a tag term on the same row (expect 0.3 + 0.2 = 0.5), provider and model fields together plus a tag term (expect 0.4 + 0.2 = 0.6), and a name-substring term alongside a tag-membership term on one row (expect 0.1 + 0.2 = 0.3). Run the project validation through the exposed just test recipe and confirm the agent-orchestration group passes."
+          first_found_iteration: 0
+        - id: finding-a1ec48e1-6f46-42de-88f7-98c1ad6448a9
+          status: closed
+          details: "The recorded limitation says non-string entries in a tags list are silently skipped, but that holds only for config-side lists via comparableTags (config.ts:513-515). Query-side signals.tags goes straight into normalizeTerm at config.ts:548, which calls raw.trim() at config.ts:44 and throws TypeError on a non-string entry."
+          rationale: "A limitation that overstates what the engine tolerates can mislead a reader into thinking an unquoted YAML-style numeric tag reaching the query path is handled; either the wording or the guard needs to match the actual behaviour."
+          severity: nit
+          required_checks:
+            - "Restrict the limitation wording to config-side tag lists, or skip non-string entries before normalising them; then pass a numeric entry as a query tag through scoreProviderRows and record whether it is skipped or throws, and re-run the project validation through the exposed just test recipe."
+          first_found_iteration: 0
+        - id: finding-4914cbda-474b-42cd-b5f9-53d1be6f0e3e
+          status: closed
+          details: "plan/2026-12-09_agent-orchestration.ledger.yaml lines 299-304 hold two exact duplicates (line 299 == 302, line 301 == 304) and a superseded claim: line 300 states non-string tag entries are silently skipped without limiting that to config-side lists, which contradicts line 303's correct statement that a non-string entry in signals.tags throws TypeError."
+          rationale: "Duplicate and contradictory limitation entries make the record read as though both behaviours are equally true; the reader cannot tell which statement is current, so the misleading wording the earlier finding asked to restrict still stands on its own."
+          severity: nit
+          required_checks:
+            - "Remove the duplicated limitation lines and qualify or delete the blanket silent-skip line so only the two-sided statement remains, then re-read the item with ledger_get_feature and confirm no duplicate limitation entries remain."
+          first_found_iteration: 1
+        - id: finding-0561e016-62aa-47f4-a7c1-18e5ab72a6b0
+          status: closed
+          details: "extensions/agent-orchestration/config.ts:534-541 termAward returns awards in a fixed source order (exact provider name, exact model name, own tags, parent tags, name substring), which equals max(award) only while the effective weights keep the built-in size order. weightValue at config.ts:281-283 accepts any finite weight in (0, 1] per award and no check anywhere enforces ordering between groups, so a valid config such as scoring.weights.shared.name_partial = 0.5 with shared.tags = 0.2 makes a term that is both a tag member and a name substring take 0.2 instead of the highest award it qualifies for."
+          rationale: "Acceptance criterion 4 requires each term to take the highest award it qualifies for, and criterion 6 requires scores to come from the effective config; score.test.ts shows an override of shared.tags works, so once a consumer reorders two award values the engine silently takes the lower one and no test asserts either behaviour, so the deviation stays invisible until a user config triggers it."
+          severity: minor
+          required_checks:
+            - "Call scoreProviderRows on the plan fixture with effectiveScoring({ weights: { shared: { tags: 0.2, name_partial: 0.5 } } }) using a term that is both a member of a model row's own tags and a substring of its name, and record whether the awarded value is 0.5 or 0.2; then either compute the maximum across the qualifying awards in termAward or state/enforce that configured weights must preserve the documented order, and run the project validation through the exposed just test recipe."
+          first_found_iteration: 3
+      acceptance_criteria:
+        - "The scored unit is one model row (provider plus model id)."
+        - "Explicit fields: provider only matching 0.3, model only matching 0.3, both matching the row 0.4 in total (not 0.6). Matching is exact or substring in either direction."
+        - "Explicit names add score only; rows of other providers stay candidates."
+        - "Each tag term takes exactly one award, the highest it qualifies for. Exact equality with a provider or model name 0.3, membership in the item's tags 0.2, substring of a name 0.1."
+        - "A model row reads its own tags first; the parent provider's tags are used only for terms the model does not carry. A term never earns twice."
+        - "Weights come from the effective scoring config, not hard-coded numbers."
+        - The total is clamped at 1.0.
+        - "Tests reproduce simulation A (0.4) and simulation C (0.8), the tag-less model fallback, sonnet against claude-sonnet-5.5 (0.1), provider only, model only, provider and model, each alone and with tags, and a fixture above 1.0 before the clamp."
+      constraints:
+        - "Scoring does not apply the threshold or the cap; ao-results does."
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/score.test.ts
+      tests:
+        - extensions/agent-orchestration/score.test.ts
+      limitations:
+        - "No type-check step exists in this repo; validation was the exposed just test recipe (node --test), which strips types rather than checking them."
+        - "Non-string entries in a tags list contribute nothing on either side: a config-side list drops them in comparableTags (config.ts:515) and scoreProviderRows filters them before normalizeTerm (config.ts:550). Element types belong to the tool schema, so this records behaviour, not validation. [Orchestrator note: earlier rounds appended duplicate and superseded entries here; submit appends, so the duplicates were removed by hand under the user's authorization.]"
+        - "termAward takes the maximum of the awards a term qualifies for rather than enforcing the documented size order between weight groups; that follows acceptance criterion 4 as written, so no new validation rule was added to checkValues."
+      summary: "Round 4 for finding-0561e016 only. Required check observed before the change: scoreProviderRows on the plan fixture with effectiveScoring({ weights: { shared: { tags: 0.2, name_partial: 0.5 } } }) and the term \"github\" (a member of claude-sonnet-5.5's own tags and a substring of github-copilot) awarded 0.2 — the lower value — because termAward returned awards in fixed source order. Chose the first option the finding allows, compute the maximum across qualifying awards, since acceptance criterion 4 states the highest award is the rule and criterion 6 requires scores from the effective config; no ordering constraint between weight groups was added. termAward now collects every award the term qualifies for and returns Math.max over them, so exact equality also compares against the substring award it qualifies for by definition, and membership counts once whichever list answers. Added score.test.ts test \"the highest qualifying award wins even when a config reverses the built-in order of two values\": asserts 0.5 for the reversed table on the plan fixture, plus an exact-name term taking 0.5 over its 0.1... asserting max(name award, substring award). Validation through the exposed just test recipe: agent-orchestration group pass=65 fail=0 (was 64), all fifteen groups pass, exit code 0. No other item touched and no existing assertion changed."
+      commits:
+        start: 54317c510de3a501de17d82b66ecf2ebb63357c4
+        end: 2af6ba816cad27280eee3c1559c939b9686a3d24
+        submissions:
+          - d73b3f1ae5bceef626c7bbb5206a01743f87b8f8
+          - 5ef34af64e73d78af5b91a659c0e2a80fc290c24
+          - 8697586aae0185b4ef9934f10fb3e83c2209db38
+          - 8e9c25a7ef7e29626c1e1abf7201f2fd655b8cd4
+          - 2af6ba816cad27280eee3c1559c939b9686a3d24
+    - id: ao-score-complexities
+      status: done
+      goal: "Score complexity entries for the complexities tool. See plan/2026-12-09_agent-orchestration.md, sections Scoring, Worked calculation breakdown (simulations B and D), Fixture coverage, and decision 7 in \"Decisions made during ledger authoring\"."
+      short_goal: Score each complexity entry against the optional complexity name field and tag terms.
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - The scored unit is one complexity entry.
+        - The optional complexity field earns 0.4 on exact equality and 0.3 on a substring match.
+        - "Each tag term takes one award, the highest of exact name equality 0.4, tag membership 0.2, or name substring 0.1. A tag term never earns complexity.partial."
+        - The role does not add score.
+        - "Tests reproduce simulation B (0.4) and simulation D (0.8), complexity partial and exact through the complexity field alone and with tags, and name_partial on a complexity name."
+      constraints: []
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/score.test.ts
+      tests:
+        - extensions/agent-orchestration/score.test.ts
+      limitations:
+        - "The engine returns rows in config order without applying threshold, cap, tie reporting or the role lookup, which belong to ao-results."
+        - "Role is accepted on the signals type only so callers can carry it through; nothing in this item resolves agents.<role> or the fill order."
+      summary: "Scored unit is one complexity entry. Added scoreComplexityRows plus ComplexityQuerySignals/ScoredComplexityRow in config.ts: the optional complexity name field awards exact equality 0.4 or a substring hit 0.3, and nothing when the field matches no row; each tag term takes max(exact-name 0.4, tag membership 0.2, name_partial 0.1) and never earns complexity.partial; role presence adds no signal. Term normalisation, comparableTags, nameMatches and reportedScore are shared with the providers engine through normalizedTerms. Threshold, cap, ties and sorting stay outside the engine, so every walked entry comes back unfiltered. Tests in score.test.ts assert simulation B (low-local 0.4) and simulation D (remote-low 0.8), field exact and partial alone and combined with tags, name_partial on a complexity name, precedence against reversed weights, and that a query with a role scores identically without one. Validation: just test, all groups pass, agent-orchestration group 74 pass / 0 fail."
+      commits:
+        start: 8303e0bb0f7528471e1e030f7e3c66c835f1325b
+        end: 5c466c86185baae636e0d6d79e484ec97c8d5539
+        submissions:
+          - 5c466c86185baae636e0d6d79e484ec97c8d5539
+    - id: ao-resolve
+      status: done
+      goal: "Fill identity and attributes for a scored candidate. See plan/2026-12-09_agent-orchestration.md, sections Attribute fill order, Identity resolution, and orchestrate_complexities (role lookup and source_layer)."
+      short_goal: "Resolve provider, model, thinking, and parallel through the fill order with source_layer."
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - "thinking and parallel fill from the first layer that defines them: query override, complexities.<c>.agents.<role>, complexities.<c>.defaults, providers.<p>.models.<m>, providers.<p>.defaults, top-level defaults; otherwise null with an unresolved note."
+        - "A higher layer that defines parallel -1 wins over a lower positive value; there is no min-of-layers rule."
+        - "Identity: only a provider picks the best-scoring model under it, else the provider's defaults.model; only a model id takes the provider where it appears; neither and no default gives null with a not-found note."
+        - "A role without an entry under the matched complexity uses that complexity's defaults, and source_layer names complexities.<name>.defaults."
+        - "Every resolved row carries source_layer naming the config path that supplied its values. source_layer names the layer that supplied identity: the role entry, the complexity defaults, or the model row. When thinking or parallel came from a different layer, the response states which layer supplied each field."
+        - "For a no-signal complexities query, defaults.complexity selects the complexity. When it is unset, report null with an unresolved note rather than picking one."
+        - "Identity for a matched complexity comes from its agent entry, else its defaults, else the top-level default chain. When none supplies a provider and model, report null with a not-found note."
+        - "There is no borrowing between the two tools' layers."
+        - "Tests show simulation B gets parallel 5 from the role entry and simulation D gets -1 from the model layer, where identity comes from agents.reviewer while thinking and parallel come from the model layer, plus the unknown-role, unresolved-null, and default-chain selection through defaults.complexity cases."
+      constraints:
+        - "Nothing is invented; an unset value is null."
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/resolve.test.ts
+      tests:
+        - extensions/agent-orchestration/resolve.test.ts
+      limitations:
+        - "Threshold, result cap, best_score and tie reporting belong to item ao-results, so bestCandidate keeps config order on ties here."
+        - "Resolution reads present values as written, which assumes the gate ran first; shape checks are not repeated here."
+        - "field_layers records only fields supplied by a different layer than identity, as specified in the plan's output contract."
+      summary: "Added fill-order identity and attribute resolution to extensions/agent-orchestration/config.ts: per-field layers walk query override, role entry or complexity defaults, resolved model row, provider defaults, top-level defaults, then null plus an unresolved note. Identity is fixed before attributes fill; nothing is invented, -1 beats a lower positive value, and each tool walks only its own layers. Every resolved row reports source_layer for identity plus field_layers naming any layer that supplied thinking or parallel differently. Query signals carry optional thinking/parallel as layer 1. Added extensions/agent-orchestration/resolve.test.ts with 13 tests asserting the documented worked simulations B and D at their exact values, including per-layer reporting when thinking and parallel come from providers.github-copilot.models.claude-sonnet-5.5 while identity comes from complexities.remote-low.agents.reviewer, plus unknown-role fallback, plural/singular role matching, unresolved-null notes, identity rules, default-chain selection through defaults.complexity, and no cross-tool borrowing. Validation: just_test exit 0, agent-orchestration group pass=88 fail=0, feature-ledger check pass=1 fail=0."
+      commits:
+        start: d0216cb1240ca6514a6baac5a0213b15860e491b
+        end: 61f59e382ce70bc856b81fb0138a0edfceb449fa
+        submissions:
+          - 61f59e382ce70bc856b81fb0138a0edfceb449fa
+    - id: ao-results
+      status: done
+      goal: "Turn scored and resolved candidates into the response shape. See plan/2026-12-09_agent-orchestration.md, sections Scoring (threshold, cap, ties, no-signal exception), Tool contracts, and decisions 5 and 10 in \"Decisions made during ledger authoring\"."
+      short_goal: "Apply threshold, cap, ties, best_score, and the no-signal default chain per query."
+      review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-d9844a16-8125-41e7-9bbe-ae8a27489f37
+          status: closed
+          details: "config.ts:773-776 fixes provider/model identity from the named query fields before reading `candidates`, and config.ts:807-809 (`const chosen = selected === undefined ? bestCandidate(candidates) : undefined`) does the same for a named complexity, so the per-candidate loop at config.ts:1043 and config.ts:1086 gives every passing row the same identity. Repro: providers.strata.models.alpha{tags:[cheap]} plus providers.github-copilot.models.beta{tags:[cheap]}, query {label:\"worker\",provider:\"strata\",model:\"alpha\",tags:[\"cheap\"]} -> alpha scores 0.6 (provider_model 0.4 + tag 0.2), beta 0.5 (provider 0.3 + tag 0.2); both are >= threshold 0.3, so results holds two rows that both name strata/alpha with source_layer providers.strata.models.alpha and differ only in score. The same shape occurs when a complexities query names an entry while another entry passes on tags."
+          rationale: "The plan states explicit names add score and do not filter, so rows from other entries can still pass, and each row must name its own match (`complexity` is \"the matched complexity name\"; source_layer names the path that supplied that row's values). As written the caller cannot tell which config entry earned a score, and duplicate identities read as a bug in the response. No test covers multi-row output with name fields - every results.test.ts fixture uses single-row or unnamed-field queries, so the contract gap is untested."
+          severity: major
+          required_checks:
+            - "Add a results.test.ts case where a providers query names both provider and model and two candidates pass, asserting each row reports its own provider/model and source_layer."
+            - "Add the matching complexities case where a named complexity coexists with another entry passing on tags, asserting each row names its own entry."
+            - Re-run just_test and confirm the agent-orchestration group still passes.
+          first_found_iteration: 0
+        - id: finding-00646cac-d9a7-430f-9bb1-2f02be5942ed
+          status: closed
+          details: "results.test.ts:77 and results.test.ts:95 assert `source_layer: \"defaults\"` for tag-only providers queries, but the plan's Tool contracts example JSON for orchestrate_providers shows `\"source_layer\": \"providers.strata.models.qwen3.8-flash-next\"` for input `{queries:[{label,tags}]}`. The asserted behavior follows the earlier item's choice recorded at resolve.test.ts:270-281 (\"the top-level default chain supplies identity when no name is given\")."
+          rationale: "Both readings produce identical effective values here, so this is a documentation/assertion contradiction rather than a behavioral defect: a reader comparing tool output to the plan's documented example gets a different source_layer. It needs reconciliation of the plan text against the assertion, decided by the supervisor because the semantics belong to ao-resolve, not re-decided in this item."
+          severity: minor
+          required_checks:
+            - "Confirm which reading is authoritative for a tag-only providers query - the plan Tool contracts example or resolve.test.ts:270-281 - and make results.test.ts:77/:95 agree with it."
+            - "If the plan text is authoritative, update the plan example instead of the code and note the dependency on ao-resolve."
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "Query ids are positional (q1, q2, ...) in request order."
+        - "Presence and type are owned by the tool schema (ao-query-tools). This item owns content: a label must be a non-empty string after trimming, and two queries with the same label in one call refuse the whole call with a problem naming the query index. The label is echoed unchanged on the query echo entry and on every result row."
+        - "Rows pass when score >= threshold, sorted by score, at most result_cap rows per query; truncated is true on a row when the cap cut off more candidates, otherwise false."
+        - "Each query echo entry carries best_score, tie, and notes. When two or more rows share the top score, tie is true there and on each tied row, and a tie note is added."
+        - "When no row passes, results is empty for that query, best_score shows the highest score seen, and a note says why nothing passed."
+        - "A query with no signals (empty tags and no provider, model, or complexity name) returns the default-chain result at score 0, regardless of the threshold."
+        - The response includes effective_config with threshold and result_cap.
+        - "Tests cover threshold inclusivity, cap and truncated, ties, zero passing rows, no-signal queries for both tools, and labels (echo on queries and rows, missing, empty, and duplicate)."
+      constraints: []
+      files:
+        in:
+          - extensions/agent-orchestration/config.ts
+        out:
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/results.test.ts
+      tests:
+        - extensions/agent-orchestration/results.test.ts
+      limitations:
+        - "checkQueryLabels is exported but not yet wired into a tool handler; ao-query-tools owns the schema and calls it before scoring."
+        - "The no-signal path returns one row, so its cap can never truncate (cap is always 1 or more)."
+        - "No CLI or skill documentation was added for the response shape; this item's files.out covers config.ts and results.test.ts only."
+        - "The plan's Tool contracts example words source_layer for a tag-only providers query as the model row path, while the engine reports the top-level default chain when that chain defines an identity; the assertions follow the rule recorded by ao-resolve, so the plan text still disagrees with them and needs reconciliation by the supervisor."
+        - "checkQueryLabels is exported but not yet wired into a tool handler; ao-query-tools owns the schema and calls it before scoring."
+        - "The no-signal path returns one row, so its cap can never truncate (cap is always 1 or more)."
+        - No CLI or skill documentation was added for the response shape.
+      summary: "Addressed both open findings without changing scoring or fill-order semantics. In extensions/agent-orchestration/config.ts a passed candidate now supplies identity before any name-based lookup in resolveProviderRow, and resolveComplexityRow selects the entry the row scored on ahead of the named complexity, so several passing rows no longer share one identity; the plan's half-identity rules remain the fallback for a row nothing was scored on, and a query naming nothing still answers through the top-level default chain exactly as ao-resolve records it. Added candidateIdentity as the single spelling of a candidate path, replacing modelCandidatePath so notes and rows cannot disagree. Added results.test.ts cases: a providers query naming provider and model with two candidates passing through different layers (rows name strata/alpha and github-copilot/beta with their own source_layer), and a complexities query naming low while remote passes on tags (each row names its own entry and layer). Finding 00646cac: confirmed the recorded ao-resolve reading is authoritative here — the fixtures already include top-level defaults, so the asserted \"defaults\" value is what the code produces; the test header states this and the plan Tool contracts example's differing wording is left as a limitation rather than re-decided. Validation: just_test via the exposed tool, exit code 0, agent-orchestration group pass=103 fail=0 (two new tests), feature-ledger check pass=1, all other groups pass."
+      commits:
+        start: 80eb7fb1fd00da4ee5b80f3eeb64886284528953
+        end: 12d40e3bdb09c26bb6829a04b7c7a44135869bad
+        submissions:
+          - 7caedf088f40632f8efb946ff57cd1aba9a0a673
+          - 12d40e3bdb09c26bb6829a04b7c7a44135869bad
+    - id: ao-query-tools
+      status: done
+      goal: "Expose the two query tools in Pi. See plan/2026-12-09_agent-orchestration.md, section Tool contracts (orchestrate_providers, orchestrate_complexities)."
+      short_goal: Register orchestrate_providers and orchestrate_complexities in index.ts and in package.json.
+      review: true
+      failed_reviews: 2
+      findings:
+        - id: finding-18d64247-c14a-4952-9579-544040a996c8
+          status: closed
+          details: "The type half of decision 5 cannot fire on the live tool path. pi-ai/dist/utils/validation.js compiles tool schemas with coerce: true (line 13) and validateToolArguments parses through that coercing validator (lines 49-61); pi-schema/dist/coerce.js converts any number, boolean or bigint to String(value) for a node typed string (tryString, and coercePrimitive case \"string\"). So a call sending label: 7 is accepted at argument-validation time as the string \"7\", reaches extensions/agent-orchestration/config.ts:923 checkQueryLabels already coerced, passes its typeof guard, and is echoed as \"7\" rather than as written. Nothing in extensions/agent-orchestration/tools.test.ts asserts what happens for such an input; the test only asserts the schema declares label as a required string and covers whitespace-only labels via checkQueryLabels."
+          rationale: "Decision 5 requires every query label to be a non-empty string after trimming and echoed unchanged. On the tool path the value is never challenged as a non-string, so the observable behaviour for a model that sends a scalar differs from what the plan states, and the recorded limitation leaves it undocumented by any assertion. The duplicate rule itself is unaffected because comparison happens after coercion."
+          severity: minor
+          required_checks:
+            - "Add a tools.test.ts case calling orchestrate_providers with a scalar label (for example { queries: [{ label: 7 }] }) through prepareArguments plus validateToolArguments and assert the observed outcome explicitly: either refusal naming queries[0].label, or acceptance as the coerced string \"7\" echoed unchanged from the coerced value."
+            - Re-run just_test and confirm the agent-orchestration group still reports pass with fail 0 after the added case.
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "extensions/agent-orchestration/index.ts registers orchestrate_providers with input { queries [ { label, provider?, model?, tags?, thinking?, parallel? } ] } and orchestrate_complexities with input { queries [ { label, role, complexity?, tags?, thinking?, parallel? } ] }. queries is a required array and label is a required string in both tool schemas."
+        - Both tools run the shared gate first and refuse with the problem list when problems exist.
+        - "Each query echo entry carries id, label, best_score, tie, and notes. A providers result row carries queryId, label, provider, model, thinking, parallel, score, truncated, and source_layer; a complexities row adds role and complexity."
+        - "Both tools only resolve; they do not dispatch or track children."
+        - package.json pi.extensions lists extensions/agent-orchestration/index.ts.
+        - "Integration-style contract tests run the tool handlers against temp-directory fixtures and assert the output shape, including the refusal path."
+      constraints:
+        - Follow the tool registration style of extensions/feature-ledger/index.ts.
+      files:
+        in:
+          - extensions/agent-orchestration/index.ts
+          - extensions/feature-ledger/index.ts
+          - package.json
+        out:
+          - extensions/agent-orchestration/index.ts
+          - extensions/agent-orchestration/tools.test.ts
+          - package.json
+      tests:
+        - extensions/agent-orchestration/tools.test.ts
+      limitations:
+        - "pi-schema validates with coercion enabled, so a scalar such as label: 7 is accepted at argument-validation time; the test asserts the schema declares label as a required string and covers empty-after-trimming content through checkQueryLabels instead of asserting runtime rejection of a coerced scalar."
+        - "Refusals reach the caller as isError text prefixed with the tool name, following extensions/feature-ledger/index.ts error style; the problem lines themselves are unchanged."
+        - "No conflict found between the plan's Tool contracts section and behaviour already recorded by earlier items."
+        - "The guard cannot see the original type on the JSON-encoded path because decode validates through the same coercing validator; that behaviour is asserted rather than enforced."
+        - "No TypeScript compiler is installed in this repository, so no typecheck was run beyond the tests."
+        - "pi-schema validates with coercion enabled, so a scalar such as label: 7 is accepted at argument-validation time; the test asserts the schema declares label as a required string and covers empty-after-trimming content through checkQueryLabels instead of asserting runtime rejection of a coerced scalar."
+        - "Refusals reach the caller as isError text prefixed with the tool name, following extensions/feature-ledger/index.ts error style; the problem lines themselves are unchanged."
+        - "No conflict found between the plan's Tool contracts section and behaviour already recorded by earlier items."
+        - "The guard cannot see the original type on the JSON-encoded path because decode validates through the same coercing validator; that behaviour is asserted rather than enforced."
+        - "No TypeScript compiler is installed in this repository, so no typecheck was run beyond the tests."
+        - "Accepted limitation (user decision): the split behaviour stays as it is. A non-string label such as 7 is refused naming the query index on the direct tool-call argument path, and accepted as its coerced string form on the JSON-encoded path, because Pi's validator coerces before the content check runs. The plan does not settle scalar types, so engine behaviour is not changed to make the two paths agree; the tests document what each path observes. This iteration changed only a test name and comment wording, no assertion logic."
+      summary: "Confirmed finding-18d64247-c14a-4952-9579-544040a996c8 against the live path before recording anything: extensions/agent-orchestration/tools.test.ts already asserts the observed outcome on both paths, so no assertion logic was changed. The direct tool-call argument path refuses a non-string label naming queries[0].label through requireStringLabels, which reads arguments ahead of Pi's coercing validator; the JSON-encoded path accepts the same input as its coerced string \\\"7\\\" because decode validates through that same coercing validator, so the original type is gone before checkQueryLabels runs. Both assertions still pass. Only wording changed: the case title now names each path's observed behaviour instead of reading as a single enforcement rule, and two comments state plainly that the difference is documented, not enforced. just_test reports agent-orchestration test pass=110 fail=0 before and after the wording change; the full suite reports fail 0 for every group. Engine behaviour was left untouched as decided."
+      commits:
+        start: 4eb5568718ce191aa8b8d8e0d86e599a1fad9a59
+        end: f572ed2360b1b1a20f0bf1f1c765cfbc9c27232c
+        submissions:
+          - 07f98bff1bbb4e73f3ec96347ee1d3daf6f16186
+          - 0998099e37b0b909ebdf099a70cda1d190c99131
+          - f572ed2360b1b1a20f0bf1f1c765cfbc9c27232c
+    - id: ao-check-tool
+      status: done
+      goal: "Add the diagnostic tool, its CLI, and the example config. See plan/2026-12-09_agent-orchestration.md, sections orchestrate_check, resources/example.yaml, and decisions 6, 11, 12, 13, and 14 in \"Decisions made during ledger authoring\"."
+      short_goal: "Add orchestrate_check, check.ts, the example config, and the check line in just test."
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - "orchestrate_check takes {} and accepts no arguments."
+        - "It returns ok, sources, effective_config (merged scoring and defaults; an unset model default is null), providers with their model ids, complexities, roles, tags, and problems."
+        - "roles and tags hold unique strings; every inventory array is sorted by name."
+        - "With PI_AGENT_ORCHESTRATION_PATH set, sources has only that entry."
+        - On problems it returns ok false with the problem list and scores nothing.
+        - "extensions/agent-orchestration/check.ts validates a config through the same gate, by default skills/agent-orchestration/resources/example.yaml, and accepts a path; it exits non-zero on problems."
+        - "check.ts runs the gate in single-file mode on the named file: it reads no root and never calls os.homedir(). A test uses an injected temp home holding a decoy root file and shows the decoy is not read."
+        - skills/agent-orchestration/resources/example.yaml is a self-contained worked example that matches the documented shapes and passes the gate.
+        - "The just test group runs \"agent-orchestration check\" as its own line."
+        - "Contract tests cover the ok and ok-false paths, sources order and read flags, and the env-var case."
+      constraints:
+        - The example has no literal personal paths and nothing that points at a real user config.
+      files:
+        in:
+          - extensions/agent-orchestration/index.ts
+          - extensions/agent-orchestration/check.ts
+          - skills/agent-orchestration/resources/example.yaml
+          - justfile
+        out:
+          - extensions/agent-orchestration/check.test.ts
+          - extensions/agent-orchestration/check.ts
+          - extensions/agent-orchestration/config.ts
+          - extensions/agent-orchestration/index.ts
+          - extensions/agent-orchestration/tools.test.ts
+          - justfile
+          - skills/agent-orchestration/resources/example.yaml
+      tests:
+        - extensions/agent-orchestration/check.test.ts
+      limitations:
+        - "config.ts and tools.test.ts are outside this item's files.in list but had to change: the response builder and single-file gate live in config.ts to reuse the existing gate, and tools.test.ts asserts the exact set of registered tools."
+        - "Single-file mode reports its source with root spelled PI_AGENT_ORCHESTRATION_PATH because ConfigSource.root is a closed vocabulary (workspace|pi|agent|env name); the plan names only the three roots, so no new root value was invented for a file named by path."
+      summary: "Added orchestrate_check (no arguments), reported as data instead of refused, plus extensions/agent-orchestration/check.ts as the CLI for the check action defaulting to skills/agent-orchestration/resources/example.yaml. Both entry points share one gate in config.ts: loadNamedFile/gateFromLoad were extracted so single-file mode reuses the same validator, and buildCheckResponse produces the documented flat shape with sorted unique inventories and merged effective_config. Added the check line to the just test group and contract tests in check.test.ts covering ok/ok-false paths, sources order and read flags, env-var resolution, roles/tags sorting, null defaults, and that single-file mode reads no root."
+      commits:
+        start: 7baeb376e68cfa965b37d18db0b80e6aac7b46c2
+        end: 91a2aff8578c293c560f526ccc1d6a1e8cc28e08
+        submissions:
+          - 91a2aff8578c293c560f526ccc1d6a1e8cc28e08
+    - id: ao-skill-resources
+      status: done
+      goal: "Write the single-source rule files for the skill. See plan/2026-12-09_agent-orchestration.md, sections Skill file contents (resources/config-format.md, resources/query-rules.md) and the Decisions section."
+      short_goal: Write resources/config-format.md and resources/query-rules.md with a test that ties them to the constants.
+      review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-e01dd82b-86ff-4d49-b5c9-c8ff2b21e37f
+          status: closed
+          details: "skills/agent-orchestration/resources/config-format.md 'Quoting caveats' says a bare numeric scalar becomes a number so 'a tag that reads as a number or an id containing a dot must be quoted'. Only fully numeric scalars are converted by lib/yaml.ts scalar() (`^-?(?:0$)|...|^-?(?:0|[1-9]\\d*)\\.\\d+$`); the key regex allows dots, so `qwen3.8-flash-next:` stays a string. The plan wording is narrower ('a tag such as `5` or an id such as `3.5`'), and resources/example.yaml uses unquoted dotted ids (`qwen3.8-flash-next`, `claude-sonnet-5.5`) and passes validation."
+          rationale: "The doc states a quoting requirement the parser does not enforce and contradicts the example file shipped in the same item, so a reader would quote ids unnecessarily or distrust the example. Narrowing to 'an id that reads as a number (such as `3.5`)' matches both the implementation and the plan."
+          severity: minor
+          required_checks:
+            - "narrow the bullet to ids that read as numbers, not any id containing a dot"
+            - "confirm example.yaml's unquoted dotted model ids still parse as strings under lib/yaml.ts scalar()"
+            - re-run the skills test group through just_test
+          first_found_iteration: 0
+        - id: finding-da462ff1-a864-4b10-9121-f79664a59b2f
+          status: closed
+          details: "skills/agent-orchestration/resources/query-rules.md 'One award per term' presents an absolute precedence ('In order: 1. exact equality ... 2. membership in that item's tag list; 3. substring') plus unconditional claims ('A substring hit loses to tag membership, and an exact-name equality beats tag membership'). config.ts termAward returns Math.max(...qualified) (config.ts:549-556) and its comment at config.ts:548 states nothing enforces the built-in size order between groups because every weight accepts (0, 1]. A consumer scoring block deep-merges over the constants (effectiveScoring, config.ts:471-477), so shared.tags=0.4 with complexity.exact=0.3 flips the stated order."
+          rationale: "These resource files are the single source for the rule and the ordering claim can be wrong for any tuned weights block. Qualifying the order as applying to the default values while stating max(award) is the actual rule removes the contradiction without changing documented defaults."
+          severity: minor
+          required_checks:
+            - state that taking the highest configured award is the rule regardless of configured sizes
+            - qualify the numbered order as the order of the default values only
+            - keep the documented default numbers equal to QUERY_SCORES and re-run the skills test group through just_test
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "resources/config-format.md holds the top-level keys, where roles and models may appear, root priority and the deep-merge rule, array replacement, atomic model object, shorthand normalisation, the YAML quoting caveats, and the thinking vocabulary."
+        - "resources/query-rules.md holds the weights, the term definition, the inclusive threshold, the cap, tie reporting, unresolved-value reporting, zero-passing-row behaviour, the complexity field, and the one-award-per-term rule."
+        - "resources/query-rules.md also holds the decision rule for the reader: take the top-scoring row silently when the user gave a specific instruction and exactly one row is at the top; otherwise ask, presenting options labelled with scores and offering the defaults as an option; report a tie rather than picking one; when nothing passes, show the best score observed and ask the user instead of guessing. SKILL.md points here rather than restating this."
+        - "skills/agent-orchestration/skill.test.mjs asserts that the numbers and the thinking values in these two files equal the constants exported by config.ts (value sets, not sentences), and that query-rules.md carries the decision rule stated above."
+        - "skill.test.mjs scans every file under skills/agent-orchestration/, excluding *.test.mjs so the test does not match its own literals. It matches a recipe call, not prose, with a pattern such as \\bjust\\s+[a-z][\\w-]*, and it builds its patterns from fragments so they cannot match themselves."
+        - "The scan lists the forbidden names explicitly: the recipes check, test, skills, and agent-orchestration, and the scripts check.ts and generate.ts. Literal personal paths such as /home/<name> are refused."
+      constraints:
+        - No command defined in this repository appears in a skill file.
+        - Do not restate merge keywords or agent-to-agent inheritance from the permission-mode generator README.
+      files:
+        in:
+          - skills/agent-orchestration/resources/config-format.md
+          - skills/agent-orchestration/resources/query-rules.md
+          - skills/agent-orchestration/skill.test.mjs
+        out:
+          - skills/agent-orchestration/resources/config-format.md
+          - skills/agent-orchestration/resources/query-rules.md
+          - skills/agent-orchestration/skill.test.mjs
+      tests:
+        - skills/agent-orchestration/skill.test.mjs
+      limitations:
+        - "SKILL.md does not exist yet, so the scan currently covers only the two resource files and example.yaml; it will cover SKILL.md when another item adds it."
+        - "The scan treats a forbidden name as a violation only in command position (after `just `, as a whole inline-code span, or as the first token of a fenced line), which is what keeps tool names such as orchestrate_check from being reported as the recipe check."
+        - "No fixture path was added for the test beyond reading repository files; nothing in this item reads HOME, env, or live session state."
+        - "No test file was changed; the required checks were satisfied by rewording plus a direct parse verification of example.yaml under lib/yaml.ts."
+        - "The leading-zero exception in lib/yaml.ts scalar() (a value such as 0092502 keeps its zeros) is not stated in the skill file; the narrowed bullet does not claim anything about it."
+      summary: "Addressed both open findings, changing only the two resource files. finding-e01dd82b: config-format.md 'Quoting caveats' now states that a scalar becomes a number only when the whole value is numeric on its own (quote a tag such as `5`), and that an id whose letters sit around the dots - every model id in example.yaml - is not numeric and stays a string unquoted; this matches lib/yaml.ts scalar() (`^-?0$`, `^-?[1-9]\\d*$`, `^-?(?:0|[1-9]\\d*)\\.\\d+$`) and the shipped example. Verified by parsing skills/agent-orchestration/resources/example.yaml through lib/yaml.ts: providers.strata.models key qwen3.8-flash-next and providers.github-copilot.models key claude-sonnet-5.5 both come back as typeof=string, while bare `5` and `3.5` become numbers. finding-da462ff1: query-rules.md 'One award per term' now states the implementation rule - each term earns exactly one award, the maximum of everything it qualifies for, with no stage tie-break - and presents the numbered order as the order the default values happen to produce, noting that any weight accepts a value above zero and at most one and a consumer scoring block deep-merges over the defaults so tuned values can change which award applies; the consequences are attributed to the default values. The documented numbers were left untouched, so they still equal QUERY_SCORES, and the one-award-per-term wording is intact. No test change was needed: the corrected statements introduce no new numeric literals, so the existing value assertions still cover them. Validation: just_test full suite green, including skills test pass=18 fail=0 and agent-orchestration check pass=1 / test pass=119 fail=0."
+      commits:
+        start: 8a4909a6c5344b1d7512b1ad8ca3e11b33eb3b00
+        end: 3dddd1281cee6715f32424337122983ce1adedd0
+        submissions:
+          - 13fef6b2f638e48658fcd1eea39db70cfc1d9562
+          - 3dddd1281cee6715f32424337122983ce1adedd0
+    - id: ao-skill-router
+      status: done
+      goal: "Write the router and the workflow for the orchestrating agent. See plan/2026-12-09_agent-orchestration.md, sections Skill file contents (SKILL.md, resources/orchestrator-workflow.md), Skill behavior, Parallel ceiling rules, and decisions 2 and 3."
+      short_goal: Write SKILL.md and resources/orchestrator-workflow.md and extend the skill tests.
+      review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-79216a5c-509a-4a10-b2c7-5a4ae0c27295
+          status: closed
+          details: "skills/agent-orchestration/resources/orchestrator-workflow.md:19-22 runs the dispatch handoff as step 7 ('Pass each role's resolved values forward with the work it leads') before applying the parallel ceiling as step 8. Acceptance criterion 3 and plan section Skill behavior require read results, then apply the parallel ceiling, then dispatch."
+          rationale: "The enumerated step order is part of the acceptance criteria; reversing it means the ceiling is applied after children are handed off to dispatch, which is exactly what the wave rule is meant to govern at dispatch time. The delivered file contradicts its own contract."
+          severity: major
+          required_checks:
+            - "Read resources/orchestrator-workflow.md and confirm the numbered steps go read results, then apply the parallel ceiling, then dispatch, in that order."
+            - "After swapping steps 7 and 8, update STEP_TOPICS entries 6 and 7 in skills/agent-orchestration/skill.test.mjs to match and run node --test skills/agent-orchestration/skill.test.mjs; it must pass."
+          first_found_iteration: 0
+        - id: finding-ab3392ac-7fe2-4e61-b628-b1efcb540c56
+          status: closed
+          details: "skills/agent-orchestration/skill.test.mjs:169-196 asserts one keyword per numbered step, but STEP_TOPICS was written from the delivered file's order, so it locks in the reversed order found above instead of detecting it. A bare word such as 'term', 'label' or 'forward' only proves the word appears on that line, not that the step performs the required action, and nothing asserts acceptance criterion 3's requirement that step 1 names no package."
+          rationale: "Keyword-preserving position checks are adequate for detecting a reorder against an expectation taken from the requirements, but they cannot catch a deviation when the expectation was copied from the implementation, and they do not cover the negative condition in the acceptance criteria."
+          severity: minor
+          required_checks:
+            - "Derive the expected topics from the acceptance-criteria order and assert each step states its action (invoke any available subagent skill, extract signals as terms, build one call per tool, read results, apply the ceiling, dispatch), not a single word."
+            - "Add an assertion that step 1 contains no package name while still telling the agent to invoke any available subagent skill, and run the skills test group through the exposed just tools."
+          first_found_iteration: 0
+        - id: finding-ff7ec660-0564-4fdf-8a19-3dc7af7cb1b4
+          status: closed
+          details: "skills/agent-orchestration/SKILL.md:32-33 states the cross-call label and correlation rule that acceptance criterion 4 assigns to workflow step 5 (resources/orchestrator-workflow.md:14-17), and that file line 4 claims it does not restate rules belonging to SKILL.md. The same rule now exists in two places inside the skill."
+          rationale: "Two copies can drift apart, and the workflow contradicts its own no-restatement claim, so a future edit could change one copy and leave the other stale."
+          severity: nit
+          required_checks:
+            - "Confirm the labeling/correlation rule lives in exactly one owner - keep it in workflow step 5 per acceptance criterion 4 and have SKILL.md point to it by reference, or narrow the workflow header claim - then confirm no second copy remains in either file."
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "SKILL.md frontmatter has name agent-orchestration and a description that states what and when, within 1024 characters, with no angle brackets. Its trigger phrases cover choosing a model for a subagent, naming a provider to use, and a mixed request such as a cheap remote worker with high-thinking local reviewers. Negative triggers: not used for plain delegation when the user already named the model, and not used for task lists unrelated to subagent selection."
+        - "SKILL.md is a short router - the ownership split, a Resources table, the routing rule for the three tools, the ambiguity and tie rule by reference to resources/query-rules.md, and the parallel ceiling duty."
+        - "resources/orchestrator-workflow.md lists the steps in this order: invoke any available subagent skill so the agent knows its real roles and tools (no package named); read the routed resource files; run orchestrate_check at the start of the process to learn what is available; extract signals per role using the term definition in query-rules.md; build one call per tool needed, since a mixed request needs both; read results; apply the parallel ceiling; dispatch."
+        - "The workflow tells the agent to give every query a unique label naming the role or purpose it serves (for example worker or reviewer-security), to use the same label in both tools for a mixed request, and to match result rows to roles by label."
+        - "The parallel ceiling text says parallel is a ceiling, -1 is unlimited, roles that resolve to the same model share one ceiling, extra children run in waves with a note, and tags such as sequential have no built-in meaning."
+        - "skill.test.mjs also asserts that the frontmatter parses, the name matches the folder, the description limits hold, and every bundled path named in SKILL.md resolves from the skill root."
+      constraints:
+        - "Skill files name the tools orchestrate_providers, orchestrate_complexities, and orchestrate_check, and no command of this repository."
+        - No subagents/ directory.
+      files:
+        in:
+          - skills/agent-orchestration/SKILL.md
+          - skills/agent-orchestration/resources/orchestrator-workflow.md
+          - skills/agent-orchestration/skill.test.mjs
+          - skills/creating-skills/resources/authoring-guide.md
+        out:
+          - skills/agent-orchestration/SKILL.md
+          - skills/agent-orchestration/resources/orchestrator-workflow.md
+          - skills/agent-orchestration/skill.test.mjs
+      tests:
+        - skills/agent-orchestration/skill.test.mjs
+      limitations:
+        - "The step-order test asserts that each numbered step mentions its required action keyword; it does not judge wording quality."
+        - "Description length is asserted as under 1024 through parseYaml on the raw frontmatter block, so a future contributor using a folded scalar indicator would trip the no-angle-bracket assertion."
+        - "The step-order test asserts that each numbered step states its required action phrases; it does not judge wording quality."
+        - "The step 1 package check is a shape heuristic (code span or hyphenated identifier) plus one explicitly named package, so a capitalized non-hyphenated package name outside that list would not be caught."
+      summary: "Addressed all three open findings. Workflow steps 7 and 8 are swapped: step 7 applies the parallel ceiling, step 8 dispatches through the working project's subagent tooling with each role's resolved values passed forward, so the enumerated order matches acceptance criterion 3 (read results, apply the ceiling, dispatch). skill.test.mjs: STEP_TOPICS replaced by STEP_ACTIONS derived from the acceptance-criteria order, asserting verb-plus-object per step (invoke/subagent skill, read/resource file, run/orchestrate_check, extract/signal/term, build/one call per tool, read/result, apply/parallel ceiling, dispatch); the existing unique-label-in-step-5 assertion and the decision-rule-by-reference check still run. Added a test that step 1 keeps the open wording \"invoke any available subagent skill\" and names no package (no code span, no hyphenated identifier, plus an explicit forbidden package name). Verified detection works: against the previous reversed file the new assertions fail on steps 7 and 8, and a package-named step 1 fails the new test. SKILL.md lines 32-33 now point to resources/orchestrator-workflow.md for the labeling and row-correlation rule stated once in step 5; nothing owned by query-rules.md was moved, and no second copy remains in either file. Frontmatter unchanged and description length re-checked under 1024. Validation: node --test skills/agent-orchestration/skill.test.mjs = 10 pass 0 fail; just_test full suite green, skills group pass=23 fail=0, agent-orchestration check pass=1 / test pass=119 fail=0."
+      commits:
+        start: 7dcf4be3b2b317ccbe05eb4b7271307a8d62e0ff
+        end: 5ed77f667093c6de5068297abd495ff16dcbfc4a
+        submissions:
+          - 20a102df65b4d89c14b4a59b1989c337fa15bf1b
+          - 5ed77f667093c6de5068297abd495ff16dcbfc4a
+    - id: ao-readmes
+      status: done
+      goal: "Document the extension for humans and CI. Run this last: the resource files it links to are written by ao-skill-resources and ao-skill-router. See plan/2026-12-09_agent-orchestration.md, section Deliverables (README rows) and decision 15."
+      short_goal: Write the extension README and add it to the root README list.
+      review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-1fa3dab2-4b63-41f6-bcff-60436da42205
+          status: closed
+          details: "extensions/agent-orchestration/README.md:23-24 states the CLI 'prints the response orchestrate_check would return, and exits 1 when problems exist'. check.ts:31-36 prints only `agent-orchestration check: <path>` plus the problem lines to stderr on failure, and writes JSON to stdout only when gate.ok is true."
+          rationale: "The commands section is the human and CI reference. A caller scripting `just agent-orchestration check bad.yaml` would expect parseable JSON on stdout for a failing config, which contradicts tested behaviour: check.test.ts ('the CLI validates the worked example through the same gate by default and prints the tool's response') asserts capture('error') equals [header line, indented problem] with code 1 while stdout holds the response only for the passing case."
+          severity: minor
+          required_checks:
+            - "Read check.ts:31-36 and confirm the README says the JSON response is printed only when the file passes, otherwise the path and problem lines go to stderr with exit 1."
+            - Run the agent-orchestration group through just_test and confirm check.test.ts still passes.
+          first_found_iteration: 0
+        - id: finding-9d602cc2-6897-4126-9475-b93ec0b786ab
+          status: closed
+          details: "extensions/agent-orchestration/README.md:103 describes orchestrate_check as reporting 'sources (every root in priority order with whether it was read)', but when PI_AGENT_ORCHESTRATION_PATH names a file loadNamedFile pushes exactly one source entry whose root is the variable name (config.ts:194-195); load.test.ts:128 asserts sources roots equal [ENV_PATH_NAME]."
+          rationale: "A consumer parsing `sources` expects three entries, contradicting the earlier paragraph of the same README that no root is read in env mode, and contradicting the asserted reported shape."
+          severity: minor
+          required_checks:
+            - "Confirm the README qualifies the sources description: every root in priority order unless the env var names a file, where the single entry names the variable."
+            - Re-run the agent-orchestration test group and confirm load.test.ts still passes.
+          first_found_iteration: 0
+        - id: finding-00ebd4e0-2cbf-4972-b589-a0c57201cfe7
+          status: closed
+          details: "extensions/agent-orchestration/README.md:49-50 says an absent root file is 'only reported as unreadable by orchestrate_check'; config.ts records absent roots with reason \"file not present\" (config.ts:194, 206) and reserves 'could not be read' for files that are present but cannot be read (config.ts:127)."
+          rationale: "The contrast with 'a file it names that cannot be read is a problem' depends on this distinction; readers matching reported reasons will look for a string the implementation never produces. skills/agent-orchestration/resources/config-format.md uses the same loose wording, so both need aligning with the implementation or explicitly marked as loose."
+          severity: nit
+          required_checks:
+            - "Confirm the README states absent roots appear with reason 'file not present', reserving 'unreadable' for present-but-unreadable files, and that any wording change stays consistent with resources/config-format.md."
+            - Run just_test including the skills group and confirm the single-source tests still pass.
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "extensions/agent-orchestration/README.md states the commands (just agent-orchestration check and test), the three tool contracts, the config roots and env var, and the safety notes (read-only, resolves only, never dispatches)."
+        - The root README.md extension list has one line for extensions/agent-orchestration/.
+        - "Schema and scoring details are not copied in full; the README links to the skill's resources/config-format.md and resources/query-rules.md as the single sources, and both links resolve at the point this item is checked."
+      constraints:
+        - "Documentation only; verified by reading."
+      files:
+        in:
+          - extensions/agent-orchestration/README.md
+          - README.md
+        out:
+          - README.md
+          - extensions/agent-orchestration/README.md
+      tests: []
+      limitations:
+        - "Documentation only; correctness rests on reading the implementation (config.ts interfaces, index.ts schemas, check.ts, justfile recipe) rather than on a test asserting README content."
+        - "No test asserts README prose or its links; link resolution was confirmed by checking the target files exist relative to the README."
+        - "Live-session behaviour remains out of scope for repository checks, as recorded in the plan."
+        - "Documentation only; correctness rests on reading check.ts and config.ts plus the existing tests, since no test asserts README prose or its links."
+        - "skills/agent-orchestration/resources/config-format.md line 21 still calls an absent root 'unreadable'; it is outside this item's file list, so the README marks that wording as loose instead of editing the resource file."
+        - "Live-session behaviour remains out of scope for repository checks, as recorded in the plan."
+      summary: "Corrected only extensions/agent-orchestration/README.md; no code changed and the root README line is untouched. Finding 1fa3dab2: read check.ts:24-36 and confirmed run() prints `agent-orchestration check: <path>` plus each indented problem line to stderr and returns 1 when gate.ok is false, writing JSON to stdout only on a pass. The Commands section now separates the tool contract (orchestrate_check reports problems as data) from the CLI's observed output, stating that a failing run leaves nothing parseable on stdout so a caller needing machine-readable output must call the tool. Finding 9d602cc2: the orchestrate_check contract qualifies sources - every root in priority order with whether it was read and why not, except when PI_AGENT_ORCHESTRATION_PATH names a file, where exactly one entry names the variable instead of a root (config.ts loadNamedFile pushes one ConfigSource with root ENV_PATH_NAME). Finding 00ebd4e0: the Config roots paragraph states the reason strings the implementation produces - an absent root is a report entry with reason `file not present`, a present-but-unreadable root keeps `could not be read` without becoming a problem, a file named by the variable that cannot be read is a problem, and a parse failure is a problem wherever it comes from; the paragraph notes resources/config-format.md uses \"unreadable\" loosely for both report-entry cases, which is why its wording differs. Schema and scoring details are still not copied; both links resolve from the README (skills/agent-orchestration/resources/config-format.md and query-rules.md exist). Validation: just test through the exposed tool, exit code 0, all groups fail=0 including agent-orchestration check pass=1, agent-orchestration test pass=119 (check.test.ts CLI case passes), skills test pass=23, suite isolation pass=10 fail=0."
+      commits:
+        start: 90d34db8b950b840a548bf305cda7badcaa54b47
+        end: 65e4cef789cf0217897474d6e3148e1476e41a8d
+        submissions:
+          - e1238f3bebcbb9f4e55475f0c71351d1e8ec4873
+          - 65e4cef789cf0217897474d6e3148e1476e41a8d
