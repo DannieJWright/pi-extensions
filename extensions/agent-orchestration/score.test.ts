@@ -1,8 +1,7 @@
 // Unit tests for the two scoring engines: provider model rows and complexity entries. Every case runs on documents built
-// in memory with placeholder paths, so nothing here reads a real ~/.pi or ~/.agents. The fixture table is the one in
-// plan/2026-12-09_agent-orchestration.md section "Worked calculation breakdown", so simulations A, B, C and D are
-// asserted against the values worked out there. The threshold and the cap belong to ao-results, so these tests expect
-// every row the engine walked, including rows below the threshold.
+// in memory with placeholder paths, so nothing here reads a real ~/.pi or ~/.agents. The fixture table is the two-provider
+// config below, so simulations A, B, C and D are asserted against the scores worked out for it. The threshold and the cap
+// belong to `selectPassing`, so these tests expect every row the engine walked, including rows below the threshold.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,7 +14,7 @@ function doc(root: SourceRoot, path: string, values: Record<string, unknown>): P
 	return { source: { root, path, read: true, status: "read", reason: "" }, values };
 }
 
-/** The two provider rows of the plan's fixture table. Thinking and parallel are left out because they belong to the fill order, not to scoring. */
+/** The two provider rows of the fixture table. Thinking and parallel are left out because they belong to the fill order, not to scoring. */
 const PLAN_FIXTURE = {
 	providers: {
 		strata: { tags: ["local", "sequential"], models: { "qwen3.8-flash-next": { tags: ["cheap", "local", "medium", "smart", "high", "sequential"] } } },
@@ -68,7 +67,7 @@ test("a term that is both a tag entry and a name substring takes membership only
 });
 
 test("a term that hits no tag list awards the name substring value", () => {
-	// `sonnet` is inside the model id but in neither tag list, so this is the branch the plan's four simulations never reach.
+	// `sonnet` is inside the model id but in neither tag list, so this is the branch the four simulations never reach.
 	assert.equal(scored(PLAN_FIXTURE, { tags: ["sonnet"] })[1].score, 0.1);
 });
 
@@ -189,7 +188,7 @@ test("a total above 1.0 is clamped to 1.0", () => {
 });
 
 // The complexities engine. The scored unit is one complexity entry, so each case below walks both entries in the fixture
-// table even where the plan reports only the winning row.
+// table even where a response reports only the winning row.
 
 test("simulation B: two tag memberships on one complexity entry total 0.4", () => {
 	// `local` is a member of low-local's tags and a substring of its name at the same time; it takes membership once,

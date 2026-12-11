@@ -241,7 +241,7 @@ export interface MergedConfig {
 	origins: Record<string, string>;
 }
 
-/** Merge the parsed documents field by field, highest priority first. Unknown keys are not checked here; they are refused on the merged result in ao-config-validate. */
+/** Merge the parsed documents field by field, highest priority first. Unknown keys are not checked here; they are refused on the merged result by `checkValues`. */
 export function mergeDocuments(documents: ParsedDocument[]): MergedConfig {
 	const merged: Record<string, unknown> = {};
 	const origins: Record<string, string> = {};
@@ -328,7 +328,7 @@ function safeInteger(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value);
 }
 
-// Range checks as stated in the plan: weights in (0, 1], threshold in (0, 1), cap an integer of 1 or more,
+// Range checks as the README's scoring section states them: weights in (0, 1], threshold in (0, 1), cap an integer of 1 or more,
 // parallel an integer where -1 means unlimited.
 function weightValue(value: unknown): boolean {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1;
@@ -535,7 +535,7 @@ export function effectiveScoring(scoring: Record<string, unknown>): EffectiveSco
 }
 
 // Scoring for the providers tool. The scored unit is one model row: a provider plus one of its model ids. Neither the
-// threshold nor the cap is applied here — ao-results owns those — so every model row walked from the config comes back
+// threshold nor the cap is applied here — `selectPassing` owns those — so every model row walked from the config comes back
 // with whatever score it earned, including a score below the threshold. Explicit name fields add score only; they never
 // filter rows out, so a row under another provider stays a candidate.
 
@@ -602,18 +602,23 @@ function fieldAward(row: ModelRowSignals, providerField: string, modelField: str
 	return 0;
 }
 
+/** The largest of the awards one term qualifies for, or 0 when it qualifies for none. */
+function largestAward(qualified: readonly number[]): number {
+	return Math.max(0, ...qualified);
+}
+
 /** The highest single award one normalised term takes against one row. A term can qualify for several awards at once — exact equality with a name is also a substring hit, and tag membership can sit alongside one — so the rule is the maximum of everything it qualifies for, not the first branch in source order. Nothing enforces the built-in size order between groups: every award accepts any weight in (0, 1], so a config that reverses two values must still get the higher one. Membership counts once whichever list answers, and the parent list speaks only for a term the row does not carry. A term that hits nothing awards 0. */
 function termAward(term: string, row: ModelRowSignals, weights: EffectiveScoring["weights"]): number {
-	const qualified = [0];
+	const qualified: number[] = [];
 	if (term === row.providerName) qualified.push(weights.provider.provider); // exact equality with a provider name
 	if (term === row.modelName) qualified.push(weights.provider.model); // exact equality with a model name
 	// The row reads its own tags first; the parent list answers only for a term the row does not carry. Either way the term earns membership once.
 	if (row.ownTags.includes(term) || row.parentTags.includes(term)) qualified.push(weights.shared.tags);
 	if (nameMatches(term, row.modelName) || nameMatches(term, row.providerName)) qualified.push(weights.shared.name_partial);
-	return Math.max(...qualified);
+	return largestAward(qualified);
 }
 
-/** Score every model row under providers against one query's signals. A provider with no models block has no scored unit and contributes no row. Rows come back in config order, unsorted and unfiltered: sorting, threshold, cap, and ties belong to ao-results. */
+/** Score every model row under providers against one query's signals. A provider with no models block has no scored unit and contributes no row. Rows come back in config order, unsorted and unfiltered: sorting, threshold, cap, and ties belong to `selectPassing`. */
 export function scoreProviderRows(merged: MergedConfig, signals: ProviderQuerySignals, scoring: EffectiveScoring): ScoredModelRow[] {
 	const providerField = comparable(signals.provider ?? "");
 	const modelField = comparable(signals.model ?? "");
@@ -637,7 +642,7 @@ export function scoreProviderRows(merged: MergedConfig, signals: ProviderQuerySi
 }
 
 // Scoring for the complexities tool. The scored unit is one complexity entry. As with the providers engine, neither the
-// threshold nor the cap is applied here — ao-results owns those — so every complexity entry walked from the config comes
+// threshold nor the cap is applied here — `selectPassing` owns those — so every complexity entry walked from the config comes
 // back with whatever score it earned, including a score below the threshold. Role presence does not score: it selects
 // which entry inside a matched complexity supplies values afterwards, so nothing here reads it.
 
@@ -672,14 +677,14 @@ function complexityFieldAward(row: ComplexityRowSignals, field: string, weights:
 
 /** The highest single award one normalised term takes against one complexity entry. A term never earns `complexity.partial`: that award belongs to the explicit field alone, so the candidates here are exact equality with the name, membership in the entry's tags, and a substring hit. Same max rule as the providers engine — nothing assumes the built-in size order between groups. A term that hits nothing awards 0. */
 function complexityTermAward(term: string, row: ComplexityRowSignals, weights: EffectiveScoring["weights"]): number {
-	const qualified = [0];
+	const qualified: number[] = [];
 	if (term === row.name) qualified.push(weights.complexity.exact); // exact equality with the complexity name
 	if (row.tags.includes(term)) qualified.push(weights.shared.tags);
 	if (nameMatches(term, row.name)) qualified.push(weights.shared.name_partial);
-	return Math.max(...qualified);
+	return largestAward(qualified);
 }
 
-/** Score every complexity entry under complexities against one query's signals. Rows come back in config order, unsorted and unfiltered: sorting, threshold, cap, ties, and the role lookup belong to ao-results. */
+/** Score every complexity entry under complexities against one query's signals. Rows come back in config order, unsorted and unfiltered: sorting, threshold, cap, ties, and the role lookup belong to `selectPassing` and `resolveComplexityRow`. */
 export function scoreComplexityRows(merged: MergedConfig, signals: ComplexityQuerySignals, scoring: EffectiveScoring): ScoredComplexityRow[] {
 	const field = comparable(signals.complexity ?? "");
 	const terms = normalizedTerms(signals.tags);
@@ -698,7 +703,7 @@ export function scoreComplexityRows(merged: MergedConfig, signals: ComplexityQue
 // attribute field fills down its own chain taking the first layer that defines it. Nothing here invents a value: a
 // field no layer defines stays null with an unresolved note, and an identity nothing supplies stays null with a
 // not-found note. Shape belongs to the gate, which runs before anything is scored, so whatever reaches here is used
-// exactly as written. Threshold, cap, ties, and per-query reporting belong to ao-results.
+// exactly as written. Threshold, cap, ties, and per-query reporting belong to `selectPassing` and `buildResponse`.
 
 /** The two attribute fields, in fill order. Only `model` names another part of the config; these are plain values. */
 const ATTRIBUTE_FIELDS = [THINKING_FIELD, PARALLEL_FIELD] as const;
@@ -760,7 +765,7 @@ function layer(path: string, block: Record<string, unknown> | undefined): FillLa
 	return { path, block };
 }
 
-/** The highest-scoring candidate among those passed for one query. Equal scores keep config order, which is how the engines return rows; breaking a tie between queries belongs to ao-results. */
+/** The highest-scoring candidate among those passed for one query. Equal scores keep config order, which is how the engines return rows; breaking a tie between queries belongs to `selectPassing`. */
 function bestCandidate<T extends { score: number }>(candidates: readonly T[]): T | undefined {
 	let best: T | undefined;
 	for (const candidate of candidates) if (best === undefined || candidate.score > best.score) best = candidate;
@@ -833,7 +838,7 @@ function assembleRow(identity: ResolvedIdentity | null, layers: readonly FillLay
 	return row;
 }
 
-/** Resolve one providers-tool result from the rows passed for it. A row reports the candidate it earned its score on; see the comment in the body for why a candidate comes before a name. When only half of an identity is given the plan's rules decide it — a provider alone takes the best-scoring model under it, else that provider's `defaults.model`, and a model id alone takes the provider where that id appears. With neither name and no default supplying a model both stay null with a not-found note. The providers tool walks only its own layers because no complexity was matched for it. */
+/** Resolve one providers-tool result from the rows passed for it. A row reports the candidate it earned its score on; see the comment in the body for why a candidate comes before a name. When only half of an identity is given the README's resolution rules decide it — a provider alone takes the best-scoring model under it, else that provider's `defaults.model`, and a model id alone takes the provider where that id appears. With neither name and no default supplying a model both stay null with a not-found note. The providers tool walks only its own layers because no complexity was matched for it. */
 export function resolveProviderRow(merged: MergedConfig, signals: ProviderQuerySignals, candidates: readonly ScoredModelRow[]): ResolvedRow {
 	const providersBlock = entryIn(merged.values, "providers");
 	const providerKey = signals.provider ? resolveKey(providersBlock, signals.provider) : undefined;
@@ -866,7 +871,7 @@ export function resolveProviderRow(merged: MergedConfig, signals: ProviderQueryS
 			}
 			if (identity === null) note = `identity not found: model id ${signals.model} does not appear under any provider`;
 		} else {
-			// Nothing named: the top-level default chain keeps precedence over any candidate, which is what ao-resolve records.
+			// Nothing named: the top-level default chain keeps precedence over any candidate, which is what `resolveProviderRow` and `resolveComplexityRow` record.
 			identity = identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
 			if (identity === null) note = "identity not found: no name was given and no default supplies a provider and model";
 		}
@@ -924,9 +929,9 @@ function withComplexity(row: ResolvedRow, complexity: string | null): ResolvedRo
 
 // The response shape both query tools return. Per-query status belongs on the query echo entry rather than at the top
 // level or on a row, because one call can carry several queries: each entry carries best_score, tie, and notes, and only a
-// row sharing the top score carries tie itself. Presence and type belong to the tool schema (ao-query-tools); this section
+// row sharing the top score carries tie itself. Presence and type belong to the tool schema; this section
 // owns content — label text, which candidates pass the threshold, the cap, ties, and the no-signal exception. Identity and
-// attribute fill stay exactly where ao-resolve put them, and the gate runs before anything is scored, so what reaches here
+// attribute fill stay exactly where `resolveProviderRow` and `resolveComplexityRow` put them, and the gate runs before anything is scored, so what reaches here
 // was already accepted by checkConfig.
 
 /** A providers query as the tool receives it: the required label plus the signals the scoring engine reads. */
@@ -945,7 +950,7 @@ export interface EffectiveConfigReport {
 	result_cap: number;
 }
 
-/** One query echoed back in request order with its positional id (`q1`, `q2`, ...) and the per-query status the plan puts here instead of on rows. The label is echoed unchanged; the name fields are echoed as the caller wrote them, null where absent. provider and model appear on a providers echo, and role takes their place on a complexities echo. Which entry a complexities query matched belongs to the rows, because a row can name an entry the caller did not. */
+/** One query echoed back in request order with its positional id (`q1`, `q2`, ...) and the per-query status the README puts here instead of on rows. The label is echoed unchanged; the name fields are echoed as the caller wrote them, null where absent. provider and model appear on a providers echo, and role takes their place on a complexities echo. Which entry a complexities query matched belongs to the rows, because a row can name an entry the caller did not. */
 export interface QueryEchoEntry {
 	id: string;
 	label: string;
@@ -1132,43 +1137,69 @@ function answerThroughGroupDefaults(merged: MergedConfig, query: ProviderQueryIn
 	}
 }
 
-/** Builds one providers call's response. Labels are assumed already checked by checkQueryLabels, which refuses the whole call before anything is scored. Each query is echoed with its positional id in request order, then answered by its rows in reported order. Status notes come first on the entry, then each row's notes in emitted order. */
-export function buildProviderResponse(merged: MergedConfig, queries: readonly ProviderQueryInput[], scoring: EffectiveScoring): ToolResponse {
+/** What one tool contributes to buildResponse: how its query is echoed, what counts as a signal, which candidates are scored, and how a candidate is resolved and reported. Provider-group filtering is not here; the providers tool supplies it through `prepare`. */
+interface ResponseRules<Q extends { label: string; tags: readonly string[] }, C extends { score: number }> {
+	echo(query: Q, id: string): QueryEchoEntry;
+	hasNoSignals(query: Q): boolean;
+	/** The candidates this query is scored over, plus an optional step that answers when none of them passed. Notes about candidates left out are pushed on the echo here. */
+	prepare(query: Q, id: string, echo: QueryEchoEntry): { candidates: readonly C[]; onNothingPassed?: (response: ToolResponse) => void };
+	resolve(query: Q, candidates: readonly C[]): ResolvedRow;
+	report(query: Q, id: string, resolved: ResolvedRow, score: number, truncated: boolean, tied: boolean): ResultRow;
+	closestPath(candidate: C): string;
+}
+
+/** The query loop both tools share: threshold, cap, ties, best_score, and note order. Labels are assumed already checked by checkQueryLabels, which refuses the whole call before anything is scored. Each query is echoed with its positional id in request order, then answered by its rows in reported order. Status notes come first on the entry, then each row's notes in emitted order. */
+function buildResponse<Q extends { label: string; tags: readonly string[] }, C extends { score: number }>(queries: readonly Q[], scoring: EffectiveScoring, rules: ResponseRules<Q, C>): ToolResponse {
 	const response: ToolResponse = { queries: [], effective_config: reportEffectiveConfig(scoring), results: [] };
 	queries.forEach((query, index) => {
 		const id = `q${index + 1}`;
-		const echo: QueryEchoEntry = { id, label: query.label, tags: [...query.tags], best_score: 0, tie: false, notes: [], provider: query.provider ?? null, model: query.model ?? null };
+		const echo = rules.echo(query, id);
 		response.queries.push(echo);
-		if (hasNoSignals(query.tags, [query.provider, query.model])) {
-			// No signal means nothing to score, so the default chain answers instead of the threshold. An empty candidates list is exactly what ao-resolve reads as "nothing matched".
-			const resolved = resolveProviderRow(merged, query, []);
+		if (rules.hasNoSignals(query)) {
+			// No signal means nothing to score, so the default chain answers instead of the threshold. An empty candidates list is exactly what resolveProviderRow and resolveComplexityRow read as "nothing matched".
+			const resolved = rules.resolve(query, []);
 			echo.notes.push(defaultChainNote(id, resolved.source_layer));
 			echo.notes.push(...resolved.notes);
-			response.results.push(reportedRow(id, query.label, resolved, 0, false, false));
+			response.results.push(rules.report(query, id, resolved, 0, false, false));
 			return;
 		}
-		const allRows = scoreProviderRows(merged, query, scoring);
-		const group = query.provider ? providerGroup(merged, query.provider) : undefined;
-		const rows = group === undefined ? allRows : allRows.filter((row) => group.includes(row.provider));
-		const selection = selectPassing(rows, scoring);
+		const { candidates, onNothingPassed } = rules.prepare(query, id, echo);
+		const selection = selectPassing(candidates, scoring);
 		echo.best_score = selection.best_score;
 		echo.tie = selection.tie;
-		if (rows.length < allRows.length) echo.notes.push(outsideGroupNote(id));
 		if (selection.emitted.length === 0) {
-			const closestPath = selection.closest === undefined ? "" : candidateIdentity(selection.closest).source_layer;
+			const closestPath = selection.closest === undefined ? "" : rules.closestPath(selection.closest);
 			echo.notes.push(nothingPassedNote(id, scoring.threshold, selection.best_score, closestPath));
-			if (group !== undefined) answerThroughGroupDefaults(merged, query, id, group, rows, response, echo);
+			onNothingPassed?.(response);
 			return;
 		}
 		if (selection.tie) echo.notes.push(tieNote(id, selection.tied_count, selection.top_score));
 		for (const candidate of selection.emitted) {
-			const resolved = resolveProviderRow(merged, query, [candidate]);
+			const resolved = rules.resolve(query, [candidate]);
 			echo.notes.push(...resolved.notes);
 			const tied = selection.tie && candidate.score === selection.top_score;
-			response.results.push(reportedRow(id, query.label, resolved, candidate.score, selection.truncated, tied));
+			response.results.push(rules.report(query, id, resolved, candidate.score, selection.truncated, tied));
 		}
 	});
 	return response;
+}
+
+/** Builds one providers call's response. A query naming a provider is scored over that provider group only; rows outside it are left out with a note, and a group where nothing passed is answered through the group's default chain. */
+export function buildProviderResponse(merged: MergedConfig, queries: readonly ProviderQueryInput[], scoring: EffectiveScoring): ToolResponse {
+	return buildResponse(queries, scoring, {
+		echo: (query, id) => ({ id, label: query.label, tags: [...query.tags], best_score: 0, tie: false, notes: [], provider: query.provider ?? null, model: query.model ?? null }),
+		hasNoSignals: (query) => hasNoSignals(query.tags, [query.provider, query.model]),
+		prepare: (query, id, echo) => {
+			const allRows = scoreProviderRows(merged, query, scoring);
+			const group = query.provider ? providerGroup(merged, query.provider) : undefined;
+			const rows = group === undefined ? allRows : allRows.filter((row) => group.includes(row.provider));
+			if (rows.length < allRows.length) echo.notes.push(outsideGroupNote(id));
+			return { candidates: rows, onNothingPassed: group === undefined ? undefined : (response) => answerThroughGroupDefaults(merged, query, id, group, rows, response, echo) };
+		},
+		resolve: (query, candidates) => resolveProviderRow(merged, query, candidates),
+		report: (query, id, resolved, score, truncated, tied) => reportedRow(id, query.label, resolved, score, truncated, tied),
+		closestPath: (candidate) => candidateIdentity(candidate).source_layer,
+	});
 }
 
 /** A complexities row: the shared shape plus the two keys only this tool sets. role is written as the caller gave it because the tool schema requires it, so nothing here invents a value for an absent one; complexity is the entry resolution selected, which may differ from what the caller named. */
@@ -1181,37 +1212,18 @@ function reportedComplexityRow(queryId: string, label: string, role: string | un
 
 /** Builds one complexities call's response through the same rules as the providers builder: threshold, cap, ties, best_score, and note order are shared, and only what counts as a signal differs. Its echo carries role where a providers echo carries provider and model. */
 export function buildComplexityResponse(merged: MergedConfig, queries: readonly ComplexityQueryInput[], scoring: EffectiveScoring): ToolResponse {
-	const response: ToolResponse = { queries: [], effective_config: reportEffectiveConfig(scoring), results: [] };
-	queries.forEach((query, index) => {
-		const id = `q${index + 1}`;
-		const echo: QueryEchoEntry = { id, label: query.label, tags: [...query.tags], best_score: 0, tie: false, notes: [] };
-		if (query.role !== undefined) echo.role = query.role;
-		response.queries.push(echo);
-		if (hasNoSignals(query.tags, [query.complexity])) {
-			// An empty candidates list selects the entry through defaults.complexity, the same rule ao-resolve applies to a complexities query that matched nothing.
-			const resolved = resolveComplexityRow(merged, query, []);
-			echo.notes.push(defaultChainNote(id, resolved.source_layer));
-			echo.notes.push(...resolved.notes);
-			response.results.push(reportedComplexityRow(id, query.label, query.role, resolved, 0, false, false));
-			return;
-		}
-		const selection = selectPassing(scoreComplexityRows(merged, query, scoring), scoring);
-		echo.best_score = selection.best_score;
-		echo.tie = selection.tie;
-		if (selection.emitted.length === 0) {
-			const closestPath = selection.closest === undefined ? "" : complexityCandidatePath(selection.closest);
-			echo.notes.push(nothingPassedNote(id, scoring.threshold, selection.best_score, closestPath));
-			return;
-		}
-		if (selection.tie) echo.notes.push(tieNote(id, selection.tied_count, selection.top_score));
-		for (const candidate of selection.emitted) {
-			const resolved = resolveComplexityRow(merged, query, [candidate]);
-			echo.notes.push(...resolved.notes);
-			const tied = selection.tie && candidate.score === selection.top_score;
-			response.results.push(reportedComplexityRow(id, query.label, query.role, resolved, candidate.score, selection.truncated, tied));
-		}
+	return buildResponse(queries, scoring, {
+		echo: (query, id) => {
+			const echo: QueryEchoEntry = { id, label: query.label, tags: [...query.tags], best_score: 0, tie: false, notes: [] };
+			if (query.role !== undefined) echo.role = query.role;
+			return echo;
+		},
+		hasNoSignals: (query) => hasNoSignals(query.tags, [query.complexity]),
+		prepare: (query) => ({ candidates: scoreComplexityRows(merged, query, scoring) }),
+		resolve: (query, candidates) => resolveComplexityRow(merged, query, candidates),
+		report: (query, id, resolved, score, truncated, tied) => reportedComplexityRow(id, query.label, query.role, resolved, score, truncated, tied),
+		closestPath: complexityCandidatePath,
 	});
-	return response;
 }
 
 /** What one gate call gives every tool: the resolved path, the merged config with its origins, the effective scoring, and the refusal lines. */

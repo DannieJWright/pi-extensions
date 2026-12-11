@@ -131,7 +131,7 @@ test("both tools run the gate first and refuse with the problem list unchanged",
 });
 
 test("a non-string label is refused on the direct argument path and accepted as its coerced string on the JSON-encoded path", async () => {
-	// The two paths do not agree, and that difference is an accepted limitation: the plan does not settle scalar types, so these cases record
+	// The two paths do not agree, and that difference is an accepted limitation: the README does not settle scalar types, so these cases record
 	// what each path observes rather than asserting that both enforce the same rule.
 	const f = await fixture("label-type", VALID_CONFIG);
 	// A config problem as well, to show which refusal reaches the caller when both are possible.

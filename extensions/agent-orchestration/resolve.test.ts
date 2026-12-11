@@ -1,9 +1,9 @@
 // Unit tests for fill-order resolution: identity fixed first, then thinking and parallel down their own chains. Every
 // case runs on documents built in memory with placeholder paths, so nothing here reads a real ~/.pi or ~/.agents. The
-// fixture is the table in plan/2026-12-09_agent-orchestration.md section "Worked calculation breakdown" with the two
+// fixture is the score.test.ts fixture table with the two
 // attribute fields added, because those belong to the fill order rather than to scoring, so simulations B and D are
 // asserted against the values worked out there. Candidates are passed as the engines return them; threshold, cap, and
-// tie reporting belong to ao-results.
+// tie reporting belong to `selectPassing`.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -36,7 +36,7 @@ function merged(values: Record<string, unknown>): MergedConfig {
 	return mergeDocuments([doc("workspace", WORKSPACE, values)]);
 }
 
-/** The plan's fixture table plus the attribute fields the fill order owns. Simulations B and D depend on these exact numbers. */
+/** The score.test.ts fixture table plus the attribute fields the fill order owns. Simulations B and D depend on these exact numbers. */
 const PLAN_FIXTURE = {
 	providers: {
 		strata: { tags: ["local", "sequential"], models: { "qwen3.8-flash-next": { tags: ["cheap", "local", "medium", "smart", "high", "sequential"], thinking: "medium", parallel: 1 } } },

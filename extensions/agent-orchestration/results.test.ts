@@ -1,14 +1,13 @@
 // Unit tests for the response shape both query tools return: positional ids in request order, threshold filtering,
 // the cap and its truncated flag, ties, best_score when nothing passes, and notes on the query echo entry instead of
 // on a row. Every case runs on documents built in memory with placeholder paths, so nothing here reads a real ~/.pi or
-// ~/.agents. Label content belongs to these checks because presence and type belong to the tool schema (ao-query-tools).
-// The shapes follow plan/2026-12-09_agent-orchestration.md sections "Tool contracts" and "Decisions made during ledger
-// authoring"; award arithmetic itself is asserted in score.test.ts, so candidates are used exactly as the engines return
+// ~/.agents. Label content belongs to these checks because presence and type belong to the tool schema.
+// The shapes follow the "Tool contracts" section of extensions/agent-orchestration/README.md; award arithmetic itself is asserted in score.test.ts, so candidates are used exactly as the engines return
 // them. Fixtures put attribute values on the layer that supplies identity so field_layers stays empty unless a test is
 // about a field coming from elsewhere.
-// For a tag-only providers query these checks follow the reading ao-resolve recorded and asserts in resolve.test.ts: with
+// For a tag-only providers query these checks follow the reading `resolveProviderRow` implements and asserts in resolve.test.ts: with
 // nothing named the top-level default chain supplies identity, so every fixture below includes top-level defaults and the
-// assertion states what that chain produces. The plan's Tool contracts example words the same case as the model row path;
+// assertion states what that chain produces. The README's Tool contracts example words the same case as the model row path;
 // that wording difference is reported as a limitation, not decided here.
 
 import assert from "node:assert/strict";
