@@ -102,27 +102,14 @@ Keep this stage explanatory; the decision rule for acting on results belongs to 
 
 Ask whether the user wants to change any scoring settings. Only offer this when the built-in behaviour does
 not fit their usage; every value is optional and anything left out takes the default stated in
-`resources/query-rules.md`. Show the format like this, with the effect of each part on its line (the concrete
-defaults are in `resources/query-rules.md`; do not copy them here):
-
-```yaml
-scoring:
-  # Every key below is optional; a missing key keeps its built-in default stated in resources/query-rules.md.
-  threshold:        # lowest score a row may have to be returned; comparison is inclusive
-  result_cap:       # most rows one query can return, ordered by score
-  weights:          # deep-merges over the built-in set; listed keys replace only those keys
-    provider:       # a term names a provider alone, exactly or partially
-    model:          # a term names a model id alone, exactly or partially
-    provider_model: # a term names both together; replaces the two smaller awards
-    partial:        # a term partially matches a complexity name
-    exact:          # a term equals a complexity name
-    tags:           # per term matching an item's tag list
-    name_partial:   # per term that is a substring of an item name either way
-```
+`resources/query-rules.md`. Show the format using `resources/example.yaml`: its `scoring` block carries the
+accepted shape — `threshold`, `result_cap`, and `weights` as groups mapping award names to numbers, with the
+effect of each part commented on its line. 
 
 Remind the user that changing values changes which award wins, because each term earns the highest-value
 award it qualifies for; see the One award per term section of `resources/query-rules.md`. Ranges for each
-value are in `resources/config-format.md`.
+value are in `resources/config-format.md`, and the accepted shape for the whole `scoring` block, groups
+included, is in its Types section.
 
 ## Common issues
 

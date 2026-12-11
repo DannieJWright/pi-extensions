@@ -8,7 +8,7 @@ Accepted top-level keys are `scoring`, `defaults`, `providers`, and `complexitie
 
 Roles may appear only under `complexities.<name>.agents`. Models may appear only under `providers.<name>.models`. No other block accepts a role entry or a model id.
 
-Every field under `scoring` is optional, including `threshold`, `result_cap`, and `weights`; a missing key takes the value stated in `resources/query-rules.md`, and `weights` deep-merges over the built-in set. The keys each level accepts:
+Every field under `scoring` is optional, including `threshold`, `result_cap`, and `weights`; a missing key takes the value stated in `resources/query-rules.md`, and `weights` deep-merges over the built-in set. A worked example of every shape here, including a full `scoring` block, is in `resources/example.yaml`. The keys each level accepts:
 
 | Level | Keys |
 |---|---|
