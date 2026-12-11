@@ -117,7 +117,7 @@ function validate(args: Record<string, unknown>): any {
 	return validateToolArguments(tools[CHECK_TOOL], { type: "toolCall", id: "test", name: CHECK_TOOL, arguments: args } as any);
 }
 
-const sourceEntry = (root: string, path: string, read: boolean, reason: string): Record<string, any> => ({ root, path, read, reason });
+const sourceEntry = (root: string, path: string, read: boolean, reason: string): Record<string, any> => ({ root, path, read, status: read ? "read" : reason === "file not present" ? "absent" : "unreadable", reason });
 
 /** Captures what run() prints while it returns its exit code. */
 async function capture(stream: "log" | "error", argv: string[], context: LoadContext): Promise<{ lines: string[]; code: number }> {

@@ -28,7 +28,7 @@ const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 
 /** One parsed document as the loader hands it over, already placed at its root. */
 function doc(root: SourceRoot, path: string, values: Record<string, unknown>): ParsedDocument {
-	return { source: { root, path, read: true, reason: "" }, values };
+	return { source: { root, path, read: true, status: "read", reason: "" }, values };
 }
 
 /** A merged config built entirely in memory. */

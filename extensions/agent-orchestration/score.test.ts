@@ -12,7 +12,7 @@ const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 
 /** One parsed document as the loader hands it over, already placed at its root. */
 function doc(root: SourceRoot, path: string, values: Record<string, unknown>): ParsedDocument {
-	return { source: { root, path, read: true, reason: "" }, values };
+	return { source: { root, path, read: true, status: "read", reason: "" }, values };
 }
 
 /** The two provider rows of the plan's fixture table. Thinking and parallel are left out because they belong to the fill order, not to scoring. */

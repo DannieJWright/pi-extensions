@@ -74,10 +74,14 @@ export interface LoadContext {
 	env: Record<string, string | undefined>;
 }
 
+export type SourceStatus = "read" | "absent" | "unreadable" | "unparseable";
+
 export interface ConfigSource {
 	root: SourceEntryRoot;
 	path: string;
-	/** True only when the file's contents were parsed into documents. */
+	/** What happened to the file: `read` (parsed), `absent` (no file at this root), `unreadable` (exists, could not be read), `unparseable` (read, but not valid YAML). Callers decide on this, not on the reason text. */
+	status: SourceStatus;
+	/** True only when the file's contents were parsed into documents; the same as status `read`. */
 	read: boolean;
 	/** Why the file did not contribute: absent, unreadable, or unparseable. Empty when it was read. */
 	reason: string;
@@ -127,8 +131,10 @@ function recordRead(result: LoadResult, source: ConfigSource, namedByEnv: boolea
 		text = readFileSync(source.path, "utf8");
 	} catch (error) {
 		// Only a file the user named by name is a problem; an unreadable root stays a report entry.
+		source.status = "unreadable";
 		source.reason = `could not be read: ${describeError(error)}`;
 		if (namedByEnv) result.problems.push(`${source.path}: ${source.reason}`);
+		else result.warnings.push(`${source.root} root file ${source.path} could not be read, so its settings are not part of this result`);
 		return;
 	}
 	let values: Record<string, unknown>;
@@ -136,10 +142,12 @@ function recordRead(result: LoadResult, source: ConfigSource, namedByEnv: boolea
 		values = parseYaml(text);
 	} catch (error) {
 		const detail = describeError(error);
+		source.status = "unparseable";
 		source.reason = `could not be parsed: ${detail}`;
 		result.problems.push(`${source.path}: ${detail}`);
 		return;
 	}
+	source.status = "read";
 	source.read = true;
 	source.reason = "";
 	result.documents.push({ source, values });
@@ -150,8 +158,15 @@ function isPlainMap(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** A model object is one value: it is replaced whole, never merged into another model object. */
+/** The field that holds a model reference. */
 const MODEL_FIELD = "model";
+
+/** A model reference is one value: it is replaced whole, never merged into another reference. It is found by position, not by name: the parent block is a `defaults` block or a role entry. An entry that is merely called `model` (a model id or a role name) is an ordinary entry and merges field by field. `parent` is the path segments of the block that holds the field. */
+function isModelReferencePosition(parent: readonly string[]): boolean {
+	if (parent.length === 1) return parent[0] === "defaults";
+	if (parent.length === 3) return (parent[0] === "providers" || parent[0] === "complexities") && parent[2] === "defaults";
+	return parent.length === 4 && parent[0] === "complexities" && parent[2] === "agents";
+}
 
 /** Shorthand `defaults.model: <id>` under a provider becomes `{ provider, id }`, so both spellings compare equal before merging. Only strings are normalised; anything else passes through for the validator to refuse. */
 function normalizeProviderShorthand(values: Record<string, unknown>): Record<string, unknown> {
@@ -173,16 +188,17 @@ function normalizeProviderShorthand(values: Record<string, unknown>): Record<str
 }
 
 /** Fill every field the pass has not set yet. A field already present came from a higher-priority file and keeps its value. */
-function fillMissing(target: Record<string, unknown>, incoming: Record<string, unknown>, path: string, origin: string, origins: Record<string, string>): void {
+function fillMissing(target: Record<string, unknown>, incoming: Record<string, unknown>, parent: readonly string[], origin: string, origins: Record<string, string>): void {
 	for (const [key, value] of Object.entries(incoming)) {
-		const fieldPath = path === "" ? key : `${path}.${key}`;
+		const segments = [...parent, key];
+		const fieldPath = segments.join(".");
 		if (!Object.hasOwn(target, key)) {
 			target[key] = structuredClone(value);
 			origins[fieldPath] = origin;
 			continue;
 		}
-		if (isPlainMap(target[key]) && isPlainMap(value) && key !== MODEL_FIELD) {
-			fillMissing(target[key], value, fieldPath, origin, origins);
+		if (isPlainMap(target[key]) && isPlainMap(value) && !(key === MODEL_FIELD && isModelReferencePosition(parent))) {
+			fillMissing(target[key], value, segments, origin, origins);
 		}
 	}
 }
@@ -192,9 +208,9 @@ function emptyLoadResult(): LoadResult {
 }
 
 /** Read one file the caller named by name: it is the whole config, no root is consulted, and a failure to read or parse it is a problem rather than a reason, because that exact file was asked for. A relative path resolves from the injected cwd. */
-function loadNamedFile(context: LoadContext, path: string): LoadResult {
+function loadNamedFile(path: string): LoadResult {
 	const result = emptyLoadResult();
-	const source: ConfigSource = { root: ENV_PATH_NAME, path, read: false, reason: "file not present" };
+	const source: ConfigSource = { root: ENV_PATH_NAME, path, read: false, status: "absent", reason: "file not present" };
 	result.sources.push(source);
 	recordRead(result, source, true);
 	result.ok = result.problems.length === 0;
@@ -204,9 +220,9 @@ function loadNamedFile(context: LoadContext, path: string): LoadResult {
 export function loadConfigFiles(context: LoadContext): LoadResult {
 	const result = emptyLoadResult();
 	const envPath = context.env[ENV_PATH_NAME];
-	if (envPath) return loadNamedFile(context, resolve(context.cwd, envPath));
+	if (envPath) return loadNamedFile(resolve(context.cwd, envPath));
 	for (const { root, dir } of rootsInPriorityOrder(context)) {
-		const source: ConfigSource = { root, path: join(dir, `${CONFIG_BASENAME}.yaml`), read: false, reason: "file not present" };
+		const source: ConfigSource = { root, path: join(dir, `${CONFIG_BASENAME}.yaml`), read: false, status: "absent", reason: "file not present" };
 		result.sources.push(source);
 		const chosen = pickFile(dir);
 		if (!chosen) continue;
@@ -231,7 +247,7 @@ export function mergeDocuments(documents: ParsedDocument[]): MergedConfig {
 	const origins: Record<string, string> = {};
 	for (const document of documents) {
 		// Shorthand is normalised per file before merging, so an atomic model object from a higher-priority root replaces it whole.
-		fillMissing(merged, normalizeProviderShorthand(document.values), "", document.source.path, origins);
+		fillMissing(merged, normalizeProviderShorthand(document.values), [], document.source.path, origins);
 	}
 	return { values: merged, origins };
 }
@@ -513,8 +529,8 @@ function scoringBase(): EffectiveScoring {
 export function effectiveScoring(scoring: Record<string, unknown>): EffectiveScoring {
 	const effective: Record<string, unknown> = {};
 	// The consumer wins each field it names, so its block is filled first and the constants fill only what is left.
-	fillMissing(effective, scoring, "", "", {});
-	fillMissing(effective, scoringBase(), "", "", {});
+	fillMissing(effective, scoring, [], "", {});
+	fillMissing(effective, scoringBase(), [], "", {});
 	return effective as EffectiveScoring;
 }
 
@@ -1216,7 +1232,7 @@ export interface GateResult {
 function gateFromLoad(context: LoadContext, loaded: LoadResult, namedPath?: string): GateResult {
 	const merged = mergeDocuments(loaded.documents);
 	const problems = [...loaded.problems, ...checkValues(merged), ...checkCrossReferences(merged)];
-	const contributed = loaded.sources.find((source) => source.read || source.reason.startsWith("could not"));
+	const contributed = loaded.sources.find((source) => source.status !== "absent");
 	return {
 		path: namedPath ?? envPathFor(context) ?? contributed?.path ?? "",
 		ok: problems.length === 0,
@@ -1238,7 +1254,7 @@ export function checkConfig(context: LoadContext): GateResult {
    order, and a file named by name is treated as named-by-user, so a read or parse failure is a problem here too. */
 export function checkConfigFile(context: LoadContext, path: string): GateResult {
 	const resolved = resolve(context.cwd, path);
-	return gateFromLoad(context, loadNamedFile(context, resolved), resolved);
+	return gateFromLoad(context, loadNamedFile(resolved), resolved);
 }
 
 function envPathFor(context: LoadContext): string | undefined {

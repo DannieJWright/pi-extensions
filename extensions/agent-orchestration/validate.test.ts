@@ -16,7 +16,7 @@ const BASENAME = "agent-orchestration.yaml";
 
 /** One parsed document as the loader hands it over, already placed at its root. */
 function doc(root: SourceRoot, path: string, values: Record<string, unknown>): ParsedDocument {
-	return { source: { root, path, read: true, reason: "" }, values };
+	return { source: { root, path, read: true, status: "read", reason: "" }, values };
 }
 
 /** A problem line exactly as the gate writes it: the file that supplied the field, then the field path. */

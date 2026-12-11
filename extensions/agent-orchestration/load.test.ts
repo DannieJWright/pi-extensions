@@ -49,8 +49,9 @@ test("reports every present root in priority order with parsed values", async ()
 		assert.deepEqual(result.sources.map((entry) => entry.root), ["workspace", "pi", "agent"]);
 		assert.deepEqual(result.sources.map((entry) => entry.path), roots.map((dir) => join(dir, BASENAME)));
 		for (const [index, entry] of result.sources.entries()) {
-			assert.deepEqual(Object.keys(entry).sort(), ["path", "read", "reason", "root"], `${entry.root} entry shape`);
+			assert.deepEqual(Object.keys(entry).sort(), ["path", "read", "reason", "root", "status"], `${entry.root} entry shape`);
 			assert.equal(entry.read, true, `${entry.root} was read`);
+			assert.equal(entry.status, "read", `${entry.root} status`);
 			assert.equal(entry.reason, "", `${entry.root} has nothing to explain`);
 		}
 		assert.deepEqual(result.documents.map((document) => document.values.marker), [0, 1, 2]);
@@ -254,4 +255,47 @@ test("config.ts takes its context from the caller instead of reading the process
 		.join("\n");
 	assert.doesNotMatch(source, /os\.homedir|process\.env/, "cwd, home, and env are injected by index.ts and check.ts");
 	assert.doesNotMatch(source, /from "node:os"/, "no direct home lookup");
+});
+
+test("each source records a status so callers never read the reason text", async () => {
+	const f = await fixture("status-");
+	try {
+		const roots = rootDirs(f.context);
+		await writeFile(join(roots[0], BASENAME), "marker: workspace\n");
+		await writeFile(join(roots[1], BASENAME), "a: 1\na: 2\n");
+		await mkdir(join(roots[2], BASENAME));
+		const result = loadConfigFiles(f.context);
+		assert.deepEqual(result.sources.map((entry) => [entry.root, entry.status]), [["workspace", "read"], ["pi", "unparseable"], ["agent", "unreadable"]]);
+		const absent = await fixture("status-absent-");
+		try {
+			assert.deepEqual(loadConfigFiles(absent.context).sources.map((entry) => entry.status), ["absent", "absent", "absent"]);
+		} finally {
+			await rm(absent.dir, { recursive: true, force: true });
+		}
+	} finally {
+		await rm(f.dir, { recursive: true, force: true });
+	}
+});
+
+test("a root file that exists but cannot be read adds a warning naming the file", async () => {
+	const f = await fixture("unreadable-root-");
+	try {
+		const roots = rootDirs(f.context);
+		await writeFile(join(roots[0], BASENAME), "marker: workspace\n");
+		// A directory in place of the file exists but cannot be read as one.
+		await mkdir(join(roots[1], BASENAME));
+		const result = loadConfigFiles(f.context);
+		assert.equal(result.ok, true, "an unreadable root stays out of the problems");
+		assert.deepEqual(result.problems, []);
+		assert.deepEqual(result.warnings, [`pi root file ${join(roots[1], BASENAME)} could not be read, so its settings are not part of this result`]);
+
+		const absent = await fixture("unreadable-root-absent-");
+		try {
+			assert.deepEqual(loadConfigFiles(absent.context).warnings, [], "an absent root is not a warning");
+		} finally {
+			await rm(absent.dir, { recursive: true, force: true });
+		}
+	} finally {
+		await rm(f.dir, { recursive: true, force: true });
+	}
 });

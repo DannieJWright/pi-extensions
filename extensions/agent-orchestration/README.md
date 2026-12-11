@@ -55,8 +55,8 @@ Relative paths resolve from the current working directory of the process running
 `PI_AGENT_ORCHESTRATION_PATH` names a file, that single file is the whole config and none of the three roots
 is read. A file the variable itself names is judged differently from a root: failing to read it is a problem,
 while a root with no such file is only a report entry for `orchestrate_check`, with reason `file not present`,
-and a root file that exists but cannot be read keeps its reason as `could not be read` without becoming a
-problem. Failing to parse any file is a problem wherever it comes from.
+and a root file that exists but cannot be read keeps its reason as `could not be read` and adds a warning naming the
+file, without becoming a problem. Failing to parse any file is a problem wherever it comes from.
 [Config format](../../skills/agent-orchestration/resources/config-format.md) uses "unreadable" loosely for
 both report-entry cases; the reason strings above are what the tool actually reports. An empty value counts as
 unset. No tool takes a path argument, so all
@@ -113,7 +113,7 @@ rows by the label, which is echoed unchanged.
 
 Takes no arguments, and none accepted — not even an optional path or detail level, because it reads the same
 resolved config the other two would. Input `{}`. Reports `ok`, `sources` — every root in priority order with
-whether it was read and why not, except when `PI_AGENT_ORCHESTRATION_PATH` names a file, where the list holds
+whether it was read, its `status` (`read`, `absent`, `unreadable` or `unparseable`) and why not, except when `PI_AGENT_ORCHESTRATION_PATH` names a file, where the list holds
 exactly one entry naming the variable instead of a root — `effective_config` as it resolves including
 top-level defaults, the sorted unique
 inventory of providers with their models, complexity names, role entries, and tags, plus `problems`. Nothing

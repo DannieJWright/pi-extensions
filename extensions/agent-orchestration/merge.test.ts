@@ -11,7 +11,7 @@ const AGENT_ROOT = "<agent-home>/.agents/configs/agent-orchestration.yaml";
 
 /** One parsed document as the loader would hand it over, already placed at its root. */
 function doc(root: SourceRoot, path: string, values: Record<string, unknown>): ParsedDocument {
-	return { source: { root, path, read: true, reason: "" }, values };
+	return { source: { root, path, read: true, status: "read", reason: "" }, values };
 }
 
 test("objects merge field by field, with the higher-priority file winning each field", () => {
@@ -85,4 +85,33 @@ test("merging does not change the documents it was given", () => {
 	const before = structuredClone(input);
 	mergeDocuments([input]);
 	assert.deepEqual(input, before);
+});
+
+// Reference positions are found by structure: the parent block is a defaults block or a role entry. The key name alone decides nothing.
+test("an entry named model merges field by field at a model id and at a role name", () => {
+	const modelId = mergeDocuments([
+		doc("workspace", WORKSPACE, { providers: { strata: { models: { model: { tags: ["local"] } } } } }),
+		doc("pi", PI_ROOT, { providers: { strata: { models: { model: { parallel: 2, tags: ["remote"] } } } } }),
+	]);
+	assert.deepEqual(modelId.values, { providers: { strata: { models: { model: { tags: ["local"], parallel: 2 } } } } });
+	assert.equal(fieldOrigin(modelId, "providers.strata.models.model.parallel"), PI_ROOT);
+
+	const roleName = mergeDocuments([
+		doc("workspace", WORKSPACE, { complexities: { low: { agents: { model: { thinking: "high" } } } } }),
+		doc("pi", PI_ROOT, { complexities: { low: { agents: { model: { parallel: 2, thinking: "low" } } } } }),
+	]);
+	assert.deepEqual(roleName.values, { complexities: { low: { agents: { model: { thinking: "high", parallel: 2 } } } } });
+	assert.equal(fieldOrigin(roleName, "complexities.low.agents.model.parallel"), PI_ROOT);
+});
+
+test("a model reference is replaced whole at each of its four positions", () => {
+	const high = { provider: "strata", id: "one" };
+	const low = { provider: "other", id: "two" };
+	const place = (reference: Record<string, string>): Record<string, unknown> => ({
+		defaults: { model: reference },
+		providers: { strata: { defaults: { model: reference } } },
+		complexities: { low: { defaults: { model: reference }, agents: { worker: { model: reference } } } },
+	});
+	const merged = mergeDocuments([doc("workspace", WORKSPACE, place({ provider: "strata" })), doc("pi", PI_ROOT, place(low)), doc("agent", AGENT_ROOT, place(high))]);
+	assert.deepEqual(merged.values, place({ provider: "strata" }), "the higher-priority pair wins whole; no half is borrowed");
 });
