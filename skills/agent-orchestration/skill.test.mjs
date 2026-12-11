@@ -134,6 +134,9 @@ test("SKILL.md frontmatter parses, its name matches the folder, and the descript
 	// The raw block is checked rather than only the parsed value, so a description cannot carry an angle bracket
 	// as text or through a folded scalar indicator.
 	assert.doesNotMatch(block[1], /[<>]/);
+	// A bare unquoted value that contains ": " reads as a nested mapping in strict parsers, which refuses the
+	// whole frontmatter, so the description must stay one single-line quoted scalar.
+	assert.match(block[1], new RegExp(frag("^desc", "ription: \"(?:[^\"\\\\]|\\\\.)*\"$"), "m"), "the description is a single-line quoted scalar");
 	const description = String(frontmatter.description);
 	assert.ok(description.length < 1024, `description length ${description.length}`);
 });

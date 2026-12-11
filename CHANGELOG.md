@@ -105,3 +105,15 @@ Valid inputs parse as before; some input that was read quietly now fails.
 - **A scalar or flow error carries a `bad line N:` prefix.** The line number is the one-based source line, for
   example `bad line 3: <detail>`. An error that already names its line is left as it was. A consumer that
   matched the old unprefixed wording must match the prefixed form.
+- **The `creating-skills` skill states the quoting rule for long values.** `resources/authoring-guide.md` now
+  tells an author to write a value containing `": "` as a quoted string, because an unquoted one reads as a
+  nested mapping and the whole frontmatter is refused, and the pre-deploy checklist in
+  `resources/testing-validation.md` checks that no value is left bare.
+
+### Fixed
+
+- **The `agent-orchestration` skill's frontmatter parses.** Its `description` was one long unquoted value
+  containing `": "`, which reads as a nested mapping and is refused with `Nested mappings are not allowed in
+  compact mappings at line 2, column 14`, so the skill did not load. The description text itself is unchanged;
+  it is now written as a double-quoted string. `skills/agent-orchestration/skill.test.mjs` checks that raw line
+  shape, so adding a colon inside the description cannot make the file unreadable again.

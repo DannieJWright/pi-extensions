@@ -25,6 +25,7 @@ description: >                 # [What it does] + [When to use it] + [Key capabi
 - Structure: `[What it does] + [When to use it] + [Key capabilities]`.
 - Include specific trigger phrases users would actually say; mention relevant file types or domain terms.
 - Under **1024 characters**. No XML angle brackets (`<` `>`) anywhere in the frontmatter (security restriction).
+- Quote a value that contains a colon followed by a space. A bare unquoted value with `": "` inside it reads as a nested mapping, so strict parsers refuse the whole frontmatter and the skill does not load. Write such a value as a double-quoted string, escaping any quote inside it; trigger phrases such as `Typical phrasings: "..."` are the usual cause.
 
 **Optional fields** — add only when they help:
 ```yaml
