@@ -1,6 +1,6 @@
 # Config format
 
-The single source for the config shape and layer precedence. Read this when authoring or editing a consumer config file. Scoring values live in `query-rules.md`; point there instead of copying numbers here.
+The single source for the config shape and layer precedence. Read this when authoring or editing a consumer config file. Scoring values live in `resources/query-rules.md`; point there instead of copying numbers here.
 
 ## Top-level keys
 
@@ -8,7 +8,7 @@ Accepted top-level keys are `scoring`, `defaults`, `providers`, and `complexitie
 
 Roles may appear only under `complexities.<name>.agents`. Models may appear only under `providers.<name>.models`. No other block accepts a role entry or a model id.
 
-Every field under `scoring` is optional, including `threshold`, `result_cap`, and `weights`; a missing key takes the value stated in `query-rules.md`, and `weights` deep-merges over the built-in set. The keys each level accepts:
+Every field under `scoring` is optional, including `threshold`, `result_cap`, and `weights`; a missing key takes the value stated in `resources/query-rules.md`, and `weights` deep-merges over the built-in set. The keys each level accepts:
 
 | Level | Keys |
 |---|---|
@@ -30,7 +30,7 @@ The config has a known structure and nothing is accepted quietly: a value of the
 
 - Mapping positions refuse a number, a string, a list, or an empty value: every top-level block, each provider, model, complexity and role entry, each `defaults` block, the `models` and `agents` blocks, `scoring.weights`, and each weight group under it.
 - `tags` is a list of strings. A single value is refused, and so is a list element that is not a string.
-- `thinking` is one string from the vocabulary in `query-rules.md`. A list, such as `[high]`, and a number are refused.
+- `thinking` is one string from the vocabulary in `resources/query-rules.md`. A list, such as `[high]`, and a number are refused.
 - `defaults.complexity`, in the top-level `defaults` block only, is one string naming a complexity.
 - Weights, `threshold`, `result_cap`, and `parallel` are numbers within the ranges above.
 - A model reference is a mapping with `provider` and `id` everywhere. The one string form is `providers.<name>.defaults.model: <id>`, which names a model id under that provider. Any other string in a model position is refused.
@@ -56,7 +56,7 @@ Cross-reference checks run on the merged result: `defaults.complexity` must name
 
 The shared YAML subset reads some scalars as something other than a string, so quote them when you mean the text:
 
-- a scalar becomes a number only when the whole value is numeric on its own, so quote a tag such as `5` when you mean the text; an id whose letters sit around the dots — every model id in `example.yaml` — is not numeric and stays a string unquoted;
+- a scalar becomes a number only when the whole value is numeric on its own, so quote a tag such as `5` when you mean the text; an id whose letters sit around the dots — every model id in `resources/example.yaml` — is not numeric and stays a string unquoted;
 - `true`, `false`, `null`, and `~` become booleans or null, not strings;
 - keys containing `/` or `:` need quoting;
 - duplicate keys are a parse error.

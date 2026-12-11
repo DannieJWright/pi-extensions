@@ -28,6 +28,13 @@ of that behaviour: consumers match these lines against their own parsing, so the
 - The `agent-orchestration` skill, which tells an agent in another project when to call these tools, how to
   build queries and how to report results. Its resources hold the single source for scoring, config shape
   and workflow order.
+- The `resources/authoring-guide.md` resource for the `agent-orchestration` skill. It gives the ordered stages
+  for writing or editing a consumer config file with the user: choosing a root and checking for an existing
+  config, narrowing providers and models from what the harness reports (models offered one provider at a time,
+  capped at 20 per offer), top-level defaults, complexities and roles, a short explanation of resolution and
+  default fallbacks including the blank-query case, and optional scoring overrides shown as a commented format
+  example without restating values owned by `query-rules.md`. The skill description now also triggers when the
+  user asks to write or edit the config, and the Resources table routes the guide.
 - The recipe `just agent-orchestration` with actions `check` and `test`, and two groups in `just test`,
   `agent-orchestration check` and `agent-orchestration test`, so the suite summary now has two more lines.
 
