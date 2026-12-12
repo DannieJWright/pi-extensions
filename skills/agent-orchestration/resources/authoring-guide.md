@@ -50,6 +50,12 @@ Note: Show the stage summary to the user at the start of the process so they hav
 5. [Stage 5: How the config resolves requests](#stage-5-how-the-config-resolves-requests) — give the user a short picture of scoring, resolution, default fallbacks, and how to invoke the tools.
 6. [Stage 6: Scoring overrides](#stage-6-scoring-overrides) — offer optional weight, threshold, and cap changes only if the built-in behaviour does not fit.
 
+Work through the stages one at a time. Be clear about the current stage, what options are being worked on, and 
+provide easy to select numbered options.
+Showing a sample config at the start can help users get a better grasp of the options available to them; offer to 
+Show an example (in which case you should show the user `resources/example.yaml`). Also offer to explain how model
+selection occurs in the tooling (explained in `Stage 5` by default).
+
 ## Stage 1: Where the config goes
 
 Ask the user where the config should live before writing anything. The roots and their priority order are in
@@ -102,6 +108,12 @@ keys per level are in the key table of `resources/config-format.md`.
 
 ## Stage 4: Complexities and roles
 
+Start by explaining what a complexity is, the role it plays in resolution, and how these map to subagent types.
+- These are meant to match up with how difficult the work is; how complex the work is.
+- They decide what models to assign to the different subagent roles (such as `worker`, `reviewer`, `scout`, etc).
+- Complexity defaults will be used if there are no roles for configured for the requested subagent.
+- Complexities are good for distinguishing between providers, but allow for cross provider definitions.
+
 For each complexity the user wants, prompt for three things:
 
 1. **Name** — the word a query term can match.
@@ -117,6 +129,37 @@ Then ask whether the user wants roles for this complexity. For each role, take i
 (`model`, `thinking`, or `parallel`). Explain how roles behave: a role never scores — matching happens by exact
 name after normalisation, and role presence only selects which entry inside the matched complexity supplies the
 values. Keep adding roles until the user moves on, and keep adding complexities until the user stops.
+
+Provide recommended complexities like grouping subagents by how much effort needs to be put into the work (such 
+as low, medium, high) with splits between local and remote providers. 
+
+Examples for when the user has a remote provider in their selection:
+| Complexity Name | Use Case | Tag Suggestions | Worker | Reviewer | Scout | Researcher |
+|---|---|---|---|---|---|---|
+| remote-high | Difficult work | high, difficult, complex, large, expensive, remote | high tier model | high tier model | low tier model | medium tier model |
+| remote-medium | Medium/average difficulty work | medium, average, normal, default, remote | medium tier model | medium tier model | low tier model | medium tier model |
+| remote-low | Simple or mechanical work such as formatting, small edits, quick checks | low, simple, basic, easy, remote | low tier model | low tier model | low tier model | low tier model |
+
+Examples for when the user has a local provider in their selection:
+| Complexity Name | Use Case | Tag Suggestions | Worker | Reviewer | Scout | Researcher |
+|---|---|---|---|---|---|---|
+| local-high | Hard work that must run locally, for privacy, cost, or offline use | high, difficult, complex, large, local | best local model | best local model | small/fast local model | mid-tier local model |
+| local-medium | Average difficulty work on local hardware | medium, average, normal, default, local | mid-tier local model | mid-tier local model | small/fast local model | mid-tier local model |
+| local-low | Simple work on local hardware | low, simple, basic, easy, local | small/fast local model | small/fast local model | small/fast local model | small/fast local model |
+
+The `local` and `remote` tags are routing aids. They let a query term naming the provider type reach these rows
+through tags instead of relying on the name prefix. They repeat the provider-level tags on purpose.
+
+Explain that you can customize the subagent selection for each complexity and provide suggestions for model selections
+for some common subagent types like:
+
+1. worker - suggest a medium tier model (for medium and high efforts), and the lowest tier for low effort.
+2. reviewer - match or exceed the worker's tier; review quality depends on reasoning depth.
+3. scout - always the cheapest tier regardless of complexity; scouting is shallow exploration.
+4. researcher - medium tier; raise it only when deep synthesis is expected.
+
+The tables follow one pattern: start from the complexity's own tier, then adjust per role nature. Match thinking to
+the complexity level — high thinking for high complexities, medium for mid, low for low.
 
 ## Stage 5: How the config resolves requests
 
