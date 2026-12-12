@@ -91,7 +91,8 @@ note starts with the node it describes. Shared stages are stated once here, and 
   with both reports both lines together. `LabelsAreValid` continues on yes and refuses on no. An empty string never
   reaches this stage because validation refuses it first.
 - Signal stage: `HasSignal` looks at presence only, so a tags list whose every term is dropped still counts as a
-  signal. On no it scores nothing and ends at the nothing-passed state; on yes it enters `PerCandidate`. The name
+  signal. On no it scores nothing and answers from the default chain, which reports the effective threshold; on yes
+  it enters `PerCandidate`. The name
   fields counted are both fields for `orchestrate_providers` and the single `complexity` field for
   `orchestrate_complexities`; `role` is not a signal.
 - Term stage: inside the scoring loop the order is type check, then normalise, then length. `DropTerm` contributes
@@ -382,8 +383,8 @@ Notes for the complexities diagram:
 
 1. `CandidatePresent` answers yes only for a scored query, so the entry that scored decides what the row names even
    when another entry was written in the call. Its other side is reached here only from the no-signal stage.
-2. `FieldNamed` then `DefaultsSet` follow the chain described under A named provider filters the providers tool: the
-   scored entry, else the named field, else `defaults.complexity`. Nothing named and no default set leaves complexity
+2. `FieldNamed` then `DefaultsSet` follow the chain stated at the top of the orchestrate_complexities
+   section: the scored entry, else the named field, else `defaults.complexity`. Nothing named and no default set leaves complexity
    null with its own note, and identity stays null as well.
 3. `EntryInConfig` cannot answer no through this tool, because the gate already refuses an entry that is not a mapping
    and a `defaults.complexity` naming a missing entry. It stays drawn as an internal-only branch.
