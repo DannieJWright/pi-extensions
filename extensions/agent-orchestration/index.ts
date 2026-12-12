@@ -29,8 +29,8 @@ const CHECK_TOOL = "orchestrate_check";
 // string cannot refuse a scalar, because Pi validates tool arguments through a coercing validator, so the type half of the same rule is decided
 // by requireStringLabels at the argument stage. Value vocabularies are referenced through the constants config.ts exports, never copied, and no
 // signal field is required: a query with no signal is allowed because the default chain answers it.
-const LABEL = { type: "string", minLength: 1, description: "What the query asks for, echoed back unchanged. A label that is empty after trimming is refused, and two queries cannot share one." };
-const TAGS = { type: "array", items: { type: "string" }, description: "Terms scored against the candidate's tags. An omitted or empty list means the query has no tag signal." };
+const LABEL = { type: "string", minLength: 1, description: "What the query asks for. It identifies the query and is echoed back unchanged; it is not scored. Put the terms that should score in tags. A label that is empty after trimming is refused, and two queries cannot share one." };
+const TAGS = { type: "array", items: { type: "string" }, description: "Single-word terms scored against the candidate's tags, taken from the configured tag inventory (orchestrate_check reports it). Prose left in the label does not score. An omitted or empty list means the query has no tag signal." };
 const THINKING_LEVEL = { enum: [...THINKING_VOCABULARY], description: "Thinking level for the result. Omitted leaves the decision to the fill order." };
 const PARALLEL_CEILING = { anyOf: [{ type: "integer", const: -1 }, { type: "integer", minimum: 1 }], description: "Parallel ceiling, where -1 means unlimited. Omitted leaves the decision to the fill order." };
 
@@ -118,7 +118,7 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: PROVIDERS_TOOL,
 		label: "Agent orchestration providers",
-		description: `Resolve model rows for a set of queries against the merged agent-orchestration config: each query scores provider and model id names plus its tags, and the rows at or above the threshold are reported with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
+		description: `Resolve model rows for a set of queries against the merged agent-orchestration config: each query scores its explicit name fields and its single-word tags, since the label is an identifier only, and the rows at or above the threshold are reported with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
 		parameters: PROVIDERS_PARAMS,
 		prepareArguments: (args) => requireStringLabels(PROVIDERS_PARAMS, args) as never,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -137,7 +137,7 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: COMPLEXITIES_TOOL,
 		label: "Agent orchestration complexities",
-		description: `Resolve complexity entries for a set of queries against the merged agent-orchestration config: each query scores complexity names plus its tags, and the entries at or above the threshold are reported through their role entry with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
+		description: `Resolve complexity entries for a set of queries against the merged agent-orchestration config: each query scores its explicit complexity name field and its single-word tags, since the label is an identifier only, and the entries at or above the threshold are reported through their role entry with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
 		parameters: COMPLEXITIES_PARAMS,
 		prepareArguments: (args) => requireStringLabels(COMPLEXITIES_PARAMS, args) as never,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {

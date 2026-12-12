@@ -9,8 +9,10 @@ the labeling rule in step 5, and it does not restate the other rules.
 2. Read the resource files as `SKILL.md` directs: as needed.
 3. Run `orchestrate_check` at the start of the process to learn what is available: names, tags, roles,
    effective defaults, and which roots were read. Never guess a role, tag, or name.
-4. Extract signals per role from the user's phrasing as terms, using the term definition in
-   `resources/query-rules.md`. Keep signals separated by role — one query per role.
+4. Extract signals per role from the user's phrasing as single-word terms, using the term definition in
+   `resources/query-rules.md`, taken from the tag inventory reported in step 3 rather than invented. Put them
+   in each query's `tags`; the label names the query and carries no signal. Keep signals separated by role —
+   one query per role.
 5. Build one call per tool needed, following the routing rule in `SKILL.md`. A mixed request needs both tools,
    so that is two calls. Give every query a unique label naming the role or purpose it serves, for example
    `worker` or `reviewer-security`, and use the same label in both tools for a mixed request. Match result
