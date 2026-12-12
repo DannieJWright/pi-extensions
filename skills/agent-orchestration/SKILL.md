@@ -15,7 +15,7 @@ project has, so it does not restate them.
 | Path | Read when |
 |---|---|
 | `resources/orchestrator-workflow.md` | The ordered steps for one run. Read before calling any tool. |
-| `resources/query-rules.md` | Term definition, weights, threshold, cap, tie reporting, nothing-passing, and what to do with results. Single source for scoring. |
+| `resources/query-rules.md` | Term definition, weights, threshold, cap, tie reporting, nothing-passing, what to do with results, and the branch view of what each tool returns. Single source for scoring. |
 | `resources/config-format.md` | Config shape, roots, precedence, merge rules, quoting caveats, thinking vocabulary. Single source for those. |
 | `resources/authoring-guide.md` | Writing or editing a consumer config file with the user. The ordered stages; normative rules stay with `resources/config-format.md` and `resources/query-rules.md`. |
 | `resources/example.yaml` | A worked example in the documented shapes. Load only when comparing a config against an example. |
@@ -37,7 +37,8 @@ rule stated once in `resources/orchestrator-workflow.md`.
 
 Apply the decision rule stated once in `resources/query-rules.md`. Read it for when to answer silently, when
 to ask, how to report a tie, and what to do when nothing passes; do not restate it here or copy it into your
-reply.
+reply. The same file carries the branch view of what each tool returns for every case; read it when you need to know
+why a result came back the way it did.
 
 ## Parallel ceiling
 
