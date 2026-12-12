@@ -118,7 +118,11 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: PROVIDERS_TOOL,
 		label: "Agent orchestration providers",
-		description: `Resolve model rows for a set of queries against the merged agent-orchestration config: each query scores its explicit name fields and its single-word tags, since the label is an identifier only, and the rows at or above the threshold are reported with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
+		description: `Tooling for agent-orchestration skill. Used to determine what LLMs and providers to use when spawning subagents. Each query scores its explicit 
+		name fields and its single-word tags, while labels are an identifier only. Rows at or above the scoring threshold are reported 
+		with a thinking level and parallel ceiling based on the query. Use it to choose what models to use when dispatching subagents. 
+		It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid. 
+		Always invoke the associated the associated agent-orchestration skill before using these tools`,
 		parameters: PROVIDERS_PARAMS,
 		prepareArguments: (args) => requireStringLabels(PROVIDERS_PARAMS, args) as never,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
