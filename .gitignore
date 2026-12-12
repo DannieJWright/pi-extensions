@@ -7,3 +7,5 @@ build/
 
 # local pi project settings
 .pi/
+
+.agents/
