@@ -49,7 +49,11 @@ Name fields normally add score and never remove a row. The one exception is the 
 - **Scoring in the group.** Scores are computed as above and award values do not change. Each row reports the provider and model of the entry it scored on, and its own source layer. When both a provider and a model are named, the model matters only as score, and the row must still sit under a provider in the group.
 - **Numbers.** `best_score`, ties and the cap describe the group only, so `best_score` can be lower than the best score over the whole config. A query that left rows out says so in a note, and a tie inside the group is reported as a tie.
 - **Nothing passes.** The threshold is absolute: a row scored below it is never returned, in a group or anywhere else. When no row in the group passes, the query gets the nothing-passed state (no row, `best_score` over the group, and the note naming the closest row). The group's `defaults` do not answer in its place. The only exception is a query with no signals at all, below.
-- **Roles.** A role is matched by exact name after normalisation and is not a scoring target.
+- **Roles.** A role is matched by exact name after normalisation and is not a scoring target. Normalisation trims,
+  lowercases, and removes exactly one trailing s, applied to the query value and to the config key alike, so a plural in
+  prose matches the singular key; the first matching key wins. Through this tool a role is always present because the
+  schema requires one, and a whitespace-only role normalises to an empty string, which can match a key that normalises
+  to nothing.
 
 ## Threshold, cap, ties, and nothing passing
 
@@ -68,121 +72,330 @@ prose above is normative: if a diagram and this file disagree, the prose wins. R
 a result came back the way it did.
 
 Both tools share the same shape: refuse before scoring, decide per query whether there is any signal, score, apply the
-threshold and cap, then resolve the values. Only the scoring target and the identity resolution differ. A label that is
-not a string is refused at the argument stage, ahead of the config gate, so it never reaches the scoring path.
+threshold and cap, then resolve the values. Only the scoring target and the identity resolution differ. On the direct
+argument path a label that is not a string is refused before anything is scored; on the JSON-encoded path the type is
+already converted before the handler sees it, so a number there is read as text and scored.
+
+Node text states one question or one action in short form. Boolean nodes are framed positively, so a failure reads as
+no. Multi-way condition nodes ask one thing with named arms. Numbered notes hold wording too long for a node, and each
+note starts with the node it describes. Shared stages are stated once here, and both diagrams draw them the same way.
+
+### Shared stages
+
+- Argument stage: `LabelTypeOk` sees only labels the caller actually sent. Pi's own validation runs after it, so
+  `ArgsPassValidation` refuses a missing label, an empty field value, an unknown key, an invalid thinking value or an
+  invalid parallel value with its own message, which carries no tool name (`RefuseSchema`).
+- Config gate: `ConfigReadsCleanly` runs before the label rules. `RefuseProblems` joins one line per problem under the
+  tool name, and nothing is scored after a refusal.
+- Label rules: `CollectLabels` gathers blank-after-trim labels and duplicates compared as typed in one pass, so a call
+  with both reports both lines together. `LabelsAreValid` continues on yes and refuses on no. An empty string never
+  reaches this stage because validation refuses it first.
+- Signal stage: `HasSignal` looks at presence only, so a tags list whose every term is dropped still counts as a
+  signal. On no it scores nothing and ends at the nothing-passed state; on yes it enters `PerCandidate`. The name
+  fields counted are both fields for `orchestrate_providers` and the single `complexity` field for
+  `orchestrate_complexities`; `role` is not a signal.
+- Term stage: inside the scoring loop the order is type check, then normalise, then length. `DropTerm` contributes
+  nothing. `AwardTerm` takes the largest single award the term qualifies for, as described under One award per term.
+- Scoring one unit: `PerCandidate` runs the shape once for each scored unit. `FieldAward` starts the total from the
+  explicit name field, `AddTerms` adds what surviving terms contribute, and `ClampTotal` clamps once at the end. Each
+  diagram names its own scored unit.
+- Threshold and cap: ordering follows the rule under Threshold, cap, ties, and `CountTies` counts across the whole
+  passing set before `EmitUpToCap`. best_score covers every candidate seen, including those below the threshold.
+  `CandidatesExist` asks whether any candidate was present at all, which is what the code tests when nothing passed.
+  `NoRowEnd` means best_score and the note go on the echo entry with no row.
+- Tie reporting: `WriteTieNote` goes on the echo entry ahead of the notes rows contribute there. Only reported items at
+  the top score carry a tie key; the echo carries the tie flag.
+- Field fill: `IdentityPresent` splits the layers. Without an identity only the query override and the top-level
+  defaults apply, apart from any layers the diagram shows as already built. `FirstDefiningLayer` takes the first layer
+  that defines a field, where -1 in a higher layer beats a positive value below it, and records a field taken from
+  another layer than the source. Each diagram gives its own layer order in its notes.
+- Reporting: `WasItScored` separates the default-chain answer, which reports the effective threshold as its score and
+  best_score, from a result that was scored. The default-chain note names the layer it came through only when
+  resolution actually came through one, so there are two wordings. `NotesOnEcho` holds everything: status notes first,
+  then each item's notes in emitted order.
+- Internal-only branches: these nodes exist inside the resolvers but cannot be reached through either tool, because a
+  named field always means there is a signal and a no-signal call names nothing. They appear marked as internal-only in
+  the diagram where they live: `LookupModelUnder`, `ProviderDefaultModel` and `FirstHolderOfId` in the providers
+  diagram, `NamedFieldLookup` and the entry-absent side of `EntryInConfig` in the complexities diagram.
 
 ### orchestrate_providers
 
 A term-only match scores against a row but does not take its identity from that row: without an explicit name field the
-top-level default chain supplies provider and model while the score still came from the matched row. The name-based
-lookups inside the diagram are the resolver's own fallback for a row nothing was scored on; through the tool they cannot
-be reached, because a scored call always has a candidate and a no-signal call names nothing.
+top-level default chain supplies provider and model while the score came from the matched row. The lookups marked
+internal-only are the resolver's own fallbacks; see Internal-only branches above.
 
 ```mermaid
 flowchart TD
-    A1["Call received"] --> B0{"a label the caller sent is not a string?"}
-    B0 -- "yes" --> C0["Refused at the argument stage, ahead of the config gate: queries[i].label must be a string. This message reaches the caller without the tool-name prefix."]
-    B0 -- "no" --> B1{"config gate reports problems?"}
-    B1 -- "yes" --> C1["Refuse with the problem list joined by newlines, returned as an error under the tool-name prefix. Nothing is scored."]
-    B1 -- "no" --> D1{"every label non-empty after trimming, and unique against the others compared exactly as written?"}
-    D1 -- "no" --> C1
-    D1 -- "yes" --> E1["Per query in request order: create its echo entry q1, q2 ..."]
-    E1 --> F1{"tags empty and both name fields absent or empty?"}
-    F1 -- "yes" --> G1["Nothing is scored. Resolution runs with an empty candidate list, so only the nothing-named arm below can apply."]
-    F1 -- "no" --> J0["Terms are lowercased and stripped of surrounding punctuation. A term shorter than MIN_TERM_LENGTH, or not a string, is dropped. A tags list whose every term is dropped still counts as a signal: it scores nothing and gets the nothing-passed note."]
-    J0 --> J1["Score every model row under providers: field award for provider/model, then one max award per normalised term. Total clamped at 1."]
-    J1 --> K1{"provider field given?"}
-    K1 -- "yes" --> L1["Candidates narrowed to the matching provider group; rows outside it are noted on the echo. A provider with no models is never a member, so a named provider that matches nothing leaves an empty candidate set."]
-    K1 -- "no" --> M1["Every scored row stays a candidate."]
-    L1 --> N1["Passing set: score >= threshold, highest first, equal scores keep config order. best_score is the best over all candidates, including those below the threshold."]
-    M1 --> N1
-    N1 --> O1{"passing set empty?"}
-    O1 -- "yes" --> P1["No result rows for this query. The note names the closest path when there is one; when nothing was scored it says no candidate was scored instead, and best_score is 0."]
-    O1 -- "no" --> Q1["Emit up to result_cap rows; truncated=true when the cap cut rows off. Ties are counted on the full passing set before the cap, so a tie is reported even when the cap shows only one tied row."]
-    Q1 --> R1{"tie?"}
-    R1 -- "yes" --> S1["Tie note written on the echo before any row; only emitted rows at the top score carry a tie key."]
-    R1 -- "no" --> T1["No tie note."]
-    S1 --> U1["Resolution runs for each result (for a no-signal query, with its empty candidate list)."]
-    T1 --> U1
-    G1 --> U1
-    U1 --> V1{"a name field was given and a candidate supplied?"}
-    V1 -- "yes" --> W1["Identity is the pair of the row that earned this score."]
-    V1 -- "no" --> X1{"what was named?"}
-    X1 -- "both" --> X2["Fallback inside the resolver, not reachable through this tool: model id looked up under that provider, exact match first then the first substring hit."]
-    X1 -- "provider only" --> X3["Same fallback rule: that provider's defaults.model object."]
-    X1 -- "model id only" --> X4["Same fallback rule: first provider where that id appears, in config order."]
-    X1 -- "neither" --> X5["Top-level defaults.model object."]
-    W1 --> Y0["A block supplies identity only through a complete provider-and-id pair; half a pair resolves nothing and gives an identity-not-found note."]
-    X2 --> Y0
-    X3 --> Y0
-    X4 --> Y0
-    X5 --> Y0
-    Y0 --> Y1["Fill thinking and parallel down this order: query override, model row, that provider's defaults, top-level defaults."]
-    Y1 --> Z1{"a layer defines the field?"}
-    Z1 -- "no" --> AA1["Field stays null with its own unresolved note; Pi's own default applies."]
-    Z1 -- "yes" --> AB1["First defining layer wins; -1 beats a positive value lower down; a field from another layer is recorded in field_layers."]
-    P1 --> REP["Reporting: a no-signal query reports the effective threshold as both its score and best_score, with truncated=false and no tie key on the row. Other rows carry their own score, truncated when the cap cut them off, and a tie key only when they share the top score. The default-chain note names the layer resolution came through."]
-    AA1 --> REP
-    AB1 --> REP
-    REP --> AC1["Notes go on the echo entry, never on the row. Status notes first, then row notes in emitted order."]
+    subgraph ArgsStage["Argument stage"]
+        ReadArgs["call received"] --> LabelTypeOk{"is every label the caller sent a string?"}
+        LabelTypeOk -- "no" --> RefuseLabelType["refused before validation runs"]
+        LabelTypeOk -- "yes" --> ArgsPassValidation
+        ArgsPassValidation{"does the call pass argument validation?"} -- "no" --> RefuseSchema["Pi's own message, no tool name"]
+        ArgsPassValidation -- "yes" --> ConfigReadsCleanly
+    end
+
+    subgraph GateStage["Config gate"]
+        ConfigReadsCleanly{"does the config read cleanly?"} -- "no" --> RefuseProblems["problem list under the tool name"]
+        ConfigReadsCleanly -- "yes" --> CollectLabels
+    end
+
+    subgraph LabelRules["Label rules"]
+        CollectLabels["blank-after-trim and duplicates gathered together"] --> LabelsAreValid{"are all labels free of problems?"}
+        LabelsAreValid -- "no" --> RefuseProblems
+        LabelsAreValid -- "yes" --> PerQuery["per query, in request order"]
+    end
+
+    subgraph SignalStage["Signal stage"]
+        PerQuery --> HasSignal{"does this query carry a signal?"}
+        HasSignal -- "no" --> AnswerFromDefaults["answer comes from the default chain"]
+        HasSignal -- "yes" --> PerCandidate
+    end
+
+    subgraph TermStage["Per term inside the loop"]
+        TermIsString{"is this entry a string?"} -- "no" --> DropTerm["contributes nothing to the score"]
+        TermIsString -- "yes" --> NormalizeTerm["trim, strip surrounding punctuation, lowercase"]
+        NormalizeTerm --> TermLongEnough{"is it long enough after normalising?"}
+        TermLongEnough -- "no" --> DropTerm
+        TermLongEnough -- "yes" --> AwardTerm["highest single award this term qualifies for"]
+    end
+
+    subgraph ScoringStage["Scoring one model row"]
+        PerCandidate["run once for each model row"] --> FieldAward["award from provider or model field, or pair award"]
+        PerCandidate --> TermIsString
+        FieldAward --> AddTerms["add what surviving terms contribute"]
+        DropTerm --> AddTerms
+        AwardTerm --> AddTerms
+        AddTerms --> ClampTotal["total clamped at one"]
+    end
+
+    subgraph GroupFilter["Provider group filter"]
+        ClampTotal --> NamesProvider{"does the query name a provider?"}
+        NamesProvider -- "yes" --> NarrowToGroup["narrowed to that provider group"]
+        NarrowToGroup --> RowsWereDropped{"did the filter drop scored rows?"}
+        RowsWereDropped -- "yes" --> OutsideNote["echo note says rows were left out"]
+        RowsWereDropped -- "no" --> PassingSet
+        OutsideNote --> PassingSet
+        NamesProvider -- "no" --> KeepAllRows["every scored row stays a candidate"]
+        KeepAllRows --> PassingSet
+    end
+
+    subgraph ThresholdAndCap["Threshold and cap"]
+        PassingSet["rows at or above the threshold, highest first"] --> CountTies["ties counted before the cap"]
+        CountTies --> AnyPassed{"did any row reach the threshold?"}
+        AnyPassed -- "no" --> CandidatesExist{"was any candidate present?"}
+        CandidatesExist -- "yes" --> NoteClosestRow["note names the closest row"]
+        CandidatesExist -- "no" --> NoteNothingScored["note says no candidate was scored"]
+        NoteClosestRow --> NoRowEnd["no row, best_score and note on the echo"]
+        NoteNothingScored --> NoRowEnd
+        AnyPassed -- "yes" --> EmitUpToCap["keep up to result_cap rows"]
+        EmitUpToCap --> CapCutRows{"were rows cut off by the cap?"}
+        CapCutRows -- "yes" --> TruncatedFlag["truncated flag set on reported rows"]
+        CapCutRows -- "no" --> TruncatedClear["truncated flag clear"]
+    end
+
+    subgraph TieReporting["Tie reporting"]
+        TruncatedFlag --> SharesTopScore{"do several candidates share the top score?"}
+        TruncatedClear --> SharesTopScore
+        SharesTopScore -- "yes" --> WriteTieNote["the tie note is written here"]
+        SharesTopScore -- "no" --> SkipTieNote["no tie note"]
+    end
+
+    subgraph IdentityResolution["Identity resolution"]
+        AnswerFromDefaults --> ResolveResult["resolve each result"]
+        WriteTieNote --> ResolveResult
+        SkipTieNote --> ResolveResult
+        ResolveResult --> NameGiven{"does the query name a provider or model?"}
+        NameGiven -- "yes" --> CandidateScored{"was this query scored against a candidate?"}
+        CandidateScored -- "yes" --> IdentityFromRow["identity is that row's pair"]
+        CandidateScored -- "no" --> WhatWasNamed{"what did the query name?"}
+        NameGiven -- "no" --> WhatWasNamed
+        WhatWasNamed -- "both names" --> LookupModelUnder["internal fallback only"]
+        WhatWasNamed -- "provider only" --> ProviderDefaultModel["that provider's default model object"]
+        WhatWasNamed -- "model id only" --> FirstHolderOfId["first provider holding that id"]
+        WhatWasNamed -- "nothing named" --> TopDefaultModel["top-level default model object"]
+        IdentityFromRow --> ModelObjectOk{"does this layer supply a complete pair?"}
+        LookupModelUnder --> ModelObjectOk
+        ProviderDefaultModel --> ModelObjectOk
+        FirstHolderOfId --> ModelObjectOk
+        TopDefaultModel --> ModelObjectOk
+        ModelObjectOk -- "no" --> NoIdentity["not-found note; names stay null"]
+        ModelObjectOk -- "yes" --> HasIdentity["identity resolved"]
+    end
+
+    subgraph FieldFill["Field fill"]
+        HasIdentity --> IdentityPresent{"is an identity present here?"}
+        NoIdentity --> IdentityPresent
+        IdentityPresent -- "no" --> OverrideAndTop["field takes override, then top defaults only"]
+        IdentityPresent -- "yes" --> FillOrder["fill through its own layer order"]
+        FillOrder --> LayerDefinesField{"does a layer define this field?"}
+        LayerDefinesField -- "no" --> FieldNull["field stays null with its unresolved note"]
+        LayerDefinesField -- "yes" --> FirstDefiningLayer["first defining layer wins"]
+    end
+
+    subgraph Reporting["Reporting"]
+        NoRowEnd --> NotesOnEcho["notes go on the echo entry, never on the row"]
+        FieldNull --> WasItScored{"was anything scored for this query?"}
+        FirstDefiningLayer --> WasItScored
+        OverrideAndTop --> WasItScored
+        WasItScored -- "no" --> ReportAtThreshold["report at the effective threshold as score and best_score"]
+        WasItScored -- "yes" --> ReportOwnScore["own score, truncated when cut off, tie key only when tied"]
+        ReportAtThreshold --> NotesOnEcho
+        ReportOwnScore --> NotesOnEcho
+    end
 ```
+
+Notes for the providers diagram:
+
+1. `FieldAward` takes the awards described under Weights.
+2. `NamesProvider` is the filter described under A named provider filters the providers tool, including what an empty
+   group does.
+3. `ModelObjectOk` tests a complete pair. A scored row always gives one; the internal arms can only fail when their key
+   is absent.
+4. Fill order here: query override, the model row named by the resolved identity, that provider's defaults, then the
+   top-level defaults.
+5. `NameGiven` yes needs a scored candidate before `IdentityFromRow`, so a term-only match goes to `WhatWasNamed` and
+   takes the top-level default chain. That arm is also how the no-signal path arrives.
 
 ### orchestrate_complexities
 
-The scored entry always decides what the row names, whether or not the caller named it, because name fields add score and
-never filter. Role is not a scoring target; it only picks the entry inside the matched complexity that supplies values.
-Role matching normalises both sides by trimming, lowercasing and removing one trailing `s`; the first matching key wins,
-and an absent role normalises to an empty string, which matches nothing.
+The shared stages are drawn the same way as in the providers diagram above. Only the scored unit and which entry is used
+differ. The entry that was scored decides what the row names, even when the caller named a different one.
 
 ```mermaid
 flowchart TD
-    A2["Call received"] --> B3{"a label the caller sent is not a string?"}
-    B3 -- "yes" --> C3["Refused at the argument stage, ahead of the config gate: queries[i].label must be a string. This message reaches the caller without the tool-name prefix."]
-    B3 -- "no" --> B2{"config gate reports problems?"}
-    B2 -- "yes" --> C2["Refuse with the problem list joined by newlines, returned as an error under the tool-name prefix. Nothing is scored."]
-    B2 -- "no" --> D2{"every label non-empty after trimming, and unique against the others compared exactly as written?"}
-    D2 -- "no" --> C2
-    D2 -- "yes" --> E2["Per query in request order: create its echo entry q1, q2 ..., with role echoed only when it was given"]
-    E2 --> F2{"tags empty and the complexity field absent or empty?"}
-    F2 -- "yes" --> G2["Nothing is scored. Resolution runs with an empty candidate list, so defaults.complexity can still select an entry through the same lookup."]
-    F2 -- "no" --> J3["Terms are lowercased and stripped of surrounding punctuation. A term shorter than MIN_TERM_LENGTH, or not a string, is dropped. A tags list whose every term is dropped still counts as a signal: it scores nothing and gets the nothing-passed note."]
-    J3 --> J2["Score every complexity entry under complexities: exact/partial award for the named field, then one max award per normalised term. Total clamped at 1. Role presence never scores."]
-    J2 --> N2["Passing set: score >= threshold, highest first, equal scores keep config order. No group filter exists here. best_score is the best over all candidates, including those below the threshold."]
-    N2 --> O2{"passing set empty?"}
-    O2 -- "yes" --> P2["No result rows for this query. The note names the closest entry path when there is one; when nothing was scored it says no candidate was scored instead, and best_score is 0."]
-    O2 -- "no" --> Q2["Emit up to result_cap entries; truncated=true when the cap cut any off. Ties are counted on the full passing set before the cap, so a tie is reported even when the cap shows only one tied row."]
-    Q2 --> R2{"tie?"}
-    R2 -- "yes" --> S2["Tie note written on the echo before any row; only emitted rows at the top score carry a tie key."]
-    R2 -- "no" --> T2["No tie note."]
-    S2 --> U2["Resolution runs for each result (for a no-signal query, with its empty candidate list)."]
-    T2 --> U2
-    G2 --> U2
-    U2 --> V2{"candidate supplied?"}
-    V2 -- "yes" --> W2["The entry this row scored on is selected, even when it is not the entry the caller named."]
-    V2 -- "no" --> X6{"what selects an entry?"}
-    X6 -- "named field" --> X7["Fallback inside the resolver, not reachable through this tool: a named field means there is a signal, so a scored call always has candidates. When nothing was scored, the named entry is resolved by exact match first, then the first substring hit."]
-    X6 -- "nothing named" --> X8["defaults.complexity, read through the same lookup."]
-    X6 -- "neither" --> X9["complexity stays null with the note saying nothing selects one. Identity stays null too, so provider and model stay null and source_layer is empty; thinking and parallel can still fill from the top-level chain."]
-    W2 --> Y2{"entry present in the merged config?"}
-    X7 --> Y2
-    X8 --> Y2
-    Y2 -- "no" --> Y3["Identity stays null with the note naming that path; attributes still fill down the lower layers."]
-    Y2 -- "yes" --> K2{"role matches an agents key after normalising both sides?"}
-    K2 -- "yes" --> L2["Role entry supplies identity, but only through a complete provider-and-id model object."]
-    K2 -- "no" --> M2["Not an error: the complexity's own defaults act as the role entry."]
-    L2 --> N3["Identity order: role entry, then the complexity's defaults, then the top-level default chain."]
-    M2 --> N3
-    N3 --> NF{"do all three layers lack a model object?"}
-    NF -- "yes" --> NN["Identity stays null with the note naming the role path, the entry defaults, and the top-level default. Provider and model stay null while thinking and parallel fill."]
-    NF -- "no" --> O3["Fill thinking and parallel down this order: query override, role entry, complexity defaults, model row named by identity, that provider's defaults, top-level defaults."]
-    X9 --> O3
-    Y3 --> O3
-    NN --> O3
-    O3 --> P3{"a layer defines the field?"}
-    P3 -- "no" --> Q3["Field stays null with its own unresolved note; Pi's own default applies."]
-    P3 -- "yes" --> R3["First defining layer wins; -1 beats a positive value lower down; a field from another layer is recorded in field_layers."]
-    P2 --> REP2["Reporting: a no-signal query reports the effective threshold as both its score and best_score, with truncated=false and no tie key on the row. Other rows carry their own score, truncated when the cap cut them off, and a tie key only when they share the top score. A row names the selected entry, and role appears on it only when one was given."]
-    Q3 --> REP2
-    R3 --> REP2
-    REP2 --> AC2["Notes go on the echo entry, never on the row. Status notes first, then row notes in emitted order."]
+    subgraph ArgsStage["Argument stage"]
+        ReadArgs["call received"] --> LabelTypeOk{"is every label the caller sent a string?"}
+        LabelTypeOk -- "no" --> RefuseLabelType["refused before validation runs"]
+        LabelTypeOk -- "yes" --> ArgsPassValidation
+        ArgsPassValidation{"does the call pass argument validation?"} -- "no" --> RefuseSchema["Pi's own message, no tool name"]
+        ArgsPassValidation -- "yes" --> ConfigReadsCleanly
+    end
+
+    subgraph GateStage["Config gate"]
+        ConfigReadsCleanly{"does the config read cleanly?"} -- "no" --> RefuseProblems["problem list under the tool name"]
+        ConfigReadsCleanly -- "yes" --> CollectLabels
+    end
+
+    subgraph LabelRules["Label rules"]
+        CollectLabels["blank-after-trim and duplicates gathered together"] --> LabelsAreValid{"are all labels free of problems?"}
+        LabelsAreValid -- "no" --> RefuseProblems
+        LabelsAreValid -- "yes" --> PerQuery["per query, in request order"]
+    end
+
+    subgraph SignalStage["Signal stage"]
+        PerQuery --> HasSignal{"does this query carry a signal?"}
+        HasSignal -- "no" --> AnswerFromDefaults["answer comes from the default chain"]
+        HasSignal -- "yes" --> PerCandidate
+    end
+
+    subgraph TermStage["Per term inside the loop"]
+        TermIsString{"is this entry a string?"} -- "no" --> DropTerm["contributes nothing to the score"]
+        TermIsString -- "yes" --> NormalizeTerm["trim, strip surrounding punctuation, lowercase"]
+        NormalizeTerm --> TermLongEnough{"is it long enough after normalising?"}
+        TermLongEnough -- "no" --> DropTerm
+        TermLongEnough -- "yes" --> AwardTerm["highest single award this term qualifies for"]
+    end
+
+    subgraph ScoringStage["Scoring one complexity entry"]
+        PerCandidate["run once for each complexity entry"] --> FieldAward["exact or partial award for the named field"]
+        PerCandidate --> TermIsString
+        FieldAward --> AddTerms["add what surviving terms contribute"]
+        DropTerm --> AddTerms
+        AwardTerm --> AddTerms
+        AddTerms --> ClampTotal["total clamped at one"]
+    end
+
+    subgraph ThresholdAndCap["Threshold and cap"]
+        ClampTotal --> PassingSet["entries at or above the threshold, highest first"]
+        PassingSet --> CountTies["ties counted before the cap"]
+        CountTies --> AnyPassed{"did any entry reach the threshold?"}
+        AnyPassed -- "no" --> CandidatesExist{"was any candidate present?"}
+        CandidatesExist -- "yes" --> NoteClosestRow["note names the closest row"]
+        CandidatesExist -- "no" --> NoteNothingScored["note says no candidate was scored"]
+        NoteClosestRow --> NoRowEnd["no row, best_score and note on the echo"]
+        NoteNothingScored --> NoRowEnd
+        AnyPassed -- "yes" --> EmitUpToCap["keep up to result_cap entries"]
+        EmitUpToCap --> CapCutRows{"were entries cut off by the cap?"}
+        CapCutRows -- "yes" --> TruncatedFlag["truncated flag set on reported rows"]
+        CapCutRows -- "no" --> TruncatedClear["truncated flag clear"]
+    end
+
+    subgraph TieReporting["Tie reporting"]
+        TruncatedFlag --> SharesTopScore{"do several candidates share the top score?"}
+        TruncatedClear --> SharesTopScore
+        SharesTopScore -- "yes" --> WriteTieNote["the tie note is written here"]
+        SharesTopScore -- "no" --> SkipTieNote["no tie note"]
+    end
+
+    subgraph EntrySelection["Which entry is used"]
+        AnswerFromDefaults --> ResolveResult["resolve each result"]
+        WriteTieNote --> ResolveResult
+        SkipTieNote --> ResolveResult
+        ResolveResult --> CandidatePresent{"is a candidate supplied here?"}
+        CandidatePresent -- "yes" --> ScoredEntryWins["the scored entry wins over the name written"]
+        CandidatePresent -- "no" --> FieldNamed{"does the query name an entry field?"}
+        FieldNamed -- "yes" --> NamedFieldLookup["internal fallback only"]
+        FieldNamed -- "no" --> DefaultsSet{"is defaults.complexity set?"}
+        DefaultsSet -- "yes" --> DefaultsLookup["top-level default complexity through the same lookup"]
+        DefaultsSet -- "no" --> NoEntrySelected["complexity stays null with its own note"]
+        ScoredEntryWins --> EntryInConfig{"is that entry in the merged config?"}
+        NamedFieldLookup --> EntryInConfig
+        DefaultsLookup --> EntryInConfig
+        EntryInConfig -- "no" --> EntryAbsentNote["not reachable through this tool"]
+        EntryInConfig -- "yes" --> RoleMatchesKey{"does the role equal an agent key after normalising?"}
+        RoleMatchesKey -- "yes" --> RoleEntryWins["the matching agent key is used"]
+        RoleMatchesKey -- "no" --> EntryDefaultsActAsRole["the entry's own defaults act as the role"]
+        RoleEntryWins --> IdentityOrder["role entry, then entry defaults, then top defaults"]
+        EntryDefaultsActAsRole --> IdentityOrder
+        IdentityOrder --> AnyLayerGivesPair{"does any layer in that order give a complete pair?"}
+        AnyLayerGivesPair -- "no" --> NullIdentity["note names what was tried, names stay null"]
+        AnyLayerGivesPair -- "yes" --> HasIdentity["identity resolved"]
+    end
+
+    subgraph FieldFill["Field fill"]
+        HasIdentity --> IdentityPresent{"is an identity present here?"}
+        NoEntrySelected --> IdentityPresent
+        EntryAbsentNote --> IdentityPresent
+        IdentityPresent -- "no" --> OverrideAndTop["field takes override, then top defaults only"]
+        IdentityPresent -- "yes" --> FillOrder["fill through its own layer order"]
+        NullIdentity --> TriedLayersStillApply["layers built before the identity check still apply"]
+        TriedLayersStillApply --> LayerDefinesField
+        FillOrder --> LayerDefinesField{"does a layer define this field?"}
+        LayerDefinesField -- "no" --> FieldNull["field stays null with its unresolved note"]
+        LayerDefinesField -- "yes" --> FirstDefiningLayer["first defining layer wins"]
+    end
+
+    subgraph Reporting["Reporting"]
+        NoRowEnd --> NotesOnEcho["notes go on the echo entry, never on the row"]
+        FieldNull --> WasItScored{"was anything scored for this query?"}
+        FirstDefiningLayer --> WasItScored
+        OverrideAndTop --> WasItScored
+        TriedLayersStillApply --> WasItScored
+        WasItScored -- "no" --> ReportAtThreshold["report at the effective threshold as score and best_score"]
+        WasItScored -- "yes" --> ReportOwnScore["own score, truncated when cut off, tie key only when tied"]
+        ReportAtThreshold --> NotesOnEcho
+        ReportOwnScore --> NotesOnEcho
+    end
 ```
+
+Notes for the complexities diagram:
+
+1. `CandidatePresent` answers yes only for a scored query, so the entry that scored decides what the row names even
+   when another entry was written in the call. Its other side is reached here only from the no-signal stage.
+2. `FieldNamed` then `DefaultsSet` follow the chain described under A named provider filters the providers tool: the
+   scored entry, else the named field, else `defaults.complexity`. Nothing named and no default set leaves complexity
+   null with its own note, and identity stays null as well.
+3. `EntryInConfig` cannot answer no through this tool, because the gate already refuses an entry that is not a mapping
+   and a `defaults.complexity` naming a missing entry. It stays drawn as an internal-only branch.
+4. `RoleMatchesKey` draws only the match decision; see Roles for normalisation and which key wins. A role entry without
+   a model object still supplies its thinking and parallel values but not identity, which is why `AnyLayerGivesPair`
+   walks the whole order instead of stopping at the role entry.
+5. Fill order here: query override, the role entry, the entry defaults, the model row named by the resolved identity,
+   that provider's defaults, then the top-level defaults. When nothing gave a complete pair, the layers built before the
+   identity check are what fill fields, so `TriedLayersStillApply` does not use `OverrideAndTop`, which belongs to the
+   paths where no entry was selected or the entry was absent.
+6. `NullIdentity` has two wordings: when no role key matched it names the role as the caller wrote it rather than a
+   config path, otherwise it names the entry defaults and the top-level default.
+7. `ReportOwnScore` carries role only when the caller gave one, and names the entry resolution selected, which can
+   differ from what was written in the call.
+

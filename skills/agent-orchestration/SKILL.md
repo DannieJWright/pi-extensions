@@ -33,6 +33,9 @@ Read resources as needed.
 A request whose signals need both kinds of answer produces two calls. Apply the labeling and row-correlation
 rule stated once in `resources/orchestrator-workflow.md`.
 
+**Critical:** Only include high, complex, difficult, or related tags upon request. Prefer medium, average, or standard
+tier for work unless the user identifies the work requires more effort.
+
 ## Ambiguity and ties
 
 Apply the decision rule stated once in `resources/query-rules.md`. Read it for when to answer silently, when
