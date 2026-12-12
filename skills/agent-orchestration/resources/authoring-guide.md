@@ -12,6 +12,31 @@ into the example below.
 
 Work through the stages in order unless the user asks for one stage. Stop when the user says they are done.
 
+## Tag suggestions
+
+Tags help shape which model is chosen. They can signal **capability** (what the model can do) and
+**what level of difficulty they are meant for**. Below are some known tag conventions; they are
+suggestions only and are not applied automatically.
+
+When it comes time for the user to select tags for the providers, models, and complexities, then you
+should provide these suggestions. It is also helpful to provide the user with the tables to know 
+common tags.
+
+### Provider-level tags by tier
+
+| Type | Known providers | Suggested tags |
+|---|---|---|
+| Remote | github-copilot, anthropic | remote, paid, cost, vision, parallel, image |
+| Local | ollama, llama.cpp, llama, mlx, strata, polystrata | local, free, cheap, sequential |
+
+### Complexity-level tags by model tier
+
+| Model tier | Suggested tags |
+|---|---|---|
+| High | high, smart, complex, difficult |
+| Mid | medium, mid, mid-tier, average, normal, default |
+| Low | low, dumb, simple, basic, easy |
+
 ## Instructions
 
 A preview of the process. Each line is one stage; follow the link to work through it. 
@@ -52,9 +77,12 @@ Then narrow the candidates down with the user, one provider at a time:
 2. For one selected provider, list its models — no more than 20 offered at a time. If it has more, present
    the first batch, ask which to include, then continue with the next batch on request. For each included
    model, ask for its thinking level, parallel value, and tags.
-3. Choose the provider's defaults from the models just included, and configure the provider's tags. A
+3. Set the provider's `parallel` based on its provider type: `local` providers (llama, mlx, strata) should use `1`
+   for sequential execution; `remote` providers (github-copilot, anthropic) should use `-1` for unrestrained
+   parallel execution.
+4. Choose the provider's defaults from the models included, and configure the provider's tags. A
    provider default must name a model that is present under that provider.
-4. Move to the next provider and repeat.
+5. Move to the next provider and repeat.
 
 Names become config entries exactly as written; remember the quoting caveats in `resources/config-format.md` when a name
 could read as something other than text.
@@ -81,6 +109,9 @@ For each complexity the user wants, prompt for three things:
    each tag is meant to signal.
 3. **Defaults** — the values supplied when the complexity matches but no role does. Spell out what each
    default entails: `model`, `thinking`, and `parallel` work as described in Stage 3.
+
+Provide the user with the common pick-list tags from the Tag suggestions section above so they can easily select
+from them.
 
 Then ask whether the user wants roles for this complexity. For each role, take its name and its configuration
 (`model`, `thinking`, or `parallel`). Explain how roles behave: a role never scores — matching happens by exact

@@ -4,3 +4,6 @@ node_modules/
 build/
 
 .references/
+
+# local pi project settings
+.pi/
