@@ -90,8 +90,14 @@ docs, or fixtures. Derive paths from a temporary directory or use a placeholder 
 Run `just feature-ledger check` and `just test` through the just tools exposed to you. These are your own
 commands in this repository; the rule above is about what a skill file tells another agent to run.
 
-`plan/` is gitignored in this repository, except ledger files that the negation in `.gitignore` re-includes. `ledger_check` does not check
-the other files in it. Cleaning plan files before the
-PR is opened is the working project's review, not the tool's. Do not ask for confirmation about an untracked or
-gitignored file under `plan/`, here or in a project that tracks it: those files are removed before the PR is
-opened.
+Plan files under `plan/` may be committed during development. They must be removed before the branch is
+merged into main, keeping the ledger file. That removal is a manual step the user takes, and code review
+raises it; no automated check enforces it. This reminder lives here only: do not repeat it in skill files. A
+committed plan file is reviewed like any other file. `ledger_check` does not check the other files in
+`plan/`.
+
+## Changelog
+
+Every change that alters observable behaviour gets an entry in `CHANGELOG.md` under Unreleased, in the same
+branch as the change. Name the behaviour and use the exact problem or refusal wording from the tests, because
+consumers match that text.

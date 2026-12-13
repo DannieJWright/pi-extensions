@@ -13,7 +13,8 @@
       "extensions/feature-ledger/index.ts",
       "extensions/git-tools/index.ts",
       "extensions/cwd-guard/index.ts",
-      "extensions/ui-capture/index.ts"
+      "extensions/ui-capture/index.ts",
+      "extensions/agent-orchestration/index.ts"
     ]
   },
   "devDependencies": {

@@ -53,7 +53,7 @@ Run this before deploying. A complex skill may warrant extra self-review beyond 
 - [ ] Folder is kebab-case and equals the `name` field exactly; no spaces/capitals/underscores
 - [ ] No reserved words ("claude"/"anthropic") in the name
 - [ ] Main file named exactly `SKILL.md` (case-sensitive)
-- [ ] YAML frontmatter has `---` delimiters and parses cleanly
+- [ ] YAML frontmatter has `---` delimiters and parses cleanly — values are quoted strings, none of them bare with a `": "` inside
 - [ ] Description states WHAT it does AND WHEN to use it, with concrete trigger phrases
 - [ ] Description < 1024 chars; no XML angle brackets (`<` `>`) anywhere in the frontmatter
 - [ ] No `README.md` inside the skill folder
