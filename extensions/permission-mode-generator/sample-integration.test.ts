@@ -9,11 +9,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveFiles, run } from "./generate.ts";
 import { checkReadScope, isInScope, repositoryRoot, resolveWithinScope, standInHomeRoot, withEnv } from "./test-harness.ts";
+import { isObject } from "../../lib/objects.ts";
 
 const repo = repositoryRoot;
 const sample = join(repo, "configs/permissions.example.src.jsonc");
 const gitTools = ["git_r_diff", "git_r_status", "git_r_log", "git_r_show"];
-const ledgerTools = ["ledger_check", "ledger_list", "ledger_next", "ledger_start", "ledger_submit"];
+const ledgerTools = ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "ledger_release_claim"];
+const ledgerWriters = ["ledger_work", "ledger_review", "ledger_release_claim"];
+const orchestrateTools = ["orchestrate_providers", "orchestrate_complexities", "orchestrate_check"];
+const captureTools = ["capture_server", "capture_run", "capture_check"];
 
 // The example source resolves its prompt references relative to itself, so generation runs on the source in place and
 // writes every output into the disposable directory. No prompt body is copied anywhere, and nothing here reads an installed package.
@@ -29,8 +33,7 @@ async function deploy(dir: string) {
 // `just test` runs this module as the "perm sample test" group because it reads configuration files, separately from the
 // pure generator tests, which are reported as "perm generator test".
 const fixture = new URL("./sample.expected.json", import.meta.url);
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const isMarker = (value: unknown) => isObject(value) && typeof value["$digest"] === "string";
+const isMarker = (value: unknown): value is Record<string, unknown> & { $digest: string } => isObject(value) && typeof value["$digest"] === "string";
 /** Hash a value verbatim when it is a string, otherwise through its JSON form. */
 const digestOf = (value: unknown) => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 
@@ -51,7 +54,7 @@ function compareFixture(actual: unknown, expected: unknown, sourceFile: string, 
     if (actual === undefined) assert.fail(`${here}: the generated output has no value at this key path; the fixture records ${JSON.stringify(expected["$reference"])}.`);
     checkReadScope(expected["$reference"], sourceFile, here, homeRoot);
     // A stored digest must match what the recorded reference resolves to through the resolver, so a changed reference list fails too.
-    const fromReference = digestOf(resolveFiles(expected["$reference"], sourceFile, here, homeRoot));
+    const fromReference = digestOf(resolveFiles(expected["$reference"], { sourceFile, homeRoot }, here));
     const fromOutput = digestOf(actual);
     if (fromOutput !== expected["$digest"] || fromReference !== expected["$digest"]) {
       assert.fail(`${here}: digest mismatch for ${JSON.stringify(expected["$reference"])}. The fixture records ${expected["$digest"]}, the reference resolves to a value hashing to ${fromReference}, and the generated output at this key path hashes to ${fromOutput}.`);
@@ -90,7 +93,7 @@ test("golden fixture compares prompt bodies by digest marker and keeps every oth
     assert.ok(objectForm.length > 0, "the committed fixture records no object-form reference with stripFrontmatter true at a compared position");
     for (const { keyPath, marker } of objectForm) {
       checkReadScope(marker["$reference"], sample, keyPath, home);
-      assert.equal(digestOf(resolveFiles(marker["$reference"], sample, keyPath, home)), marker["$digest"], `${keyPath}: the stored digest does not reproduce from the stand-in root`);
+      assert.equal(digestOf(resolveFiles(marker["$reference"], { sourceFile: sample, homeRoot: home }, keyPath)), marker["$digest"], `${keyPath}: the stored digest does not reproduce from the stand-in root`);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -105,7 +108,7 @@ test("markers are driven by the fixture and fail on a wrong digest or a changed 
     const first = { "$file": "prompts/first.md" };
     const second = { "$file": "prompts/second.md", stripFrontmatter: true };
     const keyPath = "modes.plan.systemPrompt";
-    const resolvedFirst = resolveFiles(first, src, keyPath, home) as string;
+    const resolvedFirst = resolveFiles(first, { sourceFile: src, homeRoot: home }, keyPath) as string;
     const marker = { "$digest": digestOf(resolvedFirst), "$reference": first };
     checkReadScope(first, src, keyPath, home);
     compareFixture(resolvedFirst, marker, src, home, keyPath);
@@ -158,7 +161,7 @@ test("deployed sample composes agents, prompt, and mode policies", async () => {
       assert.deepEqual(new Set(overrides[name].tools), new Set([...tools, ...gitTools, ...(name === "worker" ? ledgerTools : [])]));
       assert.ok(overrides[name].subagentOnlyExtensions.some((p: string) => p.endsWith("/git-tools/index.ts")));
     }
-    assert.deepEqual(overrides.worker.mutationTools, ["ledger_start", "ledger_submit"]);
+    assert.deepEqual(overrides.worker.mutationTools, ledgerWriters);
     assert.ok(overrides.worker.subagentOnlyExtensions.some((p: string) => p.endsWith("/feature-ledger/index.ts")));
     // Each required phrase is asserted on its own, so order inside a line does not matter, and no full body is asserted.
     // Every message names the referenced file the phrase comes from, so the run shows which part contributed what.
@@ -173,11 +176,15 @@ test("deployed sample composes agents, prompt, and mode policies", async () => {
     assert.ok(!prompt.includes("name: illustrative-agent"), `${agentFixture}: frontmatter appears only for entries without the flag`);
     for (const name of ["default", "plan", "plan-local", "build", "build-local", "build-yolo"]) {
       assert.equal(modes[name].permission.tool["git_r_*"], "allow");
-      for (const tool of ["ledger_check", "ledger_list", "ledger_next"]) assert.equal(modes[name].permission.tool[tool], "allow");
+      for (const tool of ["ledger_check", "ledger_get_feature", "ledger_orchestrate"]) assert.equal(modes[name].permission.tool[tool], "allow");
+      for (const tool of orchestrateTools) assert.equal(modes[name].permission.tool[tool], "allow");
     }
-    for (const name of ["plan", "plan-local"]) for (const tool of ["ledger_start", "ledger_submit"]) assert.equal(modes[name].permission.tool[tool], "deny");
-    for (const name of ["build", "build-local", "build-yolo"]) for (const tool of ["ledger_start", "ledger_submit"]) assert.equal(modes[name].permission.tool[tool], "allow");
-    for (const tool of ["ledger_start", "ledger_submit"]) assert.equal(modes.default.permission.tool[tool], undefined);
+    for (const name of ["plan", "plan-local"]) for (const tool of ledgerWriters) assert.equal(modes[name].permission.tool[tool], "deny");
+    for (const name of ["plan", "plan-local"]) for (const tool of captureTools) assert.equal(modes[name].permission.tool[tool], "deny");
+    for (const name of ["build", "build-local", "build-yolo"]) for (const tool of captureTools) assert.equal(modes[name].permission.tool[tool], "allow");
+    for (const tool of captureTools) assert.equal(modes.default.permission.tool[tool], undefined);
+    for (const name of ["build", "build-local", "build-yolo"]) for (const tool of ledgerWriters) assert.equal(modes[name].permission.tool[tool], "allow");
+    for (const tool of ledgerWriters) assert.equal(modes.default.permission.tool[tool], undefined);
     assert.equal(modes.default.permission.tool["*"], "ask");
     assert.equal(modes.yolo.permission.tool, "allow");
     await assert.rejects(readFile(paths.subagentConfig, "utf8"), { code: "ENOENT" });
@@ -284,8 +291,10 @@ test("detached subprocess exercises background launch and generated Build permis
     await mkdir(target, { recursive: true });
     await symlink(join(repo, "extensions/git-tools"), join(target, "git-tools"), "junction");
     await symlink(join(repo, "extensions/feature-ledger"), join(target, "feature-ledger"), "junction");
-    execFileSync(process.execPath, [join(repo, "extensions/permission-mode-generator/detached-hook-probe.ts"), cwd, agentDir, piRoot!, subRoot!], {
-      cwd, detached: process.platform !== "win32", timeout: 30000, stdio: "pipe",
+    // Node honours `detached` for synchronous spawns although ExecFileSyncOptions does not declare it, so it is spread in rather than written as a literal property.
+    const detachedOnPosix = { detached: process.platform !== "win32" };
+    execFileSync(process.execPath, [join(repo, "extensions/permission-mode-generator/test-fixtures/detached-hook-probe.ts"), cwd, agentDir, piRoot!, subRoot!], {
+      cwd, ...detachedOnPosix, timeout: 30000, stdio: "pipe",
       env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agentDir, PI_PACKAGE_DIR: piRoot!, PI_PERMISSION_MODE: "build", PI_PERMISSION_TMPDIR: dir, TMPDIR: dir, TMP: dir, TEMP: dir },
     });
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -344,23 +353,23 @@ test("permission-mode loader and direct ledger provider calls use disposable led
       }
       for (const name of ledgerTools) for (const input of [{ path: ledger }, { path: join(home, ".pi/agent/rehydra/records/records.sqlite") }, {}]) {
         const decision = await session.extensionRunner.emitToolCall({ type: "tool_call", toolCallId: name, toolName: name, input });
-        const blocked = (mode === "plan" || mode === "default") && ["ledger_start", "ledger_submit"].includes(name);
+        const blocked = (mode === "plan" || mode === "default") && ledgerWriters.includes(name);
         assert.equal(decision?.block === true, blocked, `${mode}: ${name} ${JSON.stringify(input)}`);
       }
-      const providers = loader.getExtensions().extensions.filter((e: any) => e.tools.has("ledger_list"));
+      const providers = loader.getExtensions().extensions.filter((e: any) => e.tools.has("ledger_get_feature"));
       assert.equal(providers.length, 1);
       assert.equal(loader.getExtensions().extensions.filter((e: any) => e.tools.has("git_r_diff")).length, 1);
       // Direct provider calls below bypass the permission gate and test only ledger functionality.
       const provider = providers[0];
-      for (const name of ["ledger_check", "ledger_list", "ledger_next"]) {
+      for (const name of ["ledger_check", "ledger_get_feature", "ledger_orchestrate"]) {
         const result = await provider.tools.get(name).definition.execute("id", { path: ledger }, undefined, undefined, { cwd });
         assert.notEqual(result.isError, true, `${name}: ${JSON.stringify(result)}`);
       }
       if (mode === "build") {
-        const start = await provider.tools.get("ledger_start").definition.execute("id", { id: "example", path: ledger }, undefined, undefined, { cwd });
+        const start = await provider.tools.get("ledger_work").definition.execute("id", { id: "example", path: ledger }, undefined, undefined, { cwd });
         assert.equal(start.isError, undefined, JSON.stringify(start));
         await writeFile(join(cwd, "changed"), "only in disposable repo\n");
-        const submit = await provider.tools.get("ledger_submit").definition.execute("id", { id: "example", path: ledger, commit_message: "example", summary: "tested" }, undefined, undefined, { cwd });
+        const submit = await provider.tools.get("ledger_review").definition.execute("id", { id: "example", path: ledger, commit_message: "example", summary: "tested" }, undefined, undefined, { cwd });
         assert.equal(submit.isError, undefined, JSON.stringify(submit));
         assert.match(submit.content[0].text, /is done/);
       }

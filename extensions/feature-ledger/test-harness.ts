@@ -2,15 +2,17 @@
 // and a fake ExtensionContext so a test can call a tool's execute without a Pi
 // session, and a temporary git repository with a ledger. Test-only: the extension
 // code must not import this file at runtime. Depends on Node built-ins and, for invoke,
-// validateToolArguments from @earendil-works/pi-ai (a devDependency).
+// validateToolCall from lib/args.ts (which wraps validateToolArguments from @earendil-works/pi-ai).
 
 import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import { validateToolArguments } from "@earendil-works/pi-ai";
-import { ensureParent, resolveLedgerPath } from "./ledger.ts";
+import type { JsonSchema } from "@earendil-works/pi-schema";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { validateToolCall } from "../../lib/args.ts";
+import { ensureParent, resolveLedgerPath } from "./paths.ts";
 
 const run = promisify(execFile);
 
@@ -26,7 +28,7 @@ export type ToolDefinition = {
 	name: string;
 	label?: string;
 	description: string;
-	parameters: unknown;
+	parameters: JsonSchema;
 	prepareArguments?: (args: unknown) => unknown;
 	execute: (toolCallId: string | null, params: Record<string, unknown>, signal: unknown, onUpdate: unknown, ctx: FakeContext) => Promise<ToolResult>;
 };
@@ -36,12 +38,12 @@ export type ToolDefinition = {
 // validation failure rejects with Pi's Error unchanged and execute is never called.
 export async function invoke(tool: ToolDefinition, params: Record<string, unknown>, ctx: FakeContext): Promise<ToolResult> {
 	const prepared = tool.prepareArguments ? tool.prepareArguments(params) : params;
-	const validated = validateToolArguments(tool as any, { type: "toolCall", id: "test", name: tool.name, arguments: prepared as Record<string, any> } as any) as Record<string, unknown>;
+	const validated = validateToolCall(tool, { type: "toolCall", id: "test", name: tool.name, arguments: prepared as Record<string, unknown> }) as Record<string, unknown>;
 	return tool.execute(null, validated, null, null, ctx);
 }
 
 export interface FakeApi {
-	registerTool(tool: ToolDefinition): void;
+	registerTool: ExtensionAPI["registerTool"];
 	exec: ExecInput;
 	tools: Record<string, ToolDefinition>;
 }
@@ -86,8 +88,10 @@ export async function exec(command: string, args: string[], cwdOrOptions: string
 export function createFakeApi(): FakeApi {
 	const api: FakeApi = {
 		tools: {},
-		registerTool(tool: ToolDefinition): void {
-			api.tools[tool.name] = tool;
+		registerTool(tool): void {
+			// The fake keeps the loosely typed ToolDefinition above so tests can call execute with null ids and a fake context.
+			// What the extension registers is a real, more precisely typed definition, so the store converts it once, here.
+			api.tools[tool.name] = tool as unknown as ToolDefinition;
 		},
 		exec,
 	};

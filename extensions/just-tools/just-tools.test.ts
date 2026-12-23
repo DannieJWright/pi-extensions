@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { JsonObject } from "@earendil-works/pi-ai";
 import extension from "./index.ts";
-import { parseConfig, collectRecipes, mergeConfig, selectRecipes, toolName, type Recipe, type RecipeParameter } from "./recipes.ts";
+import { parseRecipeFilter, collectRecipes, mergeConfig, selectRecipes, toolName, type Recipe, type RecipeParameter } from "./recipes.ts";
 import { argvFor, schemaFor } from "./arguments.ts";
 
 const exec = promisify(execFile);
@@ -15,6 +16,14 @@ const parameter = (name: string, patch: Partial<RecipeParameter> = {}): RecipePa
 	help: null, multiple: false, pattern: null, min: null, max: null, ...patch,
 });
 const recipe = (parameters: RecipeParameter[] = [], path = "build"): Recipe => ({ name: path, path, doc: null, parameters });
+// Reads a nested value from a schema the test does not own the type of, failing where the path breaks.
+function at(value: unknown, ...path: (string | number)[]): unknown {
+	for (const key of path) {
+		assert.ok(typeof value === "object" && value !== null, `no value at ${String(key)}`);
+		value = Reflect.get(value, key);
+	}
+	return value;
+}
 
 async function fixture(fn: (dir: string) => Promise<void>): Promise<void> {
 	const dir = await mkdtemp(join(tmpdir(), "just-tools-test-"));
@@ -80,11 +89,11 @@ async function populate(dir: string) {
 }
 
 test("JSONC and selection are strict and private recipes stay private", () => {
-	assert.deepEqual(parseConfig('{/* comment */ "include": ["public::run",], "exclude": [],}', "config"), { include: ["public::run"], exclude: [] });
-	assert.throws(() => parseConfig('{"include": ["x"], /*', "config"), /config/);
-	assert.throws(() => parseConfig('{"x": tru/* comment */e}', "config"));
-	assert.throws(() => parseConfig('{"include": "x"}', "config"));
-	assert.throws(() => parseConfig('{"includes": []}', "config"));
+	assert.deepEqual(parseRecipeFilter('{/* comment */ "include": ["public::run",], "exclude": [],}', "config"), { include: ["public::run"], exclude: [] });
+	assert.throws(() => parseRecipeFilter('{"include": ["x"], /*', "config"), /config/);
+	assert.throws(() => parseRecipeFilter('{"x": tru/* comment */e}', "config"));
+	assert.throws(() => parseRecipeFilter('{"include": "x"}', "config"));
+	assert.throws(() => parseRecipeFilter('{"includes": []}', "config"));
 	assert.deepEqual(mergeConfig({ include: ["global"], exclude: ["hidden"] }, { include: ["local"] }), { include: ["local"], exclude: ["hidden"] });
 	const raw = { recipes: { run: { private: false, parameters: [] }, hidden: { private: true, parameters: [] } }, modules: { public: { recipes: { run: { private: false, parameters: [] } }, modules: {} }, secret: { recipes: { run: { private: false, parameters: [] } }, modules: {} } } };
 	const recipes = collectRecipes(raw, new Set(["run", "public::run"]));
@@ -138,8 +147,8 @@ test("schema and argv preserve optional defaults, flags, and argument boundaries
 
 test("Pi validates the conditional show schema and normal required arguments", async () => {
 	const validation = await import("@earendil-works/pi-ai/utils/validation");
-	const definition = { name: "just_build", parameters: schemaFor(recipe([parameter("target")])) };
-	const validate = (args: unknown) => validation.validateToolArguments(definition, { name: definition.name, arguments: args });
+	const definition = { name: "just_build", description: "Build", parameters: schemaFor(recipe([parameter("target")])) };
+	const validate = (args: JsonObject) => validation.validateToolArguments(definition, { type: "toolCall", id: "test", name: definition.name, arguments: args });
 	assert.deepEqual(validate({ target: "release" }), { target: "release" });
 	assert.deepEqual(validate({ just_options: { show: true } }), { just_options: { show: true } });
 	assert.throws(() => validate({}), /Validation failed/);
@@ -155,10 +164,12 @@ test("Pi validates the conditional show schema and normal required arguments", a
 		assert.throws(() => validate({ target: "release", just_options: { tail } }), /Validation failed/);
 	}
 	const google = await import("@earendil-works/pi-ai/api/google-shared");
-	const sent = google.convertTools([definition])[0].functionDeclarations[0].parametersJsonSchema;
-	assert.deepEqual(sent.anyOf[1].properties.just_options.properties.show.enum, [true]);
-	assert.equal(sent.properties.just_options.properties.tail.minimum, Number.MIN_SAFE_INTEGER);
-	assert.equal(sent.properties.just_options.properties.tail.multipleOf, 1);
+	const declaration = google.convertTools([definition])?.[0]?.functionDeclarations?.[0];
+	assert.ok(declaration, "the converted tool has a function declaration");
+	const sent = declaration.parametersJsonSchema;
+	assert.deepEqual(at(sent, "anyOf", 1, "properties", "just_options", "properties", "show", "enum"), [true]);
+	assert.equal(at(sent, "properties", "just_options", "properties", "tail", "minimum"), Number.MIN_SAFE_INTEGER);
+	assert.equal(at(sent, "properties", "just_options", "properties", "tail", "multipleOf"), 1);
 });
 
 test("real just discovery, registration, execution, errors, and reload", async () => fixture(async (dir) => {

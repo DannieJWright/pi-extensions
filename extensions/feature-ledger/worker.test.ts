@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compile } from "@earendil-works/pi-schema";
-import { parseLedger, PATCH_BUDGET_BYTES, serializeLedger, type LedgerItem } from "./ledger.ts";
+import { parseLedger, serializeLedger, type LedgerItem } from "./model.ts";
+import { PATCH_BUDGET_BYTES } from "./git.ts";
 import featureLedger from "./index.ts";
 import { createFakeApi, createFakeContext, invoke, exec, setupRepo as setupBaseRepo } from "./test-harness.ts";
 

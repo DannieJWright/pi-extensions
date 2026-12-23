@@ -7,8 +7,10 @@ Pi extensions, skills, and an agent as one package:
 - `extensions/permission-mode-generator/` — generates permission modes and optional subagent settings from `~/.pi/agent/permissions.src.jsonc` (example source in `configs/`). See its README, including [Merge rules](extensions/permission-mode-generator/README.md#merge-rules) and [Shared agent base](extensions/permission-mode-generator/README.md#shared-agent-base), and its migration guide.
 - `extensions/feature-ledger/` — provides feature ledger tools.
 - `extensions/git-tools/` — provides the Git tools. Its tools today are read-only inspection. See its README.
+- `extensions/cwd-guard/` — refuses a shell command that changes out of the session's working directory when the permission policy denies it, and reports what the normal permission flow would do otherwise. See its README.
 - `extensions/ui-capture/` — captures and checks before/after UI evidence. See its README.
 - `extensions/agent-orchestration/` — resolves the provider, model id, thinking level, and parallel ceiling a subagent should use from a user-authored YAML config through three read-only tools that never dispatch. See its README.
+- `skills/` — the skill documents shipped with this package (`agent-orchestration`, `before-after-capture`, `creating-skills`, `effective-communications`, `feature-ledger`, `justfile-recipes`, `model-organization`, `testing`). Each folder holds a `SKILL.md`; `just skills` runs their tests.
 - `agents/ui-worker.md` — implements UI work with capture and ledger tools. Requires pi-subagents.
 
 ## Setup on a new machine
@@ -31,7 +33,7 @@ Pi extensions, skills, and an agent as one package:
 
    No prompt file is copied: the example source references prompt files instead, and the merged result is the effective prompt. A referenced file does not have to live inside this repository, and nothing has to be copied for a reference to work — a relative reference simply resolves against the source file, so run the example where the example puts it or use absolute paths.
 
-3. Requirements: `just` on PATH, and Node 22.6+ (type stripping) to run the `.ts` entry points and `node --test`. Run `npm install` once for the test devDependency (`@earendil-works/pi-ai`).
+3. Requirements: `just` on PATH, and Node 22.6+ (type stripping) to run the `.ts` entry points and `node --test`. Run `npm install` once to install the Pi packages the code imports (`@earendil-works/pi-ai` is a runtime peer dependency; `@earendil-works/pi-schema` is used by the tests).
 
 4. Justfile: for sessions started outside the repo, put a thin wrapper at `~/.pi/justfile`:
 
@@ -39,7 +41,7 @@ Pi extensions, skills, and an agent as one package:
    import "<path>/pi-extensions/justfile"
    ```
 
-   Sessions started in the repo can run `just` directly. A prompt reference resolves relative to the source config, so a path that names an installed package (such as `~/npm/node_modules/pi-subagents/agents/reviewer.md`) has no fixed form: adjust it for your machine, and expect generation on a fresh machine to fail naming that path until the package is present. Reference paths may be absolute, `~/...` from your home directory, or relative to the source file; `~` expansion applies to the legacy single-key `{ "$file": "..." }` form too. Prompt frontmatter is kept unless an entry sets `stripFrontmatter: true`. A relative reference, including the example's fixture path, only resolves while the source config stays where the example puts it. Run `just perm` to generate from `~/.pi/agent/permissions.src.jsonc`: the `permissionModes` section writes `~/.pi/agent/permission-mode/permission-mode.json`, and `subagents` optionally owns the `subagents` key in `~/.pi/agent/settings.json` and selected keys in `~/.pi/agent/extensions/subagent/config.json`. Existing installations should follow [the migration guide](extensions/permission-mode-generator/MIGRATION.md), read [Merge rules](extensions/permission-mode-generator/README.md#merge-rules) and [Shared agent base](extensions/permission-mode-generator/README.md#shared-agent-base) before writing inheritance by hand, and use `just perm migrate` instead of copying the example. The sample incorporates the operator-supplied worker override and adds `ledger_list` and the Git tools; compare and preserve any other existing settings before generating. Adjust extension paths to your install. Live files and baselines are not committed.
+   Sessions started in the repo can run `just` directly. A prompt reference resolves relative to the source config, so a path that names an installed package (such as `~/npm/node_modules/pi-subagents/agents/reviewer.md`) has no fixed form: adjust it for your machine, and expect generation on a fresh machine to fail naming that path until the package is present. Reference paths may be absolute, `~/...` from your home directory, or relative to the source file; `~` expansion applies to the legacy single-key `{ "$file": "..." }` form too. Prompt frontmatter is kept unless an entry sets `stripFrontmatter: true`. A relative reference, including the example's fixture path, only resolves while the source config stays where the example puts it. Run `just perm` to generate from `~/.pi/agent/permissions.src.jsonc`: the `permissionModes` section writes `~/.pi/agent/permission-mode/permission-mode.json`, and `subagents` optionally owns the `subagents` key in `~/.pi/agent/settings.json` and selected keys in `~/.pi/agent/extensions/subagent/config.json`. Existing installations should follow [the migration guide](extensions/permission-mode-generator/MIGRATION.md), read [Merge rules](extensions/permission-mode-generator/README.md#merge-rules) and [Shared agent base](extensions/permission-mode-generator/README.md#shared-agent-base) before writing inheritance by hand, and use `just perm migrate` instead of copying the example. The sample incorporates the operator-supplied worker override and adds `ledger_get_feature` and the Git tools; compare and preserve any other existing settings before generating. Adjust extension paths to your install. Live files and baselines are not committed.
 
 Do not keep duplicate copies of these extension files under `~/.pi/agent/extensions` — Pi would load them twice.
 
@@ -56,8 +58,11 @@ If the schema does not accept the decoded value, the argument is not changed. Th
 ## Tests
 
 ```sh
-just test                    # each group reported separately: perm generator test, perm sample test, subagent config test,
-                             # just-tools, git-tools, cwd-guard, provider-rules check, feature-ledger check and test, skills test
+just test                    # every check and test group under the isolation guard, one summary line per group:
+                             # typecheck, perm generator test, perm sample test, subagent config test, shared lib test,
+                             # test group coverage, just-tools, git-tools, cwd-guard, provider-rules check and test,
+                             # feature-ledger check and test, agent-orchestration check and test, ui-capture, skills test,
+                             # suite isolation
 just perm test               # the same generator, merge, migration and lock tests plus the sample comparison, run together with no group split
 just provider-rules test     # provider rules tests
 just cwd-guard test          # cwd-guard unit layer (also a group of `just test`)
@@ -65,6 +70,12 @@ PI_CWD_GUARD_PERMISSION_MODES_ROOT=<package root> just cwd-guard probe-jiti   # 
 ```
 
 The `PI_CWD_GUARD_PERMISSION_MODES_ROOT` line is for the probe only; see [cwd guard, Package root](extensions/cwd-guard/README.md#package-root).
+
+A group takes every `.test.ts` file in its own directory, so a new test file is run without editing the justfile. The
+exception is `extensions/permission-mode-generator/`, whose tests are reported as three groups and are therefore named
+one by one. `tests/test-group-coverage.test.ts` closes that gap: it reads the justfile, expands each group's file list
+and glob, and fails when a `.test.ts` file on disk belongs to no group. Skill tests are `*.test.mjs` files found by the
+`skills` recipe.
 
 No test reads an installed package. Unit tests author their own fixtures in temporary directories; the sample group (`perm sample test`) compares against this repository's committed golden fixture and its own agent fixture files under `extensions/permission-mode-generator/test-fixtures/agents/`, so results do not change with what happens to be installed. Checking a real install is a manual step, gated on the version recorded in `NOTICE`, and is not part of `just test`. Third-party sources are named once in `NOTICE`; docs link to it instead of restating them.
 
@@ -95,9 +106,4 @@ in this repository and points to `NOTICE` for third-party terms. This README nam
 source because `NOTICE` is the single record; docs link to it instead of restating an entry. Before
 taking code or snippets from another repository, update `NOTICE` and honor that source's license
 terms — see [AGENTS.md](AGENTS.md#content-taken-from-other-repositories).
-just test                    # all repository checks and test groups, with a per-group summary
-just provider-rules test     # provider-rules unit and CLI tests
-just perm test               # permission-mode generator and merge tests
-node --test tests/suite-isolation.test.ts  # full-suite isolation regression (runs the suite three times)
-```
 

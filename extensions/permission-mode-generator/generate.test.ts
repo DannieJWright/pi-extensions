@@ -7,15 +7,41 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { stripJsonc } from "../../lib/jsonc.ts";
-import { referencePath, run } from "./generate.ts";
+import { defaultPaths, referencePath, run } from "./generate.ts";
 import { resolveWithinScope, standInHomeRoot, withEnv } from "./test-harness.ts";
 import { buildConfig, buildSubagents, type JsonObject } from "./merge.ts";
+
+// Reads a dotted path from a resolved config whose shape the test does not own the type of.
+function at(value: unknown, dotted: string): unknown {
+	for (const key of dotted.split(".").filter(Boolean)) {
+		assert.ok(typeof value === "object" && value !== null, `no value at ${key}`);
+		value = Reflect.get(value, key);
+	}
+	return value;
+}
 
 function temporaryDirectory(t: test.TestContext): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "permission-generator-test-"));
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	return dir;
 }
+
+test("default paths resolve from the home passed at call time, not from an import-time snapshot", (t) => {
+	const home = temporaryDirectory(t);
+	const agentDir = path.join(home, ".pi", "agent");
+	assert.deepEqual(defaultPaths(home), {
+		src: path.join(agentDir, "permissions.src.jsonc"),
+		out: path.join(agentDir, "permission-mode", "permission-mode.json"),
+		state: path.join(agentDir, "permission-mode", ".last-generated.json"),
+		settings: path.join(agentDir, "settings.json"),
+		subagentsState: path.join(agentDir, ".subagents.last-generated.json"),
+		subagentConfig: path.join(agentDir, "extensions", "subagent", "config.json"),
+	});
+	const otherHome = temporaryDirectory(t);
+	return withEnv({ HOME: otherHome, USERPROFILE: otherHome }, () => {
+		assert.equal(defaultPaths().src, path.join(otherHome, ".pi", "agent", "permissions.src.jsonc"));
+	});
+});
 
 test("$file resolves relative to the source before merging in both sections", (t) => {
 	const dir = temporaryDirectory(t);
@@ -70,7 +96,7 @@ test("prompt references join parts in read order with exactly one blank line", (
 	// Entry order is preserved; trailing whitespace at each boundary is normalized before the single blank line.
 	assert.deepEqual(resolveWithinScope(source, sourceFile, "", home), { permissionModes: { modes: { one: { systemPrompt: "first part\n\nsecond part\n\nadded paragraph" } } } });
 	assert.deepEqual(value, { files: ["../prompts/first.md", path.join(home, "prompts", "second.md")], text: "added paragraph  " });
-	assert.equal((resolveWithinScope({ subagents: { agents: { worker: { systemPrompt: { text: "text alone" } } } } }, sourceFile, "", home) as JsonObject).subagents.agents.worker.systemPrompt, "text alone");
+	assert.equal(at(resolveWithinScope({ subagents: { agents: { worker: { systemPrompt: { text: "text alone" } } } } }, sourceFile, "", home), ".subagents.agents.worker.systemPrompt"), "text alone");
 });
 
 test("~ expands from the declared home root for both prompt forms, not from process.env.HOME", async (t) => {
@@ -79,12 +105,12 @@ test("~ expands from the declared home root for both prompt forms, not from proc
 	// The source directory is inside the stand-in root but is not the root itself, so only ~ expansion can reach this fixture.
 	const sourceFile = path.join(home, "elsewhere", "source.jsonc");
 	await withEnv({ HOME: path.join(dir, "not-the-declared-root") }, () => {
-		assert.equal((resolveWithinScope({ subagents: { agents: { worker: { systemPrompt: { files: ["~/home-prompt.md"] } } } } }, sourceFile, "", home) as JsonObject).subagents.agents.worker.systemPrompt, "home content");
+		assert.equal(at(resolveWithinScope({ subagents: { agents: { worker: { systemPrompt: { files: ["~/home-prompt.md"] } } } } }, sourceFile, "", home), ".subagents.agents.worker.systemPrompt"), "home content");
 		// The legacy form still returns file content verbatim, only its path resolution gains ~ expansion.
-		assert.equal((resolveWithinScope({ permissionModes: { fragments: { base: { systemPrompt: { $file: "~/home-prompt.md" } } } } }, sourceFile, "", home) as JsonObject).permissionModes.fragments.base.systemPrompt, "home content\n");
+		assert.equal(at(resolveWithinScope({ permissionModes: { fragments: { base: { systemPrompt: { $file: "~/home-prompt.md" } } } } }, sourceFile, "", home), ".permissionModes.fragments.base.systemPrompt"), "home content\n");
 	});
 	// Omitting the home root keeps the existing behavior: ~ resolves through the environment home.
-	assert.equal(referencePath("~/home-prompt.md", sourceFile), path.join(os.homedir(), "home-prompt.md"));
+	assert.equal(referencePath("~/home-prompt.md", { sourceFile }), path.join(os.homedir(), "home-prompt.md"));
 });
 
 test("read scope fails naming the key path and the reference outside the repository or the declared stand-in root", (t) => {
@@ -98,7 +124,7 @@ test("read scope fails naming the key path and the reference outside the reposit
 		for (const part of [keyPath, JSON.stringify(raw)]) assert.ok(failure.includes(part), `the read-scope failure must name ${part}: ${failure}`);
 	}
 	// A reference inside the declared root stays in scope, so the same shape resolves normally.
-	assert.equal((resolveWithinScope({ permissionModes: { modes: { one: { systemPrompt: { $file: "inside.md" } } } } }, sourceFile, "", home) as JsonObject).permissionModes.modes.one.systemPrompt, "in scope\n");
+	assert.equal(at(resolveWithinScope({ permissionModes: { modes: { one: { systemPrompt: { $file: "inside.md" } } } } }, sourceFile, "", home), ".permissionModes.modes.one.systemPrompt"), "in scope\n");
 });
 
 test("stripFrontmatter removes a leading --- block only when the entry asks for it", (t) => {
@@ -107,10 +133,10 @@ test("stripFrontmatter removes a leading --- block only when the entry asks for 
 	const home = standInHomeRoot(dir, { "with-frontmatter.md": "---\ntitle: illustrative stand-in\n---\nbody line\n", "spaced-after-block.md": "---\ntitle: illustrative stand-in\n---\nbody line   \ntail", "unclosed.md": "---\ntitle: illustrative stand-in\nbody line\n", "opens-at-end-of-file.md": "---", "ends-without-newline.md": "---\ntitle: illustrative stand-in\nbody line\n---" });
 	const sourceFile = path.join(home, "src.jsonc");
 	const value = { files: [{ path: "with-frontmatter.md" }, { path: "with-frontmatter.md", stripFrontmatter: true }] };
-	assert.equal((resolveWithinScope({ permissionModes: { modes: { one: { systemPrompt: value } } } }, sourceFile, "", home) as JsonObject).permissionModes.modes.one.systemPrompt,
+	assert.equal(at(resolveWithinScope({ permissionModes: { modes: { one: { systemPrompt: value } } } }, sourceFile, "", home), ".permissionModes.modes.one.systemPrompt"),
 		"---\ntitle: illustrative stand-in\n---\nbody line\n\nbody line");
 	// Content after a closed block is returned byte for byte, including the spacing inside it.
-	assert.equal((resolveWithinScope({ subagents: { agents: { worker: { systemPrompt: { files: [{ path: "spaced-after-block.md", stripFrontmatter: true }] } } } } }, sourceFile, "", home) as JsonObject).subagents.agents.worker.systemPrompt, "body line   \ntail");
+	assert.equal(at(resolveWithinScope({ subagents: { agents: { worker: { systemPrompt: { files: [{ path: "spaced-after-block.md", stripFrontmatter: true }] } } } } }, sourceFile, "", home), ".subagents.agents.worker.systemPrompt"), "body line   \ntail");
 	for (const name of ["unclosed.md", "opens-at-end-of-file.md", "ends-without-newline.md"]) {
 		assert.throws(() => resolveWithinScope({ subagents: { agents: { worker: { systemPrompt: { files: [{ path: name, stripFrontmatter: true }] } } } } }, sourceFile, "", home),
 			new RegExp(`subagents\\.agents\\.worker\\.systemPrompt\\.files\\[0\\]: frontmatter opened in .*${name} has no closing delimiter`));
@@ -136,7 +162,7 @@ test("empty or malformed prompt values report the key path", (t) => {
 	// An entry object that carries only the flag, with no path, still reports its key path.
 	assert.throws(() => resolveWithinScope(prompt({ files: [{ stripFrontmatter: true }] }), sourceFile, "", home), /permissionModes\.modes\.one\.systemPrompt\.files\[0\]: path must be a path string/);
 	// A single-key $file object is not subject to unknown-key rejection.
-	assert.equal((resolveWithinScope(prompt({ $file: "prompts/x.md" }), sourceFile, "", home) as JsonObject).permissionModes.modes.one.systemPrompt, "kept verbatim\n");
+	assert.equal(at(resolveWithinScope(prompt({ $file: "prompts/x.md" }), sourceFile, "", home), ".permissionModes.modes.one.systemPrompt"), "kept verbatim\n");
 });
 
 test("a prompt-position object with neither files nor text passes through as ordinary data", (t) => {
@@ -161,7 +187,7 @@ test("assembled prompts flow through extends, override and null deletion in both
 			deleted: { extends: ["base"], systemPrompt: null },
 		} } };
 		const resolved = resolveWithinScope(source, path.join(home, "source.jsonc"), "", home) as Record<string, JsonObject>;
-		assert.equal(resolved[section].fragments.base.systemPrompt, assembled);
+		assert.equal(at(resolved[section], ".fragments.base.systemPrompt"), assembled);
 		const merged = section === "permissionModes" ? buildConfig(resolved[section]).modes : buildSubagents(resolved[section]).agentOverrides;
 		assert.deepEqual(merged, { inherited: { systemPrompt: assembled }, overridden: { systemPrompt: "replacement form" }, deleted: {} });
 	}
@@ -364,7 +390,7 @@ test("concurrent readers only see complete mode files", async (t) => {
 
 test("concurrent generators serialize shared output and shared baseline with different sources", async (t) => {
 	const { spawn } = await import("node:child_process");
-	const { withOutputLocks } = await import("../../lib/settings-lock.ts");
+	const { withOutputLocks } = await import("./settings-lock.ts");
 	const cli = fileURLToPath(new URL("./generate.ts", import.meta.url));
 	for (const shared of ["output", "baseline"]) {
 		const dir = temporaryDirectory(t), a = pathsFor(dir), b = { ...pathsFor(dir), src: path.join(dir, "second.jsonc") };
@@ -454,7 +480,7 @@ test("dangling settings link writes to the filesystem target without touching th
 test("queued generator reloads source and file references under the correct lock set", async (t) => {
 	const { spawn } = await import("node:child_process");
 	const { once } = await import("node:events");
-	const { withOutputLocks } = await import("../../lib/settings-lock.ts");
+	const { withOutputLocks } = await import("./settings-lock.ts");
 	const module = new URL("./generate.ts", import.meta.url).href;
 	for (const initiallyHasSubagents of [false, true]) {
 		const dir = temporaryDirectory(t), p = pathsFor(dir), prompt = path.join(dir, "prompt.md");
@@ -658,7 +684,7 @@ test("concurrent mkdir intent cannot be used as an output or baseline, even via 
 	fs.symlinkSync(path.basename(marker), alias);
 	fs.symlinkSync(dir, parentAlias);
 	fs.writeFileSync(p.src, JSON.stringify({ permissionModes: { modes: {} }, subagents: { settings: { x: 1 } } }));
-	const module = new URL("../../lib/settings-lock.ts", import.meta.url).href;
+	const module = new URL("./settings-lock.ts", import.meta.url).href;
 	const script = `import fs from 'node:fs'; import {mkdirDurably} from ${JSON.stringify(module)}; const symlink=fs.symlinkSync; fs.symlinkSync=(target,file,...args)=>{const result=symlink(target,file,...args); if(file===process.argv[2]){console.log('intent'); fs.readSync(0,Buffer.alloc(1),0,1,null);} return result;}; mkdirDurably(process.argv[1]);`;
 	const child = spawn(process.execPath, ["--input-type=module", "-e", script, childDir, marker], { stdio: ["pipe", "pipe", "pipe"] });
 	const exit = once(child, "exit");
@@ -690,7 +716,7 @@ test("concurrent creator's unsynced ancestor is synced before publishing", async
 	const dir = temporaryDirectory(t), shared = path.join(dir, "new"), outputDir = path.join(shared, "output");
 	const p = { ...pathsFor(dir), out: path.join(outputDir, "out.json"), state: path.join(outputDir, "state.json") };
 	fs.writeFileSync(p.src, JSON.stringify({ permissionModes: { modes: {} } }));
-	const module = new URL("../../lib/settings-lock.ts", import.meta.url).href;
+	const module = new URL("./settings-lock.ts", import.meta.url).href;
 	const script = `import fs from 'node:fs'; import {mkdirDurably} from ${JSON.stringify(module)}; const mkdir=fs.mkdirSync; fs.mkdirSync=(file,...args)=>{const result=mkdir(file,...args); if(file===process.argv[1]){console.log('created'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30000);} return result;}; mkdirDurably(process.argv[2]);`;
 	const child = spawn(process.execPath, ["--input-type=module", "-e", script, shared, outputDir], { stdio: ["ignore", "pipe", "pipe"] });
 	const exit = once(child, "exit");
@@ -824,9 +850,9 @@ test("deep existing data and unexpected preflight failures leave all outputs unc
 		const files = [p.out, p.state, p.settings, p.subagentsState, p.subagentConfig];
 		const before = files.map((file) => fs.readFileSync(file, "utf8"));
 		const read = fs.readFileSync;
-		if (failure === "read-error" || failure === "read-syntax-error") fs.readFileSync = ((file, ...args) => {
+		if (failure === "read-error" || failure === "read-syntax-error") fs.readFileSync = ((file: fs.PathOrFileDescriptor, ...args: unknown[]) => {
 			if (file === p.settings) throw failure === "read-error" ? new Error("injected preflight failure") : new SyntaxError("injected preflight failure");
-			return read(file, ...args);
+			return Reflect.apply(read, fs, [file, ...args]);
 		}) as typeof fs.readFileSync;
 		try {
 			const result = await run({ ...p, action: "gen", force: true });

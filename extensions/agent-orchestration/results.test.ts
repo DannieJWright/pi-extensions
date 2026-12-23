@@ -12,18 +12,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-	buildComplexityResponse,
-	buildProviderResponse,
-	checkQueryLabels,
-	effectiveScoring,
-	mergeDocuments,
-	type ComplexityQueryInput,
-	type MergedConfig,
-	type ParsedDocument,
-	type ProviderQueryInput,
-	type SourceRoot,
-} from "./config.ts";
+import { type ParsedDocument, type SourceRoot } from "./load.ts";
+import { mergeDocuments, type MergedConfig } from "./merge.ts";
+import { effectiveScoring } from "./validate.ts";
+import { buildComplexityResponse, buildProviderResponse, checkQueryLabels, type ComplexityQueryInput, type ProviderQueryInput } from "./results.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 

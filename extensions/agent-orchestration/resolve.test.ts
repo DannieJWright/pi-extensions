@@ -7,22 +7,18 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { type ParsedDocument, type SourceRoot } from "./load.ts";
+import { mergeDocuments, type MergedConfig } from "./merge.ts";
+import { effectiveScoring } from "./validate.ts";
 import {
-	effectiveScoring,
-	mergeDocuments,
-	resolveComplexityRow,
-	resolveProviderRow,
 	scoreComplexityRows,
 	scoreProviderRows,
 	type ComplexityQuerySignals,
-	type MergedConfig,
-	type ParsedDocument,
 	type ProviderQuerySignals,
-	type ResolvedRow,
 	type ScoredComplexityRow,
 	type ScoredModelRow,
-	type SourceRoot,
-} from "./config.ts";
+} from "./score.ts";
+import { modelPath, resolveComplexityRow, resolveProviderRow, type ResolvedRow } from "./resolve.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 
@@ -307,4 +303,8 @@ test("defaults.complexity selects the entry for a no-signal query", () => {
 		notes: ["complexity is null: no signal matched an entry and defaults.complexity is unset, so nothing selects one", unresolvedNote("thinking"), unresolvedNote("parallel")],
 		complexity: null,
 	});
+});
+
+test("modelPath names a model entry the way a config file nests it", () => {
+	assert.equal(modelPath("anthropic", "claude-x"), "providers.anthropic.models.claude-x");
 });

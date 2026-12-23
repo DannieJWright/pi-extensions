@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseSpec, validateConditions } from "../../extensions/ui-capture/spec.ts";
+import { parseSpec, validateConditions } from "../../extensions/ui-capture/shared/spec.ts";
 
 const skill = await readFile(new URL("./SKILL.md", import.meta.url), "utf8");
 

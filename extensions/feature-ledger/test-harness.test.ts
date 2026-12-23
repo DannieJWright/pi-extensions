@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } f
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolveRepoRoot } from "./ledger.ts";
+import { resolveRepoRoot } from "./git.ts";
 import { createFakeContext, exec, invoke, setupRepo, type ToolDefinition } from "./test-harness.ts";
 
 const fixture = `ledger:
@@ -95,7 +95,7 @@ test("fixture Git discovery cannot reach a hostile ancestor of TMPDIR", async ()
 		await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\nprintf 'hook ran\\n' >> \"$HOOK_MARKER\"\n", { mode: 0o755 });
 		const config = join(ancestor, "hostile-config");
 		await writeFile(config, `[core]\n\thooksPath = ${hooks}\n[test]\n\tancestor = hostile\n`);
-		const env = {
+		const env: NodeJS.ProcessEnv = {
 			...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
 			HOME: home, XDG_CONFIG_HOME: join(home, "xdg"), TMPDIR: temp, HOOK_MARKER: marker,
 			GIT_CEILING_DIRECTORIES: "/", GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config,
@@ -127,14 +127,14 @@ test("Git fixture assertions work with a symlinked TMPDIR", async () => {
 		await Promise.all([temp, home].map(path => mkdir(path)));
 		await symlink(temp, link, "dir");
 		assert.notEqual(link, await realpath(link));
-		const env = {
+		const env: NodeJS.ProcessEnv = {
 			...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
 			HOME: home, XDG_CONFIG_HOME: join(home, "xdg"), TMPDIR: link, PI_LEDGER_PATH: join(home, "ledger.yaml"),
 		};
 		delete env.NODE_TEST_CONTEXT;
 		const pattern = "^(fixture Git operations stay|fixture Git discovery stops|fixture Git discovery cannot reach|resolveRepoRoot reads the repository)";
 		const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", `--test-name-pattern=${pattern}`,
-			fileURLToPath(import.meta.url), fileURLToPath(new URL("./ledger.test.ts", import.meta.url))], {
+			fileURLToPath(import.meta.url), fileURLToPath(new URL("./ledger-git.test.ts", import.meta.url))], {
 			env, encoding: "utf8", timeout: 60_000,
 		});
 		assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
@@ -154,7 +154,7 @@ test("fixture subprocesses reject the temporary root and paths outside it", asyn
 		const escape = join(temp, "escape");
 		await Promise.all([inside, outside, home].map(path => mkdir(path, { recursive: true })));
 		await symlink(outside, escape, "dir");
-		const env = {
+		const env: NodeJS.ProcessEnv = {
 			...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
 			HOME: home, XDG_CONFIG_HOME: join(home, "xdg"), TMPDIR: temp, PI_LEDGER_PATH: join(home, "ledger.yaml"),
 		};
@@ -204,7 +204,7 @@ test("fixture Git ignores inherited hostile repository, config, and hooks", asyn
 		await writeFile(join(dir, "global-config"), config);
 		await writeFile(join(dir, "system-config"), config);
 		const before = await snapshot(dir);
-		const env = {
+		const env: NodeJS.ProcessEnv = {
 			...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
 			HOME: home, XDG_CONFIG_HOME: xdg, HOOK_MARKER: join(dir, "hook-ran"),
 			GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other,

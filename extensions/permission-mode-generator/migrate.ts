@@ -5,10 +5,9 @@ import { randomUUID } from "node:crypto";
 import { parseJsonc, stripJsonc } from "../../lib/jsonc.ts";
 import { assertRoundtripValues, parseRoundtripJson } from "./json-roundtrip.ts";
 import { buildSubagents, type JsonObject } from "./merge.ts";
+import { errorCode, errorMessage } from "../../lib/errors.ts";
+import { isObject } from "../../lib/objects.ts";
 
-function isObject(value: unknown): value is JsonObject {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Equality for settings: object order is immaterial except for trimmed model-scope names. */
 export function settingsEqual(a: unknown, b: unknown, keyPath = "subagents"): boolean {
@@ -71,7 +70,7 @@ export function migrate(paths: MigrationPaths): void {
 	try {
 		settings = parseRoundtripJson(fs.readFileSync(paths.settings, "utf8"), paths.settings);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		if (errorCode(error) !== "ENOENT") throw error;
 	}
 	if (settings !== undefined && !isObject(settings)) throw new Error(`${paths.settings}: top level must be an object; migrate manually (see MIGRATION.md)`);
 	if (isObject(settings) && Object.hasOwn(settings, "subagents")) {
@@ -84,7 +83,7 @@ export function migrate(paths: MigrationPaths): void {
 		try {
 			if (!settingsEqual(buildSubagents(subagents), settings.subagents)) throw new Error("merge changes a value");
 		} catch (error) {
-			throw new Error(`settings.subagents cannot be represented safely (${error instanceof Error ? error.message : String(error)}); migrate manually (see MIGRATION.md)`);
+			throw new Error(`settings.subagents cannot be represented safely (${errorMessage(error)}); migrate manually (see MIGRATION.md)`);
 		}
 	}
 	assertRoundtripValues(subagents, "subagents");
@@ -95,9 +94,9 @@ export function migrate(paths: MigrationPaths): void {
 		fs.writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
 		fs.linkSync(temp, paths.src);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`${paths.src} already exists; refusing to overwrite it`);
+		if (errorCode(error) === "EEXIST") throw new Error(`${paths.src} already exists; refusing to overwrite it`);
 		throw error;
 	} finally {
-		try { fs.unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+		try { fs.unlinkSync(temp); } catch (error) { if (errorCode(error) !== "ENOENT") throw error; }
 	}
 }

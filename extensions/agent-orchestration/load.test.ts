@@ -1,12 +1,13 @@
 // Integration-style contract tests for config discovery: every fixture lives in a temporary directory, HOME points at
 // that temporary home, and both Pi path variables are cleared before each case. No fixture reads a real ~/.pi or ~/.agents.
 
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ENV_PATH_NAME, loadConfigFiles, type LoadContext } from "./config.ts";
+import { ENV_PATH_NAME, loadConfigFiles, type LoadContext } from "./load.ts";
 
 const BASENAME = "agent-orchestration.yaml";
 
@@ -248,13 +249,18 @@ test("the loader reads nothing outside the injected roots", async () => {
 	}
 });
 
-test("config.ts takes its context from the caller instead of reading the process", async () => {
-	const source = (await readFile(new URL("./config.ts", import.meta.url), "utf8"))
-		.split("\n")
-		.filter((line) => !line.trim().startsWith("//"))
-		.join("\n");
-	assert.doesNotMatch(source, /os\.homedir|process\.env/, "cwd, home, and env are injected by index.ts and check.ts");
-	assert.doesNotMatch(source, /from "node:os"/, "no direct home lookup");
+test("modules other than the entry points take their context from the caller instead of reading the process", async () => {
+	const directory = fileURLToPath(new URL(".", import.meta.url));
+	const modules = (await readdir(directory)).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "index.ts" && name !== "check.ts");
+	assert.ok(modules.includes("load.ts") && modules.includes("validate.ts"), "the scan covers the modules that touch paths");
+	for (const name of modules) {
+		const source = (await readFile(join(directory, name), "utf8"))
+			.split("\n")
+			.filter((line) => !line.trim().startsWith("//"))
+			.join("\n");
+		assert.doesNotMatch(source, /os\.homedir|process\.env/, `${name}: cwd, home, and env are injected by index.ts and check.ts`);
+		assert.doesNotMatch(source, /from "node:os"/, `${name}: no direct home lookup`);
+	}
 });
 
 test("each source records a status so callers never read the reason text", async () => {

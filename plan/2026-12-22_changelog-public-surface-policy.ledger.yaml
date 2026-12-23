@@ -1,0 +1,127 @@
+ledger:
+  description: "Changelog public-surface policy: restate the changelog rule in AGENTS.md, then prune CHANGELOG.md so it records only public-facing changes. Source plan: plan/2026-12-22_changelog-public-surface-policy.md. The plan's \"Resolved judgment calls\" table and \"Entry-by-entry disposition\" section are the authority for every keep, trim, remove, or rewrite decision. Documentation only: no code, test, or config change."
+  workspace: .
+  branch: slop-refactor
+  max_failed_reviews: 5
+  validation_scripts:
+    - just test
+  features:
+    - id: test-isolation-remove-real-install-imports
+      status: done
+      goal: "Remove the integration test that imports code from a real user Pi install, and drop the rule in AGENTS.md that permits it. skills/before-after-capture/agent.test.mjs has two tests; both import modules from the user's ~/.pi/agent/npm/node_modules/pi-subagents install (via PI_SUBAGENTS_ROOT or the default path under the home directory). One test fails outright because that install is missing a dependency (@earendil-works/pi-tui), and the user has decided tests must not import from a real Pi install at all, so delete the whole file. Then edit AGENTS.md \"## Test isolation\": delete the paragraph that says a test can import installed package code from the local Pi install and call it a dependency rather than user state, and delete the sentence that says a test which skips because an installed package is absent does not break the rule. Keep every other Test isolation rule. README.md already states that no test reads an installed package; verify that statement is accurate after the deletion and edit it only if it is not."
+      short_goal: Delete the real-install integration test and the AGENTS.md permission that allows it.
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - "skills/before-after-capture/agent.test.mjs no longer exists, and skills/before-after-capture/skill.test.mjs still exists and passes."
+        - "No file under skills/ names the Pi npm install path: grep -rn '\\.pi/agent/npm' skills/ returns no match."
+        - "> AGENTS.md \"## Test isolation\" no longer contains the paragraph permitting a test to import installed package code from the local Pi install."
+        - "> The sentence saying a test that skips because an installed package is absent does not break the rule is gone from AGENTS.md."
+        - "The remaining Test isolation rules are unchanged: no personal state, repository fixtures and isolated temporary data, controlling HOME and PI_LEDGER_PATH, fake services or mocks, and no literal personal paths in source, tests, docs, or fixtures."
+        - "README.md still states accurately that no test reads an installed package; it is edited only if that statement is wrong after the deletion."
+        - "> `just test` passes in full, including the skills group, with no test failing on a missing installed dependency."
+      constraints:
+        - "Delete the whole test file, not just the failing test: both tests import from the real user Pi install and the permission is being removed."
+        - "Targeted edit of AGENTS.md; do not rewrite the file or change other sections."
+        - "Do not replace the removed permission with a new one. The general rule that tests never read, change, or depend on a user's real state already covers this."
+        - "No CHANGELOG.md entry: the change touches no public-facing surface (no agent tool, no consumer config file, no error surface)."
+        - "The item's commit should list only the deleted test file and AGENTS.md, plus README.md only if verification shows it is inaccurate."
+      files:
+        in:
+          - skills/before-after-capture/agent.test.mjs
+          - AGENTS.md
+          - README.md
+        out:
+          - AGENTS.md
+          - skills/before-after-capture/agent.test.mjs
+      tests: []
+      limitations:
+        - "README.md verified and intentionally left unedited per the item's input-list instruction; the commit contains only the deleted test file and AGENTS.md."
+      summary: "Deleted skills/before-after-capture/agent.test.mjs in full (both tests imported modules from the real user Pi install via PI_SUBAGENTS_ROOT or the default ~/.pi/agent/npm path). Edited AGENTS.md \"## Test isolation\": removed the paragraph permitting a test to import installed package code from the local Pi install and the sentence that a test skipping because an installed package is absent does not break the rule; all other Test isolation rules are unchanged. README.md was checked and left unedited: its \"No test reads an installed package\" statement is now accurate, and no other test imports an installed package (grep for PI_SUBAGENTS_ROOT/homedir-based install paths under *.test.* finds only fixture-based uses of a disposable HOME). Acceptance evidence: grep -rn '.pi/agent/npm' skills/ returns no match; skills/before-after-capture/skill.test.mjs still exists and its group passes (skills test pass=21 fail=0); full `just test` passes in all 18 groups with fail=0 (typecheck, perm generator/sample, subagent config, shared lib, just-tools, git-tools, cwd-guard, provider-rules check/test, feature-ledger check/test, agent-orchestration check/test, ui-capture, skills, group coverage, suite isolation). No CHANGELOG entry: no public-facing surface changed. No pending findings existed for this item."
+      commits:
+        start: 4e5ac414e4718f3e0805e55aea658024b4c740b3
+        end: 0b9fedecc0a2a047b02870308c4a5c97f8409c53
+        submissions:
+          - 0b9fedecc0a2a047b02870308c4a5c97f8409c53
+    - id: changelog-policy-agents-md
+      status: done
+      goal: "Rewrite the \"## Changelog\" section of AGENTS.md so it states the public-surface rule instead of the old \"exact problem or refusal wording\" rule. See plan/2026-12-22_changelog-public-surface-policy.md, sections \"The rule (confirmed by the user)\" and \"AGENTS.md ## Changelog\"."
+      short_goal: Restate the changelog rule in AGENTS.md as a public-surface rule.
+      review: true
+      failed_reviews: 0
+      findings: []
+      acceptance_criteria:
+        - "> AGENTS.md \"## Changelog\" says every public-facing change gets an entry in CHANGELOG.md under Unreleased, in the same branch as the change."
+        - "> It lists the four kinds of change that go in: agent tool definition changes, agent tool output location changes, consumer config file changes and renames, and new error surfaces or changed error codes."
+        - "It states plainly that a new agent tool must be included in the changelog, with its observable behaviour."
+        - "> It lists the three kinds of change that stay out: private information such as internal imports, function renames and module moves; anything about this repository's own just recipes; and error message text."
+        - "> It says a refusal is described as a fact without quoting the literal message, and that dependency version numbers are not recorded."
+        - "> The old sentence telling authors to use the exact problem or refusal wording because consumers match that text is gone."
+        - No other section of AGENTS.md changes.
+      constraints:
+        - "Documentation only; verified by reading. No test asserts the wording."
+        - "Plain, simple English. Do not quote example error strings in the rule."
+        - "Use a targeted edit of the section, not a full-file rewrite."
+      files:
+        in:
+          - AGENTS.md
+          - plan/2026-12-22_changelog-public-surface-policy.md
+        out: []
+      tests: []
+      limitations: []
+      summary: "Rewrote the \"## Changelog\" section of AGENTS.md as the public-surface rule per the plan. The work was committed directly by the user in 24ef25e (outside the ledger work-commit flow); marked done by hand on the user's instruction."
+      commits:
+        start: f7ba143febabcbaa9bd225292ad13c4d1a05e411
+        end: 24ef25e4d21e6fc0879bbc86955fdd54241eba0b
+        submissions:
+          - 24ef25e4d21e6fc0879bbc86955fdd54241eba0b
+    - id: changelog-prune-entries
+      status: done
+      goal: "Rewrite the CHANGELOG.md header and apply the plan's entry-by-entry disposition to every Unreleased entry: keep, trim, remove, or rewrite each one as the plan says. See plan/2026-12-22_changelog-public-surface-policy.md, sections \"Resolved judgment calls\" (rows 1-8), \"Entry-by-entry disposition\", \"Acceptance criteria\" (2-12), and \"Verification commands\"."
+      short_goal: "Prune CHANGELOG.md to public-facing changes per the plan's disposition list."
+      review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-361193c8-fcb3-4945-80b6-36d4a38343f8
+          status: closed
+          details: "CHANGELOG.md ends without a trailing newline. The work-commit diff (ab09ac6) carries a single '\\ No newline at end of file' marker after the final added line and none after any removed line, so the pre-change file ended with a newline and this change dropped it. Last line: 'empty mapping, like any other value that is not a mapping. Nothing that parses correctly changes.'"
+          rationale: "A text file should end with a newline; git reports the marker on every future diff that touches the last line, and the previous version of this same file ended with one. The fix is one byte."
+          required_checks:
+            - "Confirm CHANGELOG.md ends with a trailing newline (last byte 0x0a) and a diff of the file shows no '\\ No newline at end of file' marker."
+          severity: nit
+          first_found_iteration: 0
+      acceptance_criteria:
+        - "> The header no longer claims that entries quote stable problem wording for consumers' parsers; it says the file records public-facing changes only and names what is left out."
+        - "> No entry documents internal renames or imports: grep CHANGELOG.md for parseConfig|parseProviderRules|parseRecipeFilter|defaultPaths|settings-lock|agent-dir|errorCode|toolSchema|main-module|isMainModule|checkParsed returns no match."
+        - "> No entry is about this repository's own just recipes: grep for \"just (test|typecheck|agent-orchestration|just-tools|provider-rules)\" returns no match, and the single-action recipe call-form entry is gone."
+        - "> No entry is about error message text: the Error-prefix removal, the bad-line prefix, the tool-name failure prefix, and the cause-plumbing entries are removed, and grep for \"no ledger block|top level must be a mapping|could not be parsed|duplicate key a on line|bad line [0-9]|Error: EISDIR\" returns no match."
+        - "> controlSupervisor is not mentioned anywhere; the provider-prompt-rules.jsonc to provider-rules.jsonc rename and its removal condition are kept."
+        - "An entry states that a ledger whose top level is a list is now refused, with no quoted message and no parseYaml type framing."
+        - "> Public tool changes are kept with quoted refusal strings trimmed: ledger_orchestrate is read-only and ledger_release_claim is new with its parameters; git_r_* refuse a dir outside the session working directory; the three agent-orchestration tools are listed as new, with their observable behaviour including what a no-signal query reports."
+        - "> Consumer config changes are kept with quoted strings trimmed: the permissions-example tool-name changes and capture/orchestrate classification; the feature-ledger validation refusals (blank-only values, unknown keys, non-string commits, non-mapping commits); the ui-capture server.ready and current-pair refusals; the duplicate flow-key refusal; the provider-rules failed re-read behaviour; the ledger_check unreadable-path behaviour."
+        - "> Upgrading keeps the new peer dependencies item without version numbers; the Changed entry that explains the peer dependency by internal imports is removed. grep for \"\\^[0-9]\" returns no match."
+        - "The check command-line entry keeps exit codes 0, 1 and 2 without naming isMainModule or lib/main-module.ts."
+        - "> Shipped-skill entries remain, trimmed: justfile-recipes, the agent-orchestration skill (with its authoring guide folded into that entry, not a separate entry), and one sentence that the agent-orchestration skill frontmatter now loads. The creating-skills quoting-rule entry is removed."
+        - "> Keep-a-Changelog structure is kept: Unreleased with Upgrading, Added, Changed, Fixed. Upgrading is renumbered with no gaps, every Breaking mark belongs to a change still present, and no Upgrading item points at a removed entry."
+        - "Only CHANGELOG.md changes in this item; git diff --stat for the item's commit lists no other file."
+      constraints:
+        - "Documentation only; verified by reading and by the grep checks in the acceptance criteria."
+        - "Follow the plan's disposition for every entry; do not invent new keep or remove decisions."
+        - "Describe a refusal as a fact; never quote the literal message string."
+        - "Plain, simple English."
+      files:
+        in:
+          - CHANGELOG.md
+          - plan/2026-12-22_changelog-public-surface-policy.md
+        out:
+          - CHANGELOG.md
+      tests: []
+      limitations: []
+      summary: "Review-fix for finding-361193c8-fcb3-4945-80b6-36d4a38343f8 (nit: CHANGELOG.md ended without a trailing newline). Appended a single newline byte to the end of CHANGELOG.md; no other content was touched and no other file changed. Required-check evidence: `tail -c 1 CHANGELOG.md | xxd -p` reports 0a (last byte is a newline); `git diff -- CHANGELOG.md` shows the '\\ No newline at end of file' marker only on the removed old-side line, with none after the added new-side line, so the fixed file's diffs no longer carry the marker on the new side; `git status --porcelain -- CHANGELOG.md` lists only CHANGELOG.md as modified, matching the item's files.out. The item's validation script (just test) runs as part of the submit gate."
+      commits:
+        start: 1f9967a86265b2480fd1c9a51c117bf3b374619e
+        end: ded94361f720253b15d328d0b100a954f3326dfb
+        submissions:
+          - ab09ac6d6cfcbab6c73dc779313c45ca6355d4a5
+          - ded94361f720253b15d328d0b100a954f3326dfb

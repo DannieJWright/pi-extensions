@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applySections, defaultText, formatReport, parseConfig, resolveRules, RULES } from "./config.ts";
+import { applySections, defaultText, resolveRules, RULES } from "./config.ts";
+import { parseProviderRules } from "./parse.ts";
+import { formatReport } from "./report.ts";
 
 const SOURCE = "test-config";
 const STRATA = { provider: "strata", id: "qwen3.8-flash-next-iq2_xs" };
 
 function parse(text: string) {
-	return parseConfig(text, SOURCE);
+	return parseProviderRules(text, SOURCE);
 }
 
 test("provider rule resolves for a configured provider", () => {

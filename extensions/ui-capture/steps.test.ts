@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { inspectDom } from "./dom.ts";
 import { runSteps, type CaptureDriver, type ElementSnapshot } from "./steps.ts";
-import type { Step } from "./spec.ts";
+import type { Step } from "./shared/spec.ts";
 
 const b = (x: number, y: number, width: number, height = 10) => ({ x, y, width, height });
 class FakeDriver implements CaptureDriver {

@@ -11,7 +11,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import extension from "./index.ts";
-import { ENV_PATH_NAME } from "./config.ts";
+import { ENV_PATH_NAME } from "./load.ts";
+import { errorMessage } from "../../lib/errors.ts";
 
 const BASENAME = "agent-orchestration.yaml";
 const PROVIDERS = "orchestrate_providers";
@@ -56,7 +57,7 @@ async function call(name: string, args: Record<string, unknown>, paths: Paths): 
 		const validated = validateToolArguments(tools[name], { type: "toolCall", id: "test", name, arguments: prepared } as any);
 		return await tools[name].execute("test", validated, undefined, undefined, { cwd: paths.cwd });
 	} catch (error) {
-		return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], details: {}, isError: true };
+		return { content: [{ type: "text", text: errorMessage(error) }], details: {}, isError: true };
 	} finally {
 		if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
 	}

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
 import { parseYaml } from "../../lib/yaml.ts";
 import featureLedger from "./index.ts";
-import { OUTCOME_VALUES, REVIEWER_KNOWN_STATE, RETURN_FIELDS, SENTINELS, WORKER_KNOWN_STATE } from "./ledger.ts";
+import { OUTCOME_VALUES, REVIEWER_KNOWN_STATE, RETURN_FIELDS, SENTINELS, WORKER_KNOWN_STATE } from "./model.ts";
 import { createFakeApi } from "./test-harness.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../skills/feature-ledger");
@@ -137,13 +137,16 @@ test("Given unavailable tools or an interrupted run, when recovery is considered
 	assert.match(orchestrator, /inability to establish this means stop and report, not release/);
 	assert.match(orchestrator, /verify(?:ing)? those match the stopped run/i);
 	assert.match(orchestrator, /inspect Git HEAD, index and ledger state/);
+	assert.match(orchestrator, /call `ledger_release_claim` with its exact `id`, `agent_id`, `claim_token`/);
+	assert.doesNotMatch(orchestrator, /`ledger_orchestrate` action `release`/);
 });
 
 test("Given the reviewer workflow example call, when validated, then it matches the real ledger_review schema", () => {
 	const section = /\n## Example call\n[\s\S]*?```json\n([\s\S]*?)\n```/.exec(reviewer);
 	assert.ok(section, "Example call heading with a fenced json block");
 	assert.equal(reviewer.split("```json").length - 1, 1, "one json example");
-	const example = JSON.parse(section[1]);
+	const example: unknown = JSON.parse(section[1]);
+	assert.ok(typeof example === "object" && example !== null && "new_findings" in example && Array.isArray(example.new_findings), "the example has a new_findings list");
 	const api = createFakeApi();
 	featureLedger(api);
 	const schema = compile(api.tools.ledger_review.parameters);

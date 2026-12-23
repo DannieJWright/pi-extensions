@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 // CLI: validate the provider rules config and print the effective rules and recovery settings.
-// Used by `just provider-rules check`. Exits 1 when the config has problems.
+// Used by `just provider-rules check`. Exits 0 when the config is valid or does not exist (nothing configured), 1 when it has problems,
+// 2 on a usage error.
 
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { formatReport, parseConfig, pickConfigPath, type ModelRef } from "./config.ts";
+import type { ModelRef } from "./config.ts";
+import { parseProviderRules } from "./parse.ts";
+import { pickConfigPath } from "./paths.ts";
+import { formatReport } from "./report.ts";
+import { errorCode, errorMessage } from "../../lib/errors.ts";
+import { isMainModule } from "../../lib/main-module.ts";
 
 const USAGE = `usage: node check.ts [options]
 
@@ -58,20 +64,20 @@ export async function run(argv: string[]): Promise<number> {
 	try {
 		text = await readFile(configPath, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+		if (errorCode(error) === "ENOENT") {
 			process.stdout.write(`provider-rules: ${configPath} does not exist (nothing configured).\n`);
 			return 0;
 		}
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		process.stderr.write(`provider-rules: ${message}\n`);
 		return 1;
 	}
 
-	const result = parseConfig(text, configPath);
+	const result = parseProviderRules(text, configPath);
 	process.stdout.write(`${formatReport({ configPath, result, model, legacy: picked.legacy })}\n`);
 	return result.problems.length > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
-	run(process.argv.slice(2)).then((code) => process.exit(code));
+if (isMainModule(import.meta.url)) {
+	process.exitCode = await run(process.argv.slice(2));
 }

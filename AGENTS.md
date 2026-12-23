@@ -9,7 +9,7 @@ repository's justfile, scripts, or tools. So a skill file must not tell it to ru
 repository.
 
 - Name the extension's tools as the path an agent uses: `ledger_check`, `ledger_get_feature`,
-  `ledger_orchestrate`, `ledger_work`, `ledger_review`.
+  `ledger_orchestrate`, `ledger_release_claim`, `ledger_work`, `ledger_review`.
 - Do not write `just <recipe>` in a skill file for a recipe defined here. The justfile serves humans and CI.
 - Put a CLI command in `extensions/*/README.md`, the human and CI reference, not in a skill file.
 - Do not add a fallback that names a script or recipe in this repository. If a tool is not available, say
@@ -31,7 +31,7 @@ from the generator README.
 ## Feature-ledger boundaries
 
 Direct ledger operations access their ledger and workspace paths without ordinary file-tool path gating.
-`ledger_submit` intentionally runs ledger validation outside the Bash sandbox. These are accepted
+`ledger_work` intentionally runs ledger validation outside the Bash sandbox. These are accepted
 features, not defects solely on that basis; remain alert to other security issues and use trusted
 ledger paths, workspaces, and validation scripts.
 
@@ -72,15 +72,8 @@ repository fixtures and isolated temporary data instead. Control inherited paths
 including `HOME` and `PI_LEDGER_PATH`, so they cannot redirect tests to personal files. Use fake services or
 mocks where needed.
 
-A test can import installed package code from the local Pi install, for example a module under
-`~/.pi/agent/npm/node_modules/pi-subagents`. Package code in a `node_modules` directory is a dependency, not
-user state. All other files in the Pi install, such as settings, configs, agents, skills and sessions, are user
-state. The imported code must not read that state while the test runs. When the package is not installed, the
-test must skip, not fail.
-
 Add regression coverage for isolation and run it as part of routine validation. A passing test suite must
-not depend on the presence, contents, or absence of a user's personal setup. A test that skips because an
-installed package is absent does not break this rule.
+not depend on the presence, contents, or absence of a user's personal setup.
 
 Do not write a literal personal path, a home directory of a real user such as `/home/<name>`, in source, tests,
 docs, or fixtures. Derive paths from a temporary directory or use a placeholder in angle brackets.
@@ -98,6 +91,22 @@ committed plan file is reviewed like any other file. `ledger_check` does not che
 
 ## Changelog
 
-Every change that alters observable behaviour gets an entry in `CHANGELOG.md` under Unreleased, in the same
-branch as the change. Name the behaviour and use the exact problem or refusal wording from the tests, because
-consumers match that text.
+Every public-facing change gets an entry in `CHANGELOG.md` under Unreleased, in the same branch as the
+change. The changelog is read by someone who consumes this package's public surfaces, so it records
+changes that reader can act on.
+
+These go in:
+
+- Agent tool definition changes: a new tool, a changed parameter, or changed accepted or refused
+  actions. A new agent tool must be included, together with its observable behaviour.
+- Agent tool output-location changes.
+- Consumer config file changes and renames.
+- New error surfaces or changed error codes: a new way a consumer's file, call, or exit code is
+  refused.
+
+These stay out:
+
+- Private information: internal imports, function renames, module moves, internal refactors.
+- Anything about this repository's own just recipes.
+- Error message text: describe the fact that something is refused, without quoting the literal
+  message string. Do not record dependency version numbers either.

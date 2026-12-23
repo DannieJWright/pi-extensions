@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Readable } from "node:stream";
 import { Worker } from "node:worker_threads";
+import { errorCode, errorMessage } from "../../lib/errors.ts";
 
 const MAX_BYTES = 24 * 1024;
 const MAX_LINES = 1000;
@@ -165,6 +166,15 @@ function signalProcess(child: ChildProcess, signal: NodeJS.Signals): void {
 	} catch { /* The process or group may already have exited. */ }
 }
 
+// Fields of /proc/<pid>/stat that cancellation needs. The command name in
+// field 2 may contain spaces and parentheses, so parsing starts after the last
+// ")". The remaining fields are numbered from field 3 (the state), so
+// index 2 is field 5 (process group ID) and index 19 is field 22 (start time).
+function parseProcStat(stat: string): { state: string; processGroup: number; startTime: string } {
+	const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+	return { state: fields[0], processGroup: Number(fields[2]), startTime: fields[19] };
+}
+
 // A process group ID can be reused after its last member exits. On Linux, only
 // signal an exited leader's group if a member from the cancellation snapshot is
 // still in that group with the same process start time.
@@ -178,9 +188,8 @@ async function groupMembers(group: number): Promise<Map<number, string>> {
 			const name = names[next++];
 			if (!/^\d+$/.test(name)) continue;
 			try {
-				const stat = await readFile(`/proc/${name}/stat`, "utf8");
-				const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-				if (Number(fields[2]) === group) members.set(Number(name), fields[19]);
+				const stat = parseProcStat(await readFile(`/proc/${name}/stat`, "utf8"));
+				if (stat.processGroup === group) members.set(Number(name), stat.startTime);
 			} catch { /* Processes can disappear while /proc is read. */ }
 		}
 	}));
@@ -190,9 +199,8 @@ async function groupMembers(group: number): Promise<Map<number, string>> {
 async function sameGroupMember(group: number, members: Map<number, string>): Promise<boolean> {
 	for (const [pid, start] of members) {
 		try {
-			const stat = await readFile(`/proc/${pid}/stat`, "utf8");
-			const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-			if (Number(fields[2]) === group && fields[19] === start && fields[0] !== "Z") return true;
+			const stat = parseProcStat(await readFile(`/proc/${pid}/stat`, "utf8"));
+			if (stat.processGroup === group && stat.startTime === start && stat.state !== "Z") return true;
 		} catch { /* This member has exited. */ }
 	}
 	return false;
@@ -269,6 +277,7 @@ async function consume(text) {
 `;
 
 async function filterOutput(file: FileHandle, size: number, pattern: RegExp, display: Display, signal?: AbortSignal): Promise<boolean> {
+	// A signal aborted before this call never fires its listener, so check it here.
 	if (signal?.aborted) return true;
 	return new Promise<boolean>((resolveFilter) => {
 		let worker: Worker;
@@ -290,7 +299,6 @@ async function filterOutput(file: FileHandle, size: number, pattern: RegExp, dis
 		let timer = setTimeout(() => finish(true), GREP_TIMEOUT_MS);
 		const progress = () => { clearTimeout(timer); timer = setTimeout(() => finish(true), GREP_TIMEOUT_MS); };
 		signal?.addEventListener("abort", abort, { once: true });
-		if (signal?.aborted) { abort(); return; }
 		worker.on("message", (message: { items?: { text: string; clipped: boolean }[]; progress?: boolean; done?: boolean; incomplete?: boolean; error?: string }) => {
 			if (done) return;
 			if (message.items) {
@@ -310,185 +318,264 @@ function displayIsTail(display: Display): boolean {
 	return display.isTail;
 }
 
-export async function runJust(argv: string[], options: { cwd: string; signal?: AbortSignal; grep?: RegExp; tail?: number; outputDir?: string }): Promise<{ stdout: string; stderr: string; code: number; killed: boolean; cancelled: boolean; truncated: boolean; matched?: boolean; filterIncomplete: boolean; fullOutputPath: string; fullOutputLines?: number; incomplete: boolean; logError?: string; capturePaths?: string[]; outputUnavailable?: boolean }> {
+export type RunJustOptions = { cwd: string; signal?: AbortSignal; grep?: RegExp; tail?: number; outputDir?: string };
+
+// The outcome of one just run. These fields are always present: stdout, stderr,
+// code, killed, cancelled, truncated, incomplete, filterIncomplete, fullOutputPath.
+// The other fields appear only in the situations named on them.
+//
+// Valid combinations:
+// - cancelled or killed implies incomplete.
+// - filterIncomplete is true only when a grep pattern was given.
+// - Exactly one of three log outcomes holds:
+//   - outputUnavailable: the output directory is gone. fullOutputLines and capturePaths are
+//     absent and logError is present. fullOutputPath names a file that cannot be reached.
+//   - log not finalized (directory still there): capturePaths and logError are present and
+//     fullOutputLines is absent. fullOutputPath is set but its file exists only if capturePaths
+//     lists it.
+//   - log finalized: capturePaths is absent. fullOutputLines is present unless a capture write
+//     failed, which also sets logError.
+// - logError can also be present with a finalized log (for example a failed cleanup).
+// - truncated describes only the displayed stdout and stderr. It can be true with no match
+//   and false for a cancelled run.
+export type RunJustResult = {
+	stdout: string;
+	stderr: string;
+	code: number;
+	killed: boolean;
+	cancelled: boolean;
+	truncated: boolean;
+	incomplete: boolean;
+	filterIncomplete: boolean;
+	fullOutputPath: string;
+	/** Present only when a grep pattern was given. */
+	matched?: boolean;
+	/** Present only when the log was finalized, the output directory exists, and the count is reliable. */
+	fullOutputLines?: number;
+	/** Present only when something went wrong while capturing or finalizing the log. */
+	logError?: string;
+	/** Present only when the log was not finalized and the output directory exists. */
+	capturePaths?: string[];
+	/** Present (true) only when the output directory was removed or cannot be located. */
+	outputUnavailable?: boolean;
+};
+
+type CaptureFiles = { stdout: FileHandle; stderr: FileHandle };
+
+type ProcessCapture = {
+	code: number;
+	killed: boolean;
+	// A capture problem or an abnormal end. Cancellation is added when the result is built.
+	incomplete: boolean;
+	errors: string[];
+	lineCounts: { stdout: number; stderr: number };
+	lineCountReliable: boolean;
+};
+
+type LogFinalization = { committed: boolean; linked: boolean; filterIncomplete: boolean; error?: string };
+
+// Sends SIGTERM, waits for the grace period, then sends SIGKILL. An exited leader's
+// group is signalled only while a verified member from the snapshot survives.
+async function stopProcess(child: ChildProcess, hasExited: () => boolean, errors: string[]): Promise<void> {
+	let members = new Map<number, string>();
+	let canVerifyGroup = process.platform === "linux";
+	if (child.pid && canVerifyGroup) {
+		try { members = await groupMembers(child.pid); } catch { canVerifyGroup = false; }
+	}
+	if (!hasExited() || (child.pid && await sameGroupMember(child.pid, members))) signalProcess(child, "SIGTERM");
+	await new Promise((resolveWait) => setTimeout(resolveWait, KILL_GRACE_MS));
+	if (!hasExited() || (child.pid && await sameGroupMember(child.pid, members))) signalProcess(child, "SIGKILL");
+	else if (!canVerifyGroup) errors.push("Cannot verify the exited process group; descendant force-kill was skipped to avoid signalling a reused group ID");
+}
+
+// Runs just, copies both streams into the capture files, and fills the displays.
+// A signal that is already aborted means the process is never started.
+async function captureProcess(argv: string[], options: RunJustOptions, files: CaptureFiles, displays: { stdout: Display; stderr: Display }): Promise<ProcessCapture> {
+	const capture: ProcessCapture = { code: -1, killed: false, incomplete: false, errors: [], lineCounts: { stdout: 0, stderr: 0 }, lineCountReliable: true };
+	if (options.signal?.aborted) return capture;
+	const child = spawn("just", argv, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", shell: false });
+	let exited = false;
+	let forcedClose = false;
+	let activeWrites = 0;
+	let pipeTimer: ReturnType<typeof setTimeout> | undefined;
+	let stopTask: Promise<void> | undefined;
+	const refreshPipeTimer = () => {
+		if (!exited) return;
+		if (pipeTimer) clearTimeout(pipeTimer);
+		pipeTimer = setTimeout(() => {
+			if (activeWrites) { refreshPipeTimer(); return; }
+			capture.incomplete = true;
+			forcedClose = true;
+			child.stdout?.destroy();
+			child.stderr?.destroy();
+		}, PIPE_IDLE_MS);
+	};
+	const status = new Promise<void>((resolveStatus) => {
+		child.once("error", (error) => { capture.errors.push(`Process error: ${error.message}`); capture.incomplete = true; exited = true; resolveStatus(); });
+		child.once("exit", (exitCode, signal) => {
+			exited = true; capture.code = exitCode ?? -1; capture.killed = signal !== null;
+			if (capture.killed) capture.incomplete = true;
+			refreshPipeTimer(); resolveStatus();
+		});
+	});
+	const copyStream = async (stream: Readable, file: FileHandle, display: Display, filtered: boolean, which: "stdout" | "stderr") => {
+		let writable = true;
+		try {
+			for await (const chunk of stream) {
+				const buffer = chunk as Buffer;
+				if (writable) {
+					activeWrites++;
+					try { await writeAll(file, buffer, (written) => { capture.lineCounts[which] += countNewlines(written); }); }
+					catch (error) { writable = false; capture.lineCountReliable = false; capture.incomplete = true; capture.errors.push(`Capture write failed: ${errorMessage(error)}`); }
+					finally { activeWrites--; }
+				}
+				if (!filtered) display.write(buffer);
+				refreshPipeTimer();
+			}
+		} catch (error) {
+			if (!forcedClose || errorCode(error) !== "ERR_STREAM_PREMATURE_CLOSE") {
+				capture.incomplete = true; capture.errors.push(`Capture read failed: ${errorMessage(error)}`);
+			}
+		}
+	};
+	// The signal was checked above with no await since, so it cannot already be aborted here.
+	const onAbort = () => { stopTask ??= stopProcess(child, () => exited, capture.errors); };
+	options.signal?.addEventListener("abort", onAbort, { once: true });
+	try {
+		await Promise.all([status, copyStream(child.stdout!, files.stdout, displays.stdout, !!options.grep, "stdout"), copyStream(child.stderr!, files.stderr, displays.stderr, false, "stderr")]);
+	} finally {
+		options.signal?.removeEventListener("abort", onAbort);
+		if (pipeTimer) clearTimeout(pipeTimer);
+	}
+	if (stopTask) await stopTask;
+	return capture;
+}
+
+async function rewriteHeader(file: FileHandle, name: string, size: number): Promise<void> {
+	const data = header(name, size);
+	let offset = 0;
+	while (offset < data.length) {
+		const { bytesWritten } = await file.write(data, offset, data.length - offset, offset);
+		if (!bytesWritten) throw new Error("Could not write output header");
+		offset += bytesWritten;
+	}
+}
+
+// Applies the grep filter, writes the real sizes into the headers, hard-links the
+// larger capture into place as the final log, appends the smaller one, and closes
+// both files. A failure is returned, not thrown, so the caller can report where
+// the captures remain.
+async function finalizeLog(input: { options: RunJustOptions; files: CaptureFiles; workDir: string; anchor: string; name: string; stdout: Display; captureIncomplete: boolean }): Promise<LogFinalization> {
+	const { options, files, workDir, anchor, name, stdout } = input;
+	let linked = false;
+	let filterIncomplete = false;
+	try {
+		const sizes = { stdout: (await files.stdout.stat()).size - header("stdout", 0).length, stderr: (await files.stderr.stat()).size - header("stderr", 0).length };
+		if (options.grep) filterIncomplete = (await filterOutput(files.stdout, sizes.stdout, options.grep, stdout, options.signal)) || input.captureIncomplete || !!options.signal?.aborted;
+		await rewriteHeader(files.stdout, "stdout", sizes.stdout);
+		await rewriteHeader(files.stderr, "stderr", sizes.stderr);
+		// Hard-link the larger capture into place and append only the smaller
+		// one. On failure both original captures remain available.
+		const first = sizes.stdout >= sizes.stderr ? "stdout" : "stderr";
+		const second = first === "stdout" ? "stderr" : "stdout";
+		await link(join(workDir, first), join(anchor, name));
+		linked = true;
+		await writeAll(files[first], Buffer.from("\n"));
+		const buffer = Buffer.allocUnsafe(64 * 1024);
+		let position = 0;
+		for (;;) {
+			const { bytesRead } = await files[second].read(buffer, 0, buffer.length, position);
+			if (!bytesRead) break;
+			await writeAll(files[first], buffer.subarray(0, bytesRead));
+			position += bytesRead;
+		}
+		await writeAll(files[first], Buffer.from("\n"));
+		await files.stdout.close();
+		await files.stderr.close();
+		return { committed: true, linked, filterIncomplete };
+	} catch (error) {
+		return { committed: false, linked, filterIncomplete: !!options.grep, error: `Log finalization failed: ${errorMessage(error)}` };
+	}
+}
+
+// On Linux the output directory is reached through its open descriptor, so the
+// descriptor shows where the directory is now, or that it was removed.
+async function locateOutputDir(anchor: string, outputDir: string): Promise<{ actualDir: string; unavailable?: string }> {
+	if (process.platform !== "linux") return { actualDir: outputDir };
+	try {
+		const actualDir = await readlink(anchor);
+		if (actualDir.endsWith(" (deleted)")) return { actualDir, unavailable: "Output directory was removed; its files are unavailable by path" };
+		return { actualDir };
+	} catch (error) {
+		return { actualDir: outputDir, unavailable: `Cannot locate output directory: ${errorMessage(error)}` };
+	}
+}
+
+const captureDirName = (workDir: string) => workDir.slice(workDir.lastIndexOf("/") + 1);
+
+export async function runJust(argv: string[], options: RunJustOptions): Promise<RunJustResult> {
 	if (options.tail !== undefined && (!Number.isSafeInteger(options.tail) || options.tail < 1)) throw new Error("tail must be a positive integer");
 	const outputDir = resolve(options.outputDir ?? "/tmp/just-tools/outputs");
 	if (!options.outputDir) { const parent = await privateDir("/tmp/just-tools"); await parent.close(); }
 	const dir = await privateDir(outputDir);
 	const anchor = process.platform === "linux" ? `/proc/self/fd/${dir.fd}` : outputDir;
+	const name = `${randomUUID()}.out`;
 	let workDir: string | undefined;
 	let stdoutFile: FileHandle | undefined;
 	let stderrFile: FileHandle | undefined;
-	let committed = false;
-	let linked = false;
 	let dirClosed = false;
-	let outputUnavailable = false;
-	let cancelled = !!options.signal?.aborted;
-	let incomplete = cancelled;
-	let filterIncomplete = false;
-	let killed = false;
-	let code = -1;
-	let child: ChildProcess | undefined;
-	let captureActive = false;
-	let exited = false;
-	let stopTask: Promise<void> | undefined;
-	const errors: string[] = [];
-	const captureLines = { stdout: 0, stderr: 0 };
-	let captureCountReliable = true;
-	const name = `${randomUUID()}.out`;
-	let actualDir = outputDir;
-	const onAbort = () => {
-		cancelled = true;
-		incomplete = true;
-		if (!captureActive || !child || stopTask) return;
-		const target = child;
-		stopTask = (async () => {
-			let members = new Map<number, string>();
-			let canVerifyGroup = process.platform === "linux";
-			if (target.pid && canVerifyGroup) {
-				try { members = await groupMembers(target.pid); } catch { canVerifyGroup = false; }
-			}
-			if (!exited || (target.pid && await sameGroupMember(target.pid, members))) signalProcess(target, "SIGTERM");
-			await new Promise((resolveWait) => setTimeout(resolveWait, KILL_GRACE_MS));
-			if (!exited || (target.pid && await sameGroupMember(target.pid, members))) signalProcess(target, "SIGKILL");
-			else if (!canVerifyGroup) errors.push("Cannot verify the exited process group; descendant force-kill was skipped to avoid signalling a reused group ID");
-		})();
-	};
-	options.signal?.addEventListener("abort", onAbort, { once: true });
-	if (options.signal?.aborted) onAbort();
 	try {
 		workDir = await mkdtemp(join(anchor, ".capture-"));
 		stdoutFile = await open(join(workDir, "stdout"), "wx+", 0o600);
 		stderrFile = await open(join(workDir, "stderr"), "wx+", 0o600);
 		await writeAll(stdoutFile, header("stdout", 0));
 		await writeAll(stderrFile, header("stderr", 0));
+		const files = { stdout: stdoutFile, stderr: stderrFile };
 		const stdout = new Display(options.tail);
 		const stderr = new Display(options.tail);
-		if (!cancelled) {
-			child = spawn("just", argv, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", shell: false });
-			captureActive = true;
-			let forcedClose = false;
-			let activeWrites = 0;
-			let pipeTimer: ReturnType<typeof setTimeout> | undefined;
-			const running = child;
-			const refreshPipeTimer = () => {
-				if (!exited) return;
-				if (pipeTimer) clearTimeout(pipeTimer);
-				pipeTimer = setTimeout(() => {
-					if (activeWrites) { refreshPipeTimer(); return; }
-					incomplete = true;
-					forcedClose = true;
-					running.stdout?.destroy();
-					running.stderr?.destroy();
-				}, PIPE_IDLE_MS);
-			};
-			const status = new Promise<void>((resolveStatus) => {
-				running.once("error", (error) => { errors.push(`Process error: ${error.message}`); incomplete = true; exited = true; resolveStatus(); });
-				running.once("exit", (exitCode, signal) => {
-					exited = true; code = exitCode ?? -1; killed = signal !== null;
-					if (killed) incomplete = true;
-					refreshPipeTimer(); resolveStatus();
-				});
-			});
-			const capture = async (stream: Readable, file: FileHandle, display: Display, filtered: boolean, name: "stdout" | "stderr") => {
-				let writable = true;
-				try {
-					for await (const chunk of stream) {
-						const buffer = chunk as Buffer;
-						if (writable) {
-							activeWrites++;
-							try { await writeAll(file, buffer, (written) => { captureLines[name] += countNewlines(written); }); }
-							catch (error) { writable = false; captureCountReliable = false; incomplete = true; errors.push(`Capture write failed: ${String(error)}`); }
-							finally { activeWrites--; }
-						}
-						if (!filtered) display.write(buffer);
-						refreshPipeTimer();
-					}
-				} catch (error) {
-					if (!forcedClose || (error as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") {
-						incomplete = true; errors.push(`Capture read failed: ${String(error)}`);
-					}
-				}
-			};
-			if (options.signal?.aborted) onAbort();
-			await Promise.all([status, capture(running.stdout!, stdoutFile, stdout, !!options.grep, "stdout"), capture(running.stderr!, stderrFile, stderr, false, "stderr")]);
-			captureActive = false;
-			if (pipeTimer) clearTimeout(pipeTimer);
-			if (stopTask) await stopTask;
-		}
 
-		try {
-			const files = { stdout: stdoutFile, stderr: stderrFile };
-			const sizes = { stdout: (await stdoutFile.stat()).size - header("stdout", 0).length, stderr: (await stderrFile.stat()).size - header("stderr", 0).length };
-			if (options.grep) filterIncomplete = (await filterOutput(stdoutFile, sizes.stdout, options.grep, stdout, options.signal)) || incomplete;
-			for (const stream of ["stdout", "stderr"] as const) {
-				const data = header(stream, sizes[stream]);
-				let offset = 0;
-				while (offset < data.length) {
-					const { bytesWritten } = await files[stream].write(data, offset, data.length - offset, offset);
-					if (!bytesWritten) throw new Error("Could not write output header");
-					offset += bytesWritten;
-				}
-			}
-			// Hard-link the larger capture into place and append only the smaller
-			// one. On failure both original captures remain available.
-			const first = sizes.stdout >= sizes.stderr ? "stdout" : "stderr";
-			const second = first === "stdout" ? "stderr" : "stdout";
-			await link(join(workDir, first), join(anchor, name));
-			linked = true;
-			await writeAll(files[first], Buffer.from("\n"));
-			const buffer = Buffer.allocUnsafe(64 * 1024);
-			let position = 0;
-			for (;;) {
-				const { bytesRead } = await files[second].read(buffer, 0, buffer.length, position);
-				if (!bytesRead) break;
-				await writeAll(files[first], buffer.subarray(0, bytesRead));
-				position += bytesRead;
-			}
-			await writeAll(files[first], Buffer.from("\n"));
-			await stdoutFile.close(); stdoutFile = undefined;
-			await stderrFile.close(); stderrFile = undefined;
-			committed = true;
-		} catch (error) {
-			incomplete = true;
-			if (options.grep) filterIncomplete = true;
-			errors.push(`Log finalization failed: ${String(error)}`);
-		}
-		const closed = await Promise.allSettled([stdoutFile?.close(), stderrFile?.close()]);
-		stdoutFile = undefined; stderrFile = undefined;
+		const capture = await captureProcess(argv, options, files, { stdout, stderr });
+		const log = await finalizeLog({ options, files, workDir, anchor, name, stdout, captureIncomplete: capture.incomplete });
+		const errors = [...capture.errors];
+		let incomplete = capture.incomplete;
+		if (log.error) { incomplete = true; errors.push(log.error); }
+		// Closing is repeatable: finalization already closed both files when it succeeded.
+		const closed = await Promise.allSettled([stdoutFile.close(), stderrFile.close()]);
 		for (const result of closed) {
-			if (result.status === "rejected") { incomplete = true; errors.push(`Capture close failed: ${String(result.reason)}`); }
+			if (result.status === "rejected") { incomplete = true; errors.push(`Capture close failed: ${errorMessage(result.reason)}`); }
 		}
-		if (process.platform === "linux") {
-			try {
-				actualDir = await readlink(anchor);
-				if (actualDir.endsWith(" (deleted)")) { outputUnavailable = true; incomplete = true; errors.push("Output directory was removed; its files are unavailable by path"); }
-			} catch (error) { outputUnavailable = true; incomplete = true; errors.push(`Cannot locate output directory: ${String(error)}`); }
-		}
-		const captureDir = join(actualDir, workDir.slice(workDir.lastIndexOf("/") + 1));
+		const { actualDir, unavailable } = await locateOutputDir(anchor, outputDir);
+		if (unavailable) { incomplete = true; errors.push(unavailable); }
+		const captureDir = join(actualDir, captureDirName(workDir));
 		const fullOutputPath = join(actualDir, name);
-		if (committed) {
+		if (log.committed) {
 			try { await rm(workDir, { recursive: true, force: true }); }
-			catch (error) { errors.push(`Capture cleanup failed: ${String(error)}`); }
+			catch (error) { errors.push(`Capture cleanup failed: ${errorMessage(error)}`); }
 		}
 		dirClosed = true;
 		try { await dir.close(); }
-		catch (error) { incomplete = true; errors.push(`Output directory close failed: ${String(error)}`); }
+		catch (error) { incomplete = true; errors.push(`Output directory close failed: ${errorMessage(error)}`); }
+
+		const outputUnavailable = unavailable !== undefined;
+		// The finalized log has two header newlines and two separator newlines.
+		const fullOutputLines = capture.lineCounts.stdout + capture.lineCounts.stderr + 4;
+		const stdoutText = stdout.finish();
+		const stderrText = stderr.finish();
+		// Cancellation is read last: the signal can abort at any point until the result is built.
+		const cancelled = !!options.signal?.aborted;
 		return {
-			stdout: stdout.finish(), stderr: stderr.finish(), code, killed, cancelled,
+			stdout: stdoutText, stderr: stderrText, code: capture.code, killed: capture.killed, cancelled,
 			truncated: stdout.truncated || stderr.truncated, ...(options.grep ? { matched: stdout.matched } : {}),
-			filterIncomplete, fullOutputPath, incomplete,
-			// The finalized log has two header newlines and two separator newlines.
-			...(committed && !outputUnavailable && captureCountReliable && Number.isSafeInteger(captureLines.stdout + captureLines.stderr + 4) ? { fullOutputLines: captureLines.stdout + captureLines.stderr + 4 } : {}),
+			filterIncomplete: log.filterIncomplete, fullOutputPath, incomplete: incomplete || cancelled,
+			...(log.committed && !outputUnavailable && capture.lineCountReliable && Number.isSafeInteger(fullOutputLines) ? { fullOutputLines } : {}),
 			...(errors.length ? { logError: errors.join("; ") } : {}),
-			...(!committed && !outputUnavailable ? { capturePaths: [join(captureDir, "stdout"), join(captureDir, "stderr"), ...(linked ? [fullOutputPath] : [])] } : {}),
+			...(!log.committed && !outputUnavailable ? { capturePaths: [join(captureDir, "stdout"), join(captureDir, "stderr"), ...(log.linked ? [fullOutputPath] : [])] } : {}),
 			...(outputUnavailable ? { outputUnavailable: true } : {}),
 		};
 	} catch (error) {
-		const location = workDir ? `; captures retained in ${join(outputDir, workDir.slice(workDir.lastIndexOf("/") + 1))}` : "";
-		throw new Error(`${String(error)}${location}`);
+		const location = workDir ? `; captures retained in ${join(outputDir, captureDirName(workDir))}` : "";
+		throw new Error(`${errorMessage(error)}${location}`, { cause: error });
 	} finally {
-		options.signal?.removeEventListener("abort", onAbort);
 		await Promise.allSettled([stdoutFile?.close(), stderrFile?.close()]);
 		if (!dirClosed) await dir.close();
 	}

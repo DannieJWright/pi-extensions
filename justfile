@@ -9,6 +9,22 @@ REPO := justfile_directory()
 _list-recipes:
     just --list
 
+# Type-check every extension source without writing files. Needs tsconfig.json at the repo root.
+[group('test')]
+typecheck *args="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
+    for arg in "$@"; do
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
+    done
+
+    cmd=(node "{{ REPO }}/node_modules/typescript/bin/tsc" --noEmit -p "{{ REPO }}")
+    if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+    "${cmd[@]}"
+
 # Run every check and test group under the isolation guard. Prints one line per group; exits non-zero on failure.
 [group('test')]
 test:
@@ -56,14 +72,18 @@ test:
         summary+=("${name} pass=${pass} fail=${fail}")
     }
 
+    run_group "typecheck" just -f "${justfile}" typecheck
     gen_dir="{{ REPO }}/extensions/permission-mode-generator"
     # Generator tests author their own fixtures in temporary directories, so a failure there cannot come from a changed
     # configuration file. The sample comparison reads this repository's example configuration and its committed fixture,
     # so it is reported as a separate group. Running `just perm test` directly still runs every *.test.ts here at once.
-    run_group "perm generator test" node --test "${gen_dir}/generate.test.ts" "${gen_dir}/json-roundtrip.test.ts" "${gen_dir}/merge.test.ts" "${gen_dir}/migrate.test.ts" "{{ REPO }}/lib/settings-lock.test.ts"
+    # Every other group takes all *.test.ts in its own directory, so a new test file is picked up without editing this
+    # script. The permission-mode-generator directory is the exception: its tests are reported as three groups, so its
+    # files are named here. tests/test-group-coverage.test.ts fails if any test file belongs to no group.
+    run_group "perm generator test" node --test "${gen_dir}/generate.test.ts" "${gen_dir}/json-roundtrip.test.ts" "${gen_dir}/merge.test.ts" "${gen_dir}/migrate.test.ts"
     run_group "perm sample test" node --test "${gen_dir}/sample-integration.test.ts"
     run_group "subagent config test" node --test "{{ REPO }}/extensions/permission-mode-generator/config.test.ts"
-    run_group "shared args test" node --test "{{ REPO }}/lib/args.test.ts"
+    run_group "shared lib test" node --test "{{ REPO }}/lib/"*.test.ts
     run_group "just-tools test" just -f "${justfile}" just-tools
     run_group "git-tools test" just -f "${justfile}" git-tools
     run_group "cwd-guard test" just -f "${justfile}" cwd-guard test
@@ -75,6 +95,7 @@ test:
     run_group "agent-orchestration test" just -f "${justfile}" agent-orchestration test
     run_group "ui-capture test" just -f "${justfile}" ui-capture
     run_group "skills test" just -f "${justfile}" skills
+    run_group "test group coverage" node --test "{{ REPO }}/tests/test-group-coverage.test.ts"
     run_group "suite isolation" node --test "{{ REPO }}/tests/suite-isolation.test.ts"
 
     echo
@@ -85,7 +106,7 @@ test:
 
     exit "${overall}"
 
-# Run the just-tools tests plus the permission-mode merge and generate tests. Pass Node options after `--` (for example `just just-tools -- --test-name-pattern=grep`).
+# Run the tests for the just-tools extension. The permission-mode merge and generate tests belong to `just perm`, which owns them. Pass Node options after `--` (for example `just just-tools -- --test-name-pattern=grep`).
 [group('test')]
 just-tools *args="":
     #!/usr/bin/env bash
@@ -97,7 +118,7 @@ just-tools *args="":
         if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
-    cmd=(node --test "{{ REPO }}/extensions/just-tools/just-tools.test.ts" "{{ REPO }}/extensions/just-tools/execution.test.ts" "{{ REPO }}/extensions/permission-mode-generator/merge.test.ts" "{{ REPO }}/extensions/permission-mode-generator/generate.test.ts")
+    cmd=(node --test "{{ REPO }}/extensions/just-tools/"*.test.ts)
     if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
     if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
 
@@ -113,7 +134,7 @@ git-tools *args="":
         if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
-    cmd=(node --test "{{ REPO }}/extensions/git-tools/git-tools.test.ts" "{{ REPO }}/extensions/git-tools/runtime.integration.test.ts")
+    cmd=(node --test "{{ REPO }}/extensions/git-tools/"*.test.ts)
     if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
     if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
 
@@ -205,7 +226,7 @@ perm action="gen" force="false" *args="":
             if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
         test)
-            cmd=(node --test "${gen_dir}"/*.test.ts "{{ REPO }}/lib/settings-lock.test.ts")
+            cmd=(node --test "${gen_dir}"/*.test.ts)
             if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
             if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
             ;;
@@ -329,7 +350,7 @@ ui-capture *args="":
         if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
     done
 
-    cmd=(node --test "{{ REPO }}/extensions/ui-capture/"*.test.ts)
+    cmd=(node --test "{{ REPO }}/extensions/ui-capture/"*.test.ts "{{ REPO }}/extensions/ui-capture/artifacts/"*.test.ts "{{ REPO }}/extensions/ui-capture/shared/"*.test.ts "{{ REPO }}/extensions/ui-capture/server/"*.test.ts)
     if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
     if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
 

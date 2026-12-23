@@ -133,12 +133,16 @@
           "acp_delegate_cancel": "allow",
           "just_test": "allow",
           "git_r_*": "allow",
-          // Ledger tools bypass file-tool path gates; submit also runs unsandboxed commands.
+          // Ledger tools bypass file-tool path gates; work also runs unsandboxed commands.
+          // Read-only ledger tools stay allowed in every mode; the tools that write the ledger
+          // (and can commit) are decided per mode below.
           "ledger_check": "allow",
-          "ledger_list": "allow",
-          "ledger_next": "allow"
-          // "": "allow",
-          // "": "allow",
+          "ledger_get_feature": "allow",
+          "ledger_orchestrate": "allow",
+          // The orchestrate tools only read a config and never dispatch, so they stay allowed in every mode.
+          "orchestrate_providers": "allow",
+          "orchestrate_complexities": "allow",
+          "orchestrate_check": "allow"
         },
         "skill": "allow"
       }
@@ -211,7 +215,9 @@
         "bash": {
           "*": "allow"
         },
-        "tool": { "ledger_start": "deny", "ledger_submit": "deny" }
+        // Plan reads the ledger but must not claim-and-commit, record a review, or release a claim.
+        // The capture tools launch a browser and write capture evidence on the host, so Plan denies them.
+        "tool": { "ledger_work": "deny", "ledger_review": "deny", "ledger_release_claim": "deny", "capture_server": "deny", "capture_run": "deny", "capture_check": "deny" }
       }
     },
 
@@ -224,7 +230,7 @@
         "write": { "*": "allow" },
         "edit": { "*": "allow" },
         "bash": { "*": "allow" },
-        "tool": { "ledger_start": "allow", "ledger_submit": "allow" }
+        "tool": { "ledger_work": "allow", "ledger_review": "allow", "ledger_release_claim": "allow", "capture_server": "allow", "capture_run": "allow", "capture_check": "allow" }
       }
     },
 
@@ -278,14 +284,14 @@
         "tools+": ["git_r_diff", "git_r_status", "git_r_log", "git_r_show"],
         "subagentOnlyExtensions+": ["~/.pi/agent/git/github.com/DannieJWright/pi-extensions/extensions/git-tools/index.ts"]
       },
-      // Operator-supplied worker override: ledger_next, ledger_start, ledger_submit,
-      // ledger_check and mutationTools. ledger_list is added for the sample.
+      // Operator-supplied worker override: ledger_orchestrate, ledger_work, ledger_review, ledger_release_claim,
+      // ledger_check and mutationTools. ledger_get_feature is added for the sample.
       // The provider uses ~ for portability; adjust paths for your installation.
       "ledgerTools": {
         "extends": ["gitTools"],
-        "tools+": ["ledger_check", "ledger_list", "ledger_next", "ledger_start", "ledger_submit"],
+        "tools+": ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "ledger_release_claim"],
         "subagentOnlyExtensions+": ["~/.pi/agent/git/github.com/DannieJWright/pi-extensions/extensions/feature-ledger/index.ts"],
-        "mutationTools+": ["ledger_start", "ledger_submit"]
+        "mutationTools+": ["ledger_work", "ledger_review", "ledger_release_claim"]
       }
     },
     "agents": {

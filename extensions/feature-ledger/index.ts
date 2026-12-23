@@ -3,84 +3,106 @@
 // skills/feature-ledger/SKILL.md; these tools cover the steps an agent cannot
 // do reliably by hand: reading where a feature stands, the status transition, and
 // the validation-gated commit. Read operations never write.
-// Core logic is in ledger.ts so it is testable without a Pi session.
+// Core logic is in model.ts (ledger file model), paths.ts, git.ts and lifecycle.ts, so it is testable without a Pi session.
 
-import { access, readFile } from "node:fs/promises";
-import { join, isAbsolute } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { TSchema } from "typebox";
-import { normalizeJsonEncoded } from "../../lib/args.ts";
-import { allowedValues, badShapeProblem, blankValue, checkParsed, effectiveReviewConfig, FINDING_SEVERITIES, findItem, orchestrateList, orchestrateNext, releaseClaim, missingInputWarning, missingPlanProblem, missingWorkspaceProblem, outsideRepoProblem, parseLedger, problemTarget, planReference, resolveLedgerPath, resolveRepoRoot, resolveWorkspace, startWork, submitWork, startReview, submitReview, type Exec, type ExecResult, type ItemContext, type Ledger, type LedgerItem } from "./ledger.ts";
+import { toolSchema } from "../../lib/schema.ts";
+import { prepareJsonArguments } from "../../lib/args.ts";
+import { allowedValues, badShapeProblem, blankValue, checkParsed, FINDING_SEVERITIES, findItem, NEW_FINDING_FIELDS, parseLedger, type Ledger, type LedgerItem, type ParsedLedger } from "./model.ts";
+import { resolveLedgerPath, resolveWorkspace } from "./paths.ts";
+import { checkFilesystem } from "./filesystem-check.ts";
+import { resolveRepoRoot, type Exec, type ExecResult } from "./git.ts";
+import { orchestrateList, orchestrateNext, releaseClaim, reviewConfigFor, startWork, submitWork, startReview, submitReview, type ItemContext, type NewFinding } from "./lifecycle.ts";
+import { toolError, toolReply, type ToolReply } from "../../lib/tool-reply.ts";
 
 // The same path argument on every tool. It is never required: without it the path comes
 // from the resolution order.
 const PATH_DESCRIPTION = "Ledger file. Without it the path is resolved in order: PI_LEDGER_PATH, then the first line of plan/ledger.path in the session root, then plan/ledger.yaml. Any extension is accepted; a relative path resolves against the session root.";
 const PATH_PROPERTY = { type: "string", description: PATH_DESCRIPTION };
 
+// The string every id, agent, token and message argument takes: present and not empty.
+const nonEmptyString = () => ({ type: "string", minLength: 1 });
+
 // Action names belong to the tools, not to the model, so they stay here: one list per tool, read by both
 // the schema and the guard at call time, so an action is named once per tool. Vocabularies the model owns,
-// such as finding severity below, are referenced through the exported arrays in ledger.ts rather than copied.
-const ORCHESTRATE_ACTIONS = ["list", "next", "release"] as const;
+// such as finding severity below, are referenced through the exported arrays in model.ts rather than copied.
+const ORCHESTRATE_ACTIONS = ["list", "next"] as const;
 const WORK_ACTIONS = ["start", "submit"] as const;
 const REVIEW_ACTIONS = ["start", "submit"] as const;
-const [ORCHESTRATE_LIST, ORCHESTRATE_NEXT, ORCHESTRATE_RELEASE] = ORCHESTRATE_ACTIONS;
+const [ORCHESTRATE_LIST, ORCHESTRATE_NEXT] = ORCHESTRATE_ACTIONS;
 const [WORK_START, WORK_SUBMIT] = WORK_ACTIONS;
 const [REVIEW_START, REVIEW_SUBMIT] = REVIEW_ACTIONS;
 
-const GET_PARAMS = {
-	type: "object", properties: { id: { type: "string", minLength: 1 }, path: PATH_PROPERTY },
+// The argument shapes the schemas below accept, one type per tool. A call is validated against the schema before
+// it reaches a handler; the handlers still run requireArguments, which is the guard for presence and emptiness.
+type PathArgument = { path?: string };
+type GetParams = PathArgument & { id: string };
+type CheckParams = PathArgument;
+type OrchestrateParams = PathArgument & { action: typeof ORCHESTRATE_LIST | typeof ORCHESTRATE_NEXT };
+type ReleaseClaimParams = PathArgument & { id: string; agent_id: string; claim_token: string };
+type WorkParams = PathArgument & ({ action: typeof WORK_START; id: string; agent_id: string } | { action: typeof WORK_SUBMIT; id: string; agent_id: string; claim_token: string; commit_message: string; summary: string; limitations?: string[]; empty_commit?: boolean });
+type ReviewParams = PathArgument & ({ action: typeof REVIEW_START; id: string; agent_id: string } | { action: typeof REVIEW_SUBMIT; id: string; agent_id: string; claim_token: string; commit_message: string; close_findings?: string[]; new_findings?: NewFinding[] });
+
+const GET_PARAMS = toolSchema<GetParams>({
+	type: "object", properties: { id: nonEmptyString(), path: PATH_PROPERTY },
 	required: ["id"], additionalProperties: false,
-} as unknown as TSchema;
+});
 
-const ORCHESTRATE_PARAMS = {
-	anyOf: [
-		...[ORCHESTRATE_LIST, ORCHESTRATE_NEXT].map((action) => ({ type: "object", properties: { action: { const: action }, path: PATH_PROPERTY }, required: ["action"], additionalProperties: false })),
-		{ type: "object", properties: { action: { const: ORCHESTRATE_RELEASE }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, claim_token: { type: "string", minLength: 1 }, path: PATH_PROPERTY }, required: ["action", "id", "agent_id", "claim_token"], additionalProperties: false },
-	],
-} as unknown as TSchema;
+const ORCHESTRATE_PARAMS = toolSchema<OrchestrateParams>({
+	anyOf: [ORCHESTRATE_LIST, ORCHESTRATE_NEXT].map((action) => ({ type: "object", properties: { action: { const: action }, path: PATH_PROPERTY }, required: ["action"], additionalProperties: false })),
+});
 
-const CHECK_PARAMS = {
+const RELEASE_CLAIM_PARAMS = toolSchema<ReleaseClaimParams>({
+	type: "object",
+	properties: { id: nonEmptyString(), agent_id: nonEmptyString(), claim_token: nonEmptyString(), path: PATH_PROPERTY },
+	required: ["id", "agent_id", "claim_token"],
+	additionalProperties: false,
+});
+
+const CHECK_PARAMS = toolSchema<CheckParams>({
 	type: "object",
 	properties: { path: PATH_PROPERTY },
 	required: [],
 	additionalProperties: false,
-} as unknown as TSchema;
+});
 
-const WORK_PARAMS = {
+const WORK_PARAMS = toolSchema<WorkParams>({
 	anyOf: [
 		{
 			type: "object",
-			properties: { action: { const: WORK_START }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, path: PATH_PROPERTY },
+			properties: { action: { const: WORK_START }, id: nonEmptyString(), agent_id: nonEmptyString(), path: PATH_PROPERTY },
 			required: ["action", "id", "agent_id"], additionalProperties: false,
 		},
 		{
 			type: "object",
-			properties: { action: { const: WORK_SUBMIT }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, claim_token: { type: "string", minLength: 1 }, commit_message: { type: "string", minLength: 1 }, summary: { type: "string", minLength: 1 }, limitations: { type: "array", items: { type: "string", minLength: 1 } }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
+			properties: { action: { const: WORK_SUBMIT }, id: nonEmptyString(), agent_id: nonEmptyString(), claim_token: nonEmptyString(), commit_message: nonEmptyString(), summary: nonEmptyString(), limitations: { type: "array", items: nonEmptyString() }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
 			required: ["action", "id", "agent_id", "claim_token", "commit_message", "summary"], additionalProperties: false,
 		},
 	],
-} as unknown as TSchema;
+});
 
-const REVIEW_PARAMS = {
+const REVIEW_PARAMS = toolSchema<ReviewParams>({
 	anyOf: [
 		{
 			type: "object",
-			properties: { action: { const: REVIEW_START }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, path: PATH_PROPERTY },
+			properties: { action: { const: REVIEW_START }, id: nonEmptyString(), agent_id: nonEmptyString(), path: PATH_PROPERTY },
 			required: ["action", "id", "agent_id"], additionalProperties: false,
 		},
 		{
 			type: "object",
 			properties: {
-				action: { const: REVIEW_SUBMIT }, id: { type: "string", minLength: 1 }, agent_id: { type: "string", minLength: 1 }, claim_token: { type: "string", minLength: 1 }, commit_message: { type: "string", minLength: 1 }, path: PATH_PROPERTY,
-				close_findings: { type: "array", items: { type: "string", minLength: 1 } },
+				action: { const: REVIEW_SUBMIT }, id: nonEmptyString(), agent_id: nonEmptyString(), claim_token: nonEmptyString(), commit_message: nonEmptyString(), path: PATH_PROPERTY,
+				close_findings: { type: "array", items: nonEmptyString() },
 				// The allowed severities are the model's list, so a schema cannot accept a value the shared gate
 				// would reject, and the two lists cannot drift apart.
-				new_findings: { type: "array", items: { type: "object", properties: { details: { type: "string", minLength: 1 }, rationale: { type: "string", minLength: 1 }, severity: { enum: [...FINDING_SEVERITIES] }, required_checks: { type: "array", items: { type: "string", minLength: 1 } } }, required: ["details", "rationale", "severity", "required_checks"], additionalProperties: false } },
+				new_findings: { type: "array", items: { type: "object", properties: { details: nonEmptyString(), rationale: nonEmptyString(), severity: { enum: [...FINDING_SEVERITIES] }, required_checks: { type: "array", items: nonEmptyString() } }, required: [...NEW_FINDING_FIELDS], additionalProperties: false } },
 			},
 			required: ["action", "id", "agent_id", "claim_token", "commit_message"], additionalProperties: false,
 		},
 	],
-} as unknown as TSchema;
+});
 
 const POINTER_FILE = join("plan", "ledger.path");
 const DEFAULT_LEDGER = "plan/ledger.yaml";
@@ -100,8 +122,19 @@ async function resolvePath(ctx: ExtensionContext, explicit?: string): Promise<st
 	return resolveLedgerPath(ctx.cwd, { explicit, env: process.env.PI_LEDGER_PATH, pointer: await readPointer(ctx.cwd), default: DEFAULT_LEDGER });
 }
 
-function message(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+// Every tool reports a failure the same way: the tool name, then the message, as an error result. The body
+// returns its own result and may throw; nothing else about the result shape is decided here.
+async function runTool(name: string, body: () => Promise<ToolReply>): Promise<ToolReply> {
+	try {
+		return await body();
+	} catch (error) {
+		return toolError(name, error);
+	}
+}
+
+// The reply every tool that returns data builds: the result as indented JSON text.
+function jsonReply(result: unknown): ToolReply {
+	return toolReply(JSON.stringify(result, null, 2));
 }
 
 type GateResult = { path: string; parsed: ParsedLedger; problems: string[] };
@@ -124,14 +157,17 @@ function requireValid(gate: GateResult): Ledger {
 	return gate.parsed.ledger!;
 }
 
-// Names each required field that is missing, in the order of the required list.
-// The tool wrapper reports it as "id: missing" rather than only the arguments received.
-function missingRequired(params: Record<string, unknown>, required: string[]): string[] {
-	return required.filter((field) => params[field] === undefined || params[field] === "");
-}
+// The branch of a tool's schema a call must match: the anyOf branch whose `action` const equals the call's action, or the schema
+// itself for a tool without actions. Its `required` and `properties` are the one list of required and allowed arguments.
+type SchemaBranch = { required?: string[]; properties: Record<string, { const?: unknown }> };
 
-function requireArguments(params: Record<string, unknown>, required: string[], allowed: string[]): void {
-	const missing = missingRequired(params, required);
+function requireArguments(schema: object, params: Record<string, unknown>): void {
+	const { anyOf, ...whole } = schema as SchemaBranch & { anyOf?: SchemaBranch[] };
+	// An action is checked against the list the schema is built from before this runs, so a branch is always found.
+	const branch = anyOf ? anyOf.find((candidate) => candidate.properties.action?.const === params.action)! : whole;
+	const required = branch.required ?? [];
+	const allowed = Object.keys(branch.properties);
+	const missing = required.filter((field) => params[field] === undefined || params[field] === "");
 	if (missing.length) throw new Error(missing.map((field) => `${field}: missing`).join(", "));
 	for (const key of Object.keys(params)) if (!allowed.includes(key)) throw new Error(`${key}: not allowed for this action`);
 	// Every argument takes the shared emptiness rule, except `path`, which keeps its own branch: firstNonEmpty
@@ -153,7 +189,21 @@ function requireArguments(params: Record<string, unknown>, required: string[], a
 	}
 }
 
-export default function featureLedger(pi: ExtensionAPI): void {
+// The skeleton every ledger tool that acts on a validated ledger shares: report a failure as an error result, refuse an unknown
+// action, check the arguments against the schema, then validate the ledger before the body runs.
+async function runLedgerTool(name: string, schema: object, actions: readonly string[] | undefined, ctx: ExtensionContext, params: PathArgument & { action?: string }, body: (gate: GateResult, ledger: Ledger) => Promise<ToolReply>): Promise<ToolReply> {
+	return runTool(name, async () => {
+		if (actions && !actions.includes(params.action as string)) throw new Error(`action must be ${allowedValues(actions)}`);
+		requireArguments(schema, params);
+		const gate = await validateLedger(ctx, params.path);
+		return body(gate, requireValid(gate));
+	});
+}
+
+/** The part of the Pi API this extension uses, so a test can supply a small fake. */
+export type LedgerHost = { exec(command: string, args: string[], options: { cwd: string }): Promise<ExecResult>; registerTool: ExtensionAPI["registerTool"] };
+
+export default function featureLedger(pi: LedgerHost): void {
 	const exec: Exec = async (command, args, cwd): Promise<ExecResult> => {
 		const result = await pi.exec(command, args, { cwd });
 		return { code: result.code ?? 0, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
@@ -177,47 +227,40 @@ export default function featureLedger(pi: ExtensionAPI): void {
 		return { cwd: ctx.cwd, ledgerPath, ledger, workspace, repoRoot, branch: await readBranch(repoRoot), id: item.id, exec };
 	}
 
-	// prepareArguments is typed (args: unknown) => Static<TParams>; normalizeJsonEncoded returns unknown, so each hook uses an
-	// explicit `as never` cast (not a generic). Pi still validates the result against the unchanged strict schema.
 	pi.registerTool({
 		name: "ledger_get_feature",
 		label: "Ledger feature",
 		description: `Read the full feature, assignment, findings, commits and effective review configuration. ${PATH_DESCRIPTION}`,
 		parameters: GET_PARAMS,
-		prepareArguments: (args) => normalizeJsonEncoded(GET_PARAMS, args) as never,
+		prepareArguments: (args) => prepareJsonArguments(GET_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			try {
-				requireArguments(params, ["id"], ["id", "path"]);
-				const gate = await validateLedger(ctx, params.path);
-				const ledger = requireValid(gate);
+			return runLedgerTool("ledger_get_feature", GET_PARAMS, undefined, ctx, params, async (gate, ledger) => {
 				const item = findItem(ledger, params.id, gate.path);
-				const result = { item, config: { ...effectiveReviewConfig(ledger, item), validation_scripts: item.validation_scripts ?? ledger.validation_scripts }, workspace: resolveWorkspace(ctx.cwd, item, ledger.workspace) };
-				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: {} };
-			} catch (error) {
-				return { content: [{ type: "text", text: `ledger_get_feature: ${message(error)}` }], details: {}, isError: true };
-			}
+				return jsonReply({ item, config: reviewConfigFor(ledger, item), workspace: resolveWorkspace(ctx.cwd, item, ledger.workspace) });
+			});
 		},
 	});
 
 	pi.registerTool({
 		name: "ledger_orchestrate",
 		label: "Ledger orchestration",
-		description: `List in file order, select the next eligible item (its result includes a copy of the item's acceptance_criteria), or release a stopped run's matching identity and token. Release does not change status. Claims do not protect against concurrent writers. ${PATH_DESCRIPTION}`,
+		description: `Read-only. List in file order, or select the next eligible item (its result includes a copy of the item's acceptance_criteria). It never writes the ledger. Claims do not protect against concurrent writers. ${PATH_DESCRIPTION}`,
 		parameters: ORCHESTRATE_PARAMS,
-		prepareArguments: (args) => normalizeJsonEncoded(ORCHESTRATE_PARAMS, args) as never,
+		prepareArguments: (args) => prepareJsonArguments(ORCHESTRATE_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			try {
-				if (!ORCHESTRATE_ACTIONS.includes(params.action)) throw new Error(`action must be ${allowedValues(ORCHESTRATE_ACTIONS)}`);
-				const release = params.action === ORCHESTRATE_RELEASE;
-				requireArguments(params, release ? ["id", "agent_id", "claim_token"] : [], release ? ["action", "id", "agent_id", "claim_token", "path"] : ["action", "path"]);
-				const gate = await validateLedger(ctx, params.path);
-				const ledger = requireValid(gate);
-				const result = release ? { item: await releaseClaim(ledger, gate.path, params.id, params.agent_id, params.claim_token) }
-					: params.action === ORCHESTRATE_LIST ? orchestrateList(ledger) : orchestrateNext(ledger);
-				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: {} };
-			} catch (error) {
-				return { content: [{ type: "text", text: `ledger_orchestrate: ${message(error)}` }], details: {}, isError: true };
-			}
+			return runLedgerTool("ledger_orchestrate", ORCHESTRATE_PARAMS, ORCHESTRATE_ACTIONS, ctx, params, async (_gate, ledger) => jsonReply(params.action === ORCHESTRATE_LIST ? orchestrateList(ledger) : orchestrateNext(ledger)));
+		},
+	});
+
+	pi.registerTool({
+		name: "ledger_release_claim",
+		label: "Ledger release claim",
+		description: `Release a stopped run's claim: it clears the claim when the item's agent_id and claim_token match, and changes nothing else (status and all other fields stay). It writes the ledger file. ${PATH_DESCRIPTION} The ledger is validated first, as for the other ledger tools.`,
+		parameters: RELEASE_CLAIM_PARAMS,
+		prepareArguments: (args) => prepareJsonArguments(RELEASE_CLAIM_PARAMS, args),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			return runLedgerTool("ledger_release_claim", RELEASE_CLAIM_PARAMS, undefined, ctx, params, async (gate, ledger) =>
+				jsonReply({ item: await releaseClaim({ ledger, ledgerPath: gate.path, id: params.id, agentId: params.agent_id, claimToken: params.claim_token }) }));
 		},
 	});
 
@@ -226,50 +269,18 @@ export default function featureLedger(pi: ExtensionAPI): void {
 		label: "Ledger check",
 		description: "Validate a ledger file. Reports parse problems plus one line per duplicate id. Read-only: it never writes the ledger. Output is JSON { path, ok, problems, warnings }; ok is true when there are no problems, and isError is set only when problems exist. A warning does not make the check fail. The ledger path is resolved in order: an optional path argument, then PI_LEDGER_PATH, then plan/ledger.path in the session root, then plan/ledger.yaml. Any extension is accepted. It reports a workspace that does not exist or is not inside a git repository, and a goal that names a plan file that does not exist, as problems. A files.in entry that does not exist yet is a warning, not a problem: an author may name a file an earlier step will create. Plan references resolve against the session root.",
 		parameters: CHECK_PARAMS,
-		prepareArguments: (args) => normalizeJsonEncoded(CHECK_PARAMS, args) as never,
+		prepareArguments: (args) => prepareJsonArguments(CHECK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			try {
+			return runTool("ledger_check", async () => {
 				const gate = await validateLedger(ctx, params.path);
-				// The same core every other tool runs. Here its lines are reported as data, not thrown.
-				const problems = [...gate.problems];
-				// A warning is reported and does not fail the check. Only problems set ok and isError.
-				const warnings: string[] = [];
-				// These need the filesystem and git, so they run here and not in checkLedger. Plan
-				// references resolve against the session root, not the repository.
-				if (gate.parsed.ledger) {
-					for (const [i, item] of gate.parsed.ledger.features.entries()) {
-						const at = problemTarget(gate.parsed.indexes[i], item.id, "workspace");
-						const workspace = resolveWorkspace(ctx.cwd, item, gate.parsed.ledger.workspace);
-						try {
-							await access(workspace);
-						} catch {
-							problems.push(missingWorkspaceProblem(at, workspace));
-							continue;
-						}
-						if (!(await resolveRepoRoot(workspace, exec))) problems.push(outsideRepoProblem(at, workspace));
-						for (const entry of item.files.in) {
-							const target = isAbsolute(entry) ? entry : join(ctx.cwd, entry);
-							try {
-								await access(target);
-							} catch {
-								warnings.push(missingInputWarning(problemTarget(gate.parsed.indexes[i], item.id, "files.in"), target));
-							}
-						}
-						const ref = planReference(item.goal);
-						if (ref) {
-							try {
-								await access(join(ctx.cwd, ref));
-							} catch {
-								problems.push(missingPlanProblem(problemTarget(gate.parsed.indexes[i], item.id, "goal"), ref));
-							}
-						}
-					}
-				}
-				const result = { path: gate.path, ok: problems.length === 0, problems, warnings };
-				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: {}, isError: problems.length > 0 };
-			} catch (error) {
-				return { content: [{ type: "text", text: `ledger_check: ${message(error)}` }], details: {}, isError: true };
-			}
+				// The same core every other tool runs. Here its lines are reported as data, not thrown. Filesystem and
+				// git findings are added after it; a warning is reported and does not fail the check, so only
+				// problems set ok and isError.
+				const found = await checkFilesystem(gate.parsed, { cwd: ctx.cwd, exec });
+				const problems = [...gate.problems, ...found.problems];
+				const result = { path: gate.path, ok: problems.length === 0, problems, warnings: found.warnings };
+				return { ...jsonReply(result), isError: problems.length > 0 };
+			});
 		},
 	});
 
@@ -278,27 +289,17 @@ export default function featureLedger(pi: ExtensionAPI): void {
 		label: "Ledger work",
 		description: `Start or submit worker work. Start claims a todo or eligible in-progress item for agent_id and returns a fresh claim token, full item, effective config, pending findings and implementation/ledger diff views; the failed-review limit blocks start only. Submit requires the same agent_id and claim_token, runs validations and commits work, so a held claim still completes at the cap. empty_commit is only for an explained review fix. Claims fence stale sequential runs, not concurrent writers. The four patch previews share one 4 KiB budget per response; each oversized view writes its full patch to an artifact, and once the allowance is used up the result gives files and stat with a note pointing at the artifacts. ${PATH_DESCRIPTION}`,
 		parameters: WORK_PARAMS,
-		prepareArguments: (args) => normalizeJsonEncoded(WORK_PARAMS, args) as never,
+		prepareArguments: (args) => prepareJsonArguments(WORK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			try {
-				if (!WORK_ACTIONS.includes(params.action)) throw new Error(`action must be ${allowedValues(WORK_ACTIONS)}`);
-				const required = params.action === WORK_START ? ["id", "agent_id"] : ["id", "agent_id", "claim_token", "commit_message", "summary"];
-				requireArguments(params, required, params.action === WORK_START ? ["action", "id", "agent_id", "path"] : ["action", "id", "agent_id", "claim_token", "commit_message", "summary", "limitations", "empty_commit", "path"]);
-				const gate = await validateLedger(ctx, params.path);
-				const ledger = requireValid(gate);
+			return runLedgerTool("ledger_work", WORK_PARAMS, WORK_ACTIONS, ctx, params, async (gate, ledger) => {
 				const item = findItem(ledger, params.id, gate.path);
 				const opts = await itemContext(ctx, gate.path, ledger, item);
-				if (params.action === WORK_START) {
-					const result = await startWork({ ...opts, agentId: params.agent_id, artifactDir: process.env.TMPDIR || undefined });
-					return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: {} };
-				}
+				if (params.action === WORK_START) return jsonReply(await startWork({ ...opts, agentId: params.agent_id, artifactDir: process.env.TMPDIR || undefined }));
 				const result = await submitWork({ ...opts, agentId: params.agent_id, claimToken: params.claim_token, commitMessage: params.commit_message, summary: params.summary, limitations: params.limitations ?? [], emptyCommit: params.empty_commit, logDir: process.env.TMPDIR || undefined });
-				if (result.rejected) return { content: [{ type: "text", text: `ledger_work: rejected by ${result.script} (exit ${result.exit}); claim retained\nFull output: ${result.logPath}\nLast output:\n${result.lastOutput}` }], details: {}, isError: true };
+				if (result.rejected) return toolError("ledger_work", `rejected by ${result.script} (exit ${result.exit}); claim retained\nFull output: ${result.logPath}\nLast output:\n${result.lastOutput}`);
 				const warning = result.outOfRepo.length ? `\nwarning: changes outside ${opts.workspace} are not committed:\n${result.outOfRepo.map((file) => `- ${file}`).join("\n")}` : "";
 				return { content: [{ type: "text", text: `ledger_work: ${params.id} is ${item.status} (commit ${result.commit})\nfiles.out:\n${result.filesOut.map((file) => `- ${file}`).join("\n")}${warning}` }], details: {} };
-			} catch (error) {
-				return { content: [{ type: "text", text: `ledger_work: ${message(error)}` }], details: {}, isError: true };
-			}
+			});
 		},
 	});
 
@@ -307,23 +308,15 @@ export default function featureLedger(pi: ExtensionAPI): void {
 		label: "Ledger review",
 		description: `Start or submit a reviewer claim. Submit requires the same ID, path, agent ID and token plus a non-empty commit_message, which is used verbatim for the ledger commit. Submit closes finding IDs and adds findings; any open finding fails review. A tracked ledger is committed in its own repository in full, including pre-existing ledger edits, without other staged files. Untracked, ignored, or outside-repository ledgers are written without a commit. Claims fence stale sequential runs, not concurrent writers. ${PATH_DESCRIPTION}`,
 		parameters: REVIEW_PARAMS,
-		prepareArguments: (args) => normalizeJsonEncoded(REVIEW_PARAMS, args) as never,
+		prepareArguments: (args) => prepareJsonArguments(REVIEW_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			try {
-				if (!REVIEW_ACTIONS.includes(params.action)) throw new Error(`action must be ${allowedValues(REVIEW_ACTIONS)}`);
-				const required = params.action === REVIEW_START ? ["id", "agent_id"] : ["id", "agent_id", "claim_token", "commit_message"];
-				requireArguments(params, required, params.action === REVIEW_START ? ["action", "id", "agent_id", "path"] : ["action", "id", "agent_id", "claim_token", "commit_message", "close_findings", "new_findings", "path"]);
-				const gate = await validateLedger(ctx, params.path);
-				const ledger = requireValid(gate);
+			return runLedgerTool("ledger_review", REVIEW_PARAMS, REVIEW_ACTIONS, ctx, params, async (gate, ledger) => {
 				const item = findItem(ledger, params.id, gate.path);
 				const opts = await itemContext(ctx, gate.path, ledger, item);
-				const result = params.action === REVIEW_START
+				return jsonReply(params.action === REVIEW_START
 					? await startReview({ ...opts, agentId: params.agent_id, artifactDir: process.env.TMPDIR || undefined })
-					: await submitReview({ ...opts, agentId: params.agent_id, claimToken: params.claim_token, commitMessage: params.commit_message, closeFindings: params.close_findings === undefined ? [] : params.close_findings, newFindings: params.new_findings === undefined ? [] : params.new_findings });
-				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: {} };
-			} catch (error) {
-				return { content: [{ type: "text", text: `ledger_review: ${message(error)}` }], details: {}, isError: true };
-			}
+					: await submitReview({ ...opts, agentId: params.agent_id, claimToken: params.claim_token, commitMessage: params.commit_message, closeFindings: params.close_findings === undefined ? [] : params.close_findings, newFindings: params.new_findings === undefined ? [] : params.new_findings }));
+			});
 		},
 	});
 

@@ -7,7 +7,8 @@ Read before working a feature, whether directly or under a parent. The tool name
 All tools accept optional `path` with the resolution order in `SKILL.md`. Use a pinned path when one is assigned.
 
 - `ledger_get_feature`: `id`, optional `path`. Read the full item, assignment (including claim token), findings, commits, workspace and effective review configuration.
-- `ledger_orchestrate`: `action: list` returns items in file order with assignments, config and cap; `action: next` selects the first unassigned `review`, then eligible `in-progress`, then `todo` only when no work is in flight. Its result includes assigned and capped items, and the selected `next` item carries a copy of its `acceptance_criteria` (list items do not). The orchestrator routes a `todo` or eligible `in-progress` item by the rule in `references/agents/orchestrator-workflow.md`. `action: release` requires exact match on `id`, `agent_id` and `claim_token` and clears only that claim, never status.
+- `ledger_orchestrate`: `action: list` returns items in file order with assignments, config and cap; `action: next` selects the first unassigned `review`, then eligible `in-progress`, then `todo` only when no work is in flight. Its result includes assigned and capped items, and the selected `next` item carries a copy of its `acceptance_criteria` (list items do not). The orchestrator routes a `todo` or eligible `in-progress` item by the rule in `references/agents/orchestrator-workflow.md`.
+- `ledger_release_claim`: `id`, `agent_id`, `claim_token`, optional `path`. Requires exact match on all three and clears only that claim, never status. It writes the ledger, so only a parent that has established the run stopped calls it.
 - `ledger_check`: validate the model and filesystem-related constraints without writing; warnings are not problems.
 - `ledger_work`: `action: start`, `id`, `agent_id` claims an unassigned `todo` or eligible `in-progress` item, where eligibility means under the failed-review limit, and returns a fresh token. `action: submit` also requires the matching `claim_token`, `commit_message`, and `summary`; optional `limitations` and `empty_commit` are accepted.
 - `ledger_review`: `action: start`, `id`, `agent_id` claims unassigned `review`. `action: submit` also requires the matching `claim_token` and a non-empty `commit_message`, recorded unchanged; optional `close_findings` and `new_findings` are defined in `references/agents/reviewer-workflow.md`. Unknown or duplicate closure IDs and invalid findings are rejected.
@@ -32,6 +33,6 @@ Read live state via the tools, not by opening the entire ledger directly; the au
 
 ## Common issues
 
-- **Claim already assigned:** another run owns it. Do not take it over. A parent can recover only after establishing the run stopped, then releasing the matching identity and token.
+- **Claim already assigned:** another run owns it. Do not take it over. A parent can recover only after establishing the run stopped, then releasing the matching identity and token with `ledger_release_claim`.
 - **Review cap reached:** report open findings, failed count and effective limit; only an authorized user may change the configuration or otherwise resolve it. The cap blocks starting another attempt, not a submission for a claim already held.
 - **Missing tool or uncertain Git/write result:** stop and report the exact error and known state. Claims and history may require reconciliation, not a blind retry.

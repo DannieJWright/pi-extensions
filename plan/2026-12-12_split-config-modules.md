@@ -10,7 +10,7 @@ written, including the ones a tool call cannot reach. Nothing in `skills/agent-o
 1. Module boundaries mirror the eight concerns the tests already target, because each test file imports only the
    symbols belonging to its concern. That grouping is evidence the boundaries are real, so no regrouping is needed.
 2. `config.ts` is deleted. All callers switch to the new paths. No re-export barrel, because a barrel adds
-   indirection and leaves `load.test.mjs` scanning a file that no longer contains logic.
+   indirection and leaves `load.test.ts` scanning a file that no longer contains logic.
 3. Each type stays with the module that produces it. Only types used across modules move to a named owner:
    `LoadContext` goes to `load.ts` (the loader owns its shape), `ProblemReporter` and `ConfigProblem` go to
    `validate.ts` (the gate owns them). No shared `types.ts`.
@@ -26,15 +26,15 @@ All flat inside `extensions/agent-orchestration/`, matching how provider-rules s
 
 | New file | Contents moved out of `config.ts` | Existing test that covers it |
 |---|---|---|
-| `constants.ts` | `QUERY_SCORES`, `SCORE_GROUPS`, thinking vocabulary (`THINKING_VOCABULARY`) | `constants.test.mjs` |
-| `terms.ts` | `MIN_TERM_LENGTH`, `normalizeTerm`, `normalizeRole`, `comparable`, `nameMatches`, `largestAward`, `normalizedTerms` | `terms.test.mjs` |
-| `load.ts` | `LoadContext`, `LoadedFile`, `LoadResult`, root discovery, `ENV_PATH_NAME`, parse-and-read entry | `load.test.mjs` |
-| `merge.ts` | `ParsedDocument`, `MergedConfig`, `SourceRoot`, `mergeDocuments`, `fieldOrigin` | `merge.test.mjs` |
-| `validate.ts` | gate: `checkValues`, `checkCrossReferences`, `checkTags`, `requireMapping`, `ProblemReporter`, `ConfigProblem`, `effectiveScoring`, `gateFromLoad`, `checkConfig`, `checkConfigFile` | `validate.test.mjs` |
-| `score.ts` | signal and row-signal types, `fieldAward`, `termAward`, `complexityFieldAward`, `complexityTermAward`, `scoreProviderRows`, `scoreComplexityRows` | `score.test.mjs` |
-| `resolve.ts` | fill-layer types, `candidateIdentity`, `identityFromModelObject`, `entryIn`, `resolveKey`, `fillField`, `overrideLayer`, `lowerLayers`, `assembleRow`, `resolveProviderRow`, `resolveComplexityRow` | `resolve.test.mjs` |
-| `results.ts` | label rules (`checkQueryLabels`), `hasNoSignals`, `passingInReportedOrder`, `selectPassing`, note builders (`nothingPassedNote`, `tieNote`, `defaultChainNote`), `reportedRow`, `reportedComplexityRow`, `outsideGroupNote`, `providerGroup`, `ResponseRules`, `buildResponse`, `reportEffectiveConfig`, both response builders, result/echo/response types | `results.test.mjs` |
-| `check-report.ts` (new) | `buildCheckResponse` and its inventory helpers (`tagEntries`, sorted unique name lists). It stays out of `check.ts` so the CLI remains a thin edge. | `check.test.mjs` |
+| `constants.ts` | `QUERY_SCORES`, `SCORE_GROUPS`, thinking vocabulary (`THINKING_VOCABULARY`) | `constants.test.ts` |
+| `terms.ts` | `MIN_TERM_LENGTH`, `normalizeTerm`, `normalizeRole`, `comparable`, `nameMatches`, `largestAward`, `normalizedTerms` | `terms.test.ts` |
+| `load.ts` | `LoadContext`, `LoadedFile`, `LoadResult`, root discovery, `ENV_PATH_NAME`, parse-and-read entry | `load.test.ts` |
+| `merge.ts` | `ParsedDocument`, `MergedConfig`, `SourceRoot`, `mergeDocuments`, `fieldOrigin` | `merge.test.ts` |
+| `validate.ts` | gate: `checkValues`, `checkCrossReferences`, `checkTags`, `requireMapping`, `ProblemReporter`, `ConfigProblem`, `effectiveScoring`, `gateFromLoad`, `checkConfig`, `checkConfigFile` | `validate.test.ts` |
+| `score.ts` | signal and row-signal types, `fieldAward`, `termAward`, `complexityFieldAward`, `complexityTermAward`, `scoreProviderRows`, `scoreComplexityRows` | `score.test.ts` |
+| `resolve.ts` | fill-layer types, `candidateIdentity`, `identityFromModelObject`, `entryIn`, `resolveKey`, `fillField`, `overrideLayer`, `lowerLayers`, `assembleRow`, `resolveProviderRow`, `resolveComplexityRow` | `resolve.test.ts` |
+| `results.ts` | label rules (`checkQueryLabels`), `hasNoSignals`, `passingInReportedOrder`, `selectPassing`, note builders (`nothingPassedNote`, `tieNote`, `defaultChainNote`), `reportedRow`, `reportedComplexityRow`, `outsideGroupNote`, `providerGroup`, `ResponseRules`, `buildResponse`, `reportEffectiveConfig`, both response builders, result/echo/response types | `results.test.ts` |
+| `check-report.ts` (new) | `buildCheckResponse` and its inventory helpers (`tagEntries`, sorted unique name lists). It stays out of `check.ts` so the CLI remains a thin edge. | `check.test.ts` |
 
 `index.ts` and `check.ts` keep their current role as edges: argument handling, schemas, tool registration, output
 printing. They import from the new modules instead of `config.ts`. Argument-stage code (`requireStringLabels`,
@@ -65,7 +65,7 @@ schema"), keep the claim and name the owning module instead of the old filename.
 
 ## Breakages to fix
 
-1. `load.test.mjs:251-252` reads `./config.ts` as text to assert no direct `os.homedir()` or `process.env` use.
+1. `load.test.ts:251-252` reads `./config.ts` as text to assert no direct `os.homedir()` or `process.env` use.
    Rewrite it to scan every module in the extension directory except the two edges, asserting the same rule per
    file. Keep the test's intent: only `index.ts` and `check.ts` may supply cwd, home and env at the edge.
 2. `skills/agent-orchestration/skill.test.mjs` imports `QUERY_SCORES` and `THINKING_VOCABULARY` from

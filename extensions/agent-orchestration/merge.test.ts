@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fieldOrigin, mergeDocuments, type MergedConfig, type ParsedDocument, type SourceRoot } from "./config.ts";
+import { type ParsedDocument, type SourceRoot } from "./load.ts";
+import { fieldOrigin, mergeDocuments, type MergedConfig } from "./merge.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 const PI_ROOT = "<pi-home>/.pi/agent/agent-orchestration.yaml";

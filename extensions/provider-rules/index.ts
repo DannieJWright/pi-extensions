@@ -4,16 +4,10 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-	applySections,
-	emptyConfig,
-	formatReport,
-	parseConfig,
-	pickConfigPath,
-	resolveRecovery,
-	type ModelRef,
-	type ParseResult,
-} from "./config.ts";
+import { applySections, emptyConfig, resolveRecovery, type ModelRef, type ParseResult } from "./config.ts";
+import { parseProviderRules } from "./parse.ts";
+import { pickConfigPath } from "./paths.ts";
+import { formatReport } from "./report.ts";
 import {
 	initialState,
 	limitMessage,
@@ -22,6 +16,7 @@ import {
 	type RecoveryState,
 	type TurnFacts,
 } from "./recovery.ts";
+import { errorCode, errorMessage } from "../../lib/errors.ts";
 
 function modelRef(model: { provider: string; id: string } | undefined): ModelRef | undefined {
 	if (!model) return undefined;
@@ -34,34 +29,35 @@ export default function providerRules(pi: ExtensionAPI): void {
 	let legacy = false;
 	let state: RecoveryState = initialState();
 
+	// The one place a message leaves the extension: the UI when there is one, else stderr.
+	const emit = (ctx: ExtensionContext, text: string, level: "info" | "warning" | "error") => {
+		if (ctx.hasUI && ctx.ui) ctx.ui.notify(text, level);
+		else process.stderr.write(`${text}\n`);
+	};
+
 	const report = (ctx: ExtensionContext, level: "info" | "warning") => {
-		const text = formatReport({ configPath, result, model: modelRef(ctx.model), legacy });
-		if (ctx.hasUI && ctx.ui) ctx.ui.notify(text, level);
-		else process.stderr.write(`${text}\n`);
+		emit(ctx, formatReport({ configPath, result, model: modelRef(ctx.model), legacy }), level);
 	};
 
-	const notify = (ctx: ExtensionContext, message: string, level: "info" | "warning") => {
-		const text = `provider-rules: ${message}`;
-		if (ctx.hasUI && ctx.ui) ctx.ui.notify(text, level);
-		else process.stderr.write(`${text}\n`);
+	const notify = (ctx: ExtensionContext, message: string, level: "info" | "warning" | "error") => {
+		emit(ctx, `provider-rules: ${message}`, level);
 	};
 
+	// A config that cannot be read or parsed replaces the previous result with an empty config and one
+	// problem, so the report never shows the new path with the old rules.
 	async function load(ctx: ExtensionContext): Promise<void> {
-		let text: string;
 		try {
-			text = await readFile(configPath, "utf8");
+			result = parseProviderRules(await readFile(configPath, "utf8"), configPath);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			if (errorCode(error) === "ENOENT") {
 				result = { config: emptyConfig(), problems: [] };
 				return;
 			}
-			const message = error instanceof Error ? error.message : String(error);
-			if (ctx.hasUI && ctx.ui) ctx.ui.notify(`provider-rules: ${message}`, "error");
-			else process.stderr.write(`provider-rules: ${message}\n`);
+			const message = errorMessage(error);
+			result = { config: emptyConfig(), problems: [{ path: configPath, message }] };
+			notify(ctx, message, "error");
 			return;
 		}
-
-		result = parseConfig(text, configPath);
 		if (result.problems.length > 0) report(ctx, "warning");
 	}
 

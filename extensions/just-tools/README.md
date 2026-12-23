@@ -47,4 +47,4 @@ just just-tools
 just just-tools -- --test-name-pattern=grep
 ```
 
-The recipe runs the just-tools tests and the permission-mode merge tests. They use temporary justfiles, require `just` on `PATH`, and use the current installed Pi release to check schema validation and Google schema conversion. Manual verification in Pi is still needed for the installed permission policy and unsandboxed execution.
+The recipe runs the just-tools tests. The permission-mode merge and generate tests belong to `just perm`, which owns them. They use temporary justfiles, require `just` on `PATH`, and use the current installed Pi release to check schema validation and Google schema conversion. Manual verification in Pi is still needed for the installed permission policy and unsandboxed execution.

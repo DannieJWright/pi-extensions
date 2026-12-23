@@ -17,7 +17,8 @@ export interface PermissionSet {
 }
 
 export interface ModeDef {
-	sandbox: unknown;
+	/** Passed through to the package; the guard itself never reads it. */
+	sandbox?: unknown;
 	permission: PermissionSet;
 	/** Project tighten-only overlay, folded with the base policy. */
 	projectOverlay?: PermissionSet;

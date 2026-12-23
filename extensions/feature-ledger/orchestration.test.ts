@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "@earendil-works/pi-schema";
 import featureLedger from "./index.ts";
-import { allowedValues, ASSIGNMENT_ROLES, checkLedger, FINDING_SEVERITIES, FINDING_STATUSES, parseLedger, serializeLedger, STATUSES } from "./ledger.ts";
+import { allowedValues, ASSIGNMENT_ROLES, checkLedger, FINDING_SEVERITIES, FINDING_STATUSES, parseLedger, serializeLedger, STATUSES } from "./model.ts";
 import { createFakeApi, createFakeContext, invoke, setupRepo } from "./test-harness.ts";
 
 const fixture = `ledger:
@@ -80,7 +80,7 @@ test("orchestration fixture wins over an inherited ledger path", async () => {
     const sentinel = join(home, "personal-ledger.yaml");
     const contents = fixture.replace("{BRANCH}", "sentinel").replace("id: todo", "id: sentinel");
     await writeFile(sentinel, contents);
-    const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_GLOBAL: join(home, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1", PI_LEDGER_PATH: sentinel };
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_GLOBAL: join(home, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1", PI_LEDGER_PATH: sentinel };
     delete env.NODE_TEST_CONTEXT;
     const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", "--test-name-pattern=^ledger_orchestrate prioritizes review", fileURLToPath(import.meta.url)], {
       env, encoding: "utf8", timeout: 30_000,
@@ -107,7 +107,7 @@ test("ledger_get_feature exposes full item and release fences stale identity and
     assert.equal(full.config.max_failed_reviews, 2);
     assert.equal(full.config.enabled, false);
     assert.deepEqual(full.config.validation_scripts, []);
-    const release = (agent_id: string, claim_token: string) => call(api, dir, "ledger_orchestrate", { action: "release", id: "todo", agent_id, claim_token, path });
+    const release = (agent_id: string, claim_token: string) => call(api, dir, "ledger_release_claim", { id: "todo", agent_id, claim_token, path });
     // Assignment is read through the list action. next filters assigned items out of next and reports
     // them in assigned, so it cannot show which holder a refused claim still belongs to.
     const listed = async () => json(await call(api, dir, "ledger_orchestrate", { action: "list", path })).items.find((item: { id: string }) => item.id === "todo");
@@ -157,14 +157,14 @@ test("release refuses an invalid file through the shared gate and leaves the fil
     const invalid = await readFile(path, "utf8");
     const expected = checkLedger(invalid);
     assert.deepEqual(expected, ["features[0] (todo): max_failed_reviews must be a nonnegative integer"], invalid);
-    const refused = await call(api, dir, "ledger_orchestrate", { action: "release", id: "todo", agent_id: "external-agent", claim_token: claimToken, path });
+    const refused = await call(api, dir, "ledger_release_claim", { id: "todo", agent_id: "external-agent", claim_token: claimToken, path });
     assert.ok(refused.isError);
-    assert.equal(refused.content[0].text, `ledger_orchestrate: invalid ledger: ${expected.join("; ")}`);
+    assert.equal(refused.content[0].text, `ledger_release_claim: invalid ledger: ${expected.join("; ")}`);
     assert.equal(await readFile(path, "utf8"), invalid, "a refusal wrote the ledger");
     assert.equal(parseLedger(invalid).ledger!.features[0].assignment?.claim_token, claimToken, "a refusal cleared the claim");
     // The same identity against a valid file releases the claim and leaves status as the file recorded it.
     await set((ledger) => { delete ledger.features[0].max_failed_reviews; });
-    const released = json(await call(api, dir, "ledger_orchestrate", { action: "release", id: "todo", agent_id: "external-agent", claim_token: claimToken, path }));
+    const released = json(await call(api, dir, "ledger_release_claim", { id: "todo", agent_id: "external-agent", claim_token: claimToken, path }));
     assert.equal(released.item.status, "in-progress");
     assert.equal(released.item.assignment, undefined);
   } finally { await cleanup(); }
@@ -225,7 +225,7 @@ test("complete review loop crosses orchestration and role tools through selectiv
 
 // One minimal valid argument set per action, for the positive half of the same check.
 const VALID_ACTION_ARGS = {
-  ledger_orchestrate: [{ action: "list" }, { action: "next" }, { action: "release", id: "x", agent_id: "a", claim_token: "t" }],
+  ledger_orchestrate: [{ action: "list" }, { action: "next" }],
   ledger_work: [{ action: "start", id: "x", agent_id: "a" }, { action: "submit", id: "x", agent_id: "a", claim_token: "t", commit_message: "Work x", summary: "s" }],
   ledger_review: [{ action: "start", id: "x", agent_id: "a" }, { action: "submit", id: "x", agent_id: "a", claim_token: "t", commit_message: "Review x round 0" }],
 } as const;
@@ -239,7 +239,7 @@ test("action schemas and tool calls reject missing, wrong-action, and malformed 
       const schema = compile(api.tools[name].parameters);
       assert.equal(schema.check({}), false, name);
       assert.equal(schema.check({ action: "wrong" }), false, name);
-      assert.equal(schema.check({ action: name === "ledger_orchestrate" ? "release" : "submit", id: "x", agent_id: "agent" }), false, name);
+      assert.equal(schema.check({ action: name === "ledger_orchestrate" ? "release" : "submit", id: "x", agent_id: "agent", claim_token: "t" }), false, name);
     }
     // Each action a tool declares is accepted with its own arguments; nothing outside that list is.
     for (const [name, actions] of Object.entries(VALID_ACTION_ARGS)) {
@@ -252,9 +252,21 @@ test("action schemas and tool calls reject missing, wrong-action, and malformed 
     const findingArgs = (severity: string) => ({ action: "submit", id: "x", agent_id: "a", claim_token: "t", commit_message: "Review x round 0", new_findings: [{ details: "issue", rationale: "why", severity, required_checks: ["check"] }] });
     for (const severity of FINDING_SEVERITIES) assert.ok(reviewSchema.check(findingArgs(severity)), severity);
     assert.ok(!reviewSchema.check(findingArgs("critical")), "a severity outside the model list is rejected");
+    // A direct call that skips schema validation is still refused by the tool itself, and the ledger file is untouched.
+    const beforeRefusal = await readFile(path, "utf8");
+    const refusedRelease = await callUnvalidated(api, dir, "ledger_orchestrate", { action: "release", id: "x", agent_id: "a", claim_token: "t", path });
+    assert.ok(refusedRelease.isError);
+    assert.equal(refusedRelease.content[0].text, "ledger_orchestrate: action must be list, next");
+    assert.equal(await readFile(path, "utf8"), beforeRefusal);
     assert.equal(compile(api.tools.ledger_get_feature.parameters).check({}), false);
+    // The claim release is its own tool with no action field: a plain object schema (no anyOf) that requires all three identity arguments.
+    const releaseSchema = compile(api.tools.ledger_release_claim.parameters);
+    assert.equal((api.tools.ledger_release_claim.parameters as { anyOf?: unknown }).anyOf, undefined);
+    assert.ok(releaseSchema.check({ id: "x", agent_id: "a", claim_token: "t" }));
+    assert.ok(releaseSchema.check({ id: "x", agent_id: "a", claim_token: "t", path }));
+    for (const params of [{}, { id: "x" }, { id: "x", agent_id: "a" }, { id: "x", agent_id: "a", claim_token: "" }, { action: "release", id: "x", agent_id: "a", claim_token: "t" }]) assert.equal(releaseSchema.check(params), false, JSON.stringify(params));
     for (const [name, params] of [
-      ["ledger_get_feature", {}], ["ledger_orchestrate", { action: "release", id: "x" }],
+      ["ledger_get_feature", {}], ["ledger_orchestrate", { action: "release", id: "x", agent_id: "a", claim_token: "t" }], ["ledger_release_claim", { id: "x" }],
       ["ledger_work", { action: "start", id: "x", agent_id: "  " }],
       ["ledger_work", { action: "start", id: "x", agent_id: "a", claim_token: "not-allowed" }],
       ["ledger_review", { action: "submit", id: "x", agent_id: "a" }],

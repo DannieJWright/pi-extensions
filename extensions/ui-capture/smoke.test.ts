@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { CaptureService } from "./capture.ts";
 import { createDriver, gitRoot, resolvePlaywright } from "./driver.ts";
 import { withCanvasCodec, type Pixels } from "./diff.ts";
-import type { ServerRuntime } from "./server.ts";
+import type { ServerRuntime } from "./server/server.ts";
 
 // Opt in with UI_CAPTURE_SMOKE=1; Playwright and its Chromium must be installed in the selected project.
 // UI_CAPTURE_SMOKE_NO_SANDBOX=1 is only for environments that prohibit nested browser sandboxes.
@@ -34,7 +34,7 @@ test("real browser after capture diffs images independently of the application's
 	const url = `http://127.0.0.1:${address.port}`;
 	const text = `feature: smoke\nsubphase: 1\ndescription: CSP smoke\nserver:\n  url: ${url}\n  ready: {selector: '#ready', not_text: Loading, timeout: 5}\nconditions: {entry: /, viewport: 200x150}\nsteps:\n  - screenshot: {name: target, target: '#target', padding: 5}\ndiff:\n  screenshot: target\n  regions: {target: {target: '#target'}}\n`;
 	let mask: Pixels | undefined, pages = 0, pageUrl = "", consoleErrors: string[] = [];
-	const runtime = { locked: async (_key: string, fn: () => Promise<unknown>) => fn(), now: () => Date.now(), probe: async () => ({ healthy: true, listener: true }) } as ServerRuntime;
+	const runtime = { locked: async <T>(_key: string, fn: () => Promise<T>) => fn(), now: () => Date.now(), probe: async () => ({ healthy: true, listener: true }) } as Partial<ServerRuntime> as ServerRuntime;
 	try {
 		await writeFile(spec, text);
 		const service = new CaptureService({ runtime, allowedCommands: [], artifacts, createDriver: async options => {
@@ -43,7 +43,7 @@ test("real browser after capture diffs images independently of the application's
 			driver.close = async () => {
 				try {
 					if (options.phase === "after") {
-						pages = driver.context.pages().length; pageUrl = driver.page.url(); consoleErrors = [...driver.consoleErrors];
+						pages = (driver.context as unknown as { pages(): unknown[] }).pages().length; pageUrl = driver.page.url(); consoleErrors = [...driver.consoleErrors];
 						const png = await readFile(join(artifacts, "smoke", "1", "diff-target.png")).catch(() => undefined);
 						if (png) mask = await withCanvasCodec(driver.page, codec => codec.decode(png));
 					}

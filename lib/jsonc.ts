@@ -1,3 +1,4 @@
+import { errorMessage } from "./errors.ts";
 // JSONC reader: `//` and `/* */` comments, trailing commas. No dependencies.
 
 /** Remove comments and trailing commas. String literals are left untouched. */
@@ -84,7 +85,7 @@ export function parseJsonc(text: string, sourceName: string): unknown {
 	try {
 		return JSON.parse(stripJsonc(text));
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		throw new JsoncError(`${sourceName}: not valid JSONC (${message}). Positions refer to the text after comments are removed.`);
 	}
 }

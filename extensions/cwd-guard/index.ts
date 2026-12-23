@@ -16,6 +16,7 @@ import {
 	type ModeConfig,
 	type PackageFunctions,
 } from "./rules.ts";
+import { errorMessage } from "../../lib/errors.ts";
 
 export const PERMISSION_MODES_ROOT_ENV = "PI_CWD_GUARD_PERMISSION_MODES_ROOT";
 
@@ -36,15 +37,11 @@ export interface CwdGuardDeps {
 
 interface ToolCallEventLike {
 	toolName: string;
-	input: { command?: unknown };
+	input: object;
 }
 
 interface SectionsEventLike {
 	systemPromptOptions: { sections?: Record<string, string> };
-}
-
-function describe(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /** The tool_call gate for bash. Any failure passes the command through with one warning line. */
@@ -58,10 +55,11 @@ export function makeToolCallHandler(deps: CwdGuardDeps) {
 			const config = runtime.loadModeConfig(ctx.cwd, await deps.agentDir());
 			const mode = resolveMode(deps.env(), config);
 			if (!mode) return undefined;
-			const command = typeof event.input.command === "string" ? event.input.command : "";
+			const input: { command?: unknown } = event.input;
+			const command = typeof input.command === "string" ? input.command : "";
 			return boundaryBlock(await boundaryFindings(command, ctx.cwd, mode, runtime.functions), ctx.cwd);
 		} catch (error) {
-			deps.warn(`cwd-guard: passing the command through, the boundary check failed: ${describe(error)}`);
+			deps.warn(`cwd-guard: passing the command through, the boundary check failed: ${errorMessage(error)}`);
 			return undefined;
 		}
 	};
@@ -75,7 +73,7 @@ export function makeBeforeAgentStartHandler(deps: CwdGuardDeps) {
 			const sections = (event.systemPromptOptions.sections ??= {});
 			sections[PROMPT_SECTION] = promptSectionText(ctx.cwd);
 		} catch (error) {
-			deps.warn(`cwd-guard: skipping the prompt section: ${describe(error)}`);
+			deps.warn(`cwd-guard: skipping the prompt section: ${errorMessage(error)}`);
 		}
 	};
 }
@@ -84,6 +82,13 @@ export function makeBeforeAgentStartHandler(deps: CwdGuardDeps) {
 export function defaultPackageRoot(agentDir: string): string {
 	return path.join(agentDir, "npm", "node_modules", "pi-permission-modes");
 }
+
+/** The pieces of each pi-permission-modes module this adapter calls. The names are checked at load time before use. */
+type ParseModule = Pick<PackageFunctions, "getTreeSitterParser" | "expandShellCommands" | "unwrapCommand">;
+type ConfigModule = Pick<PackageRuntime, "loadModeConfig">;
+type HeuristicsModule = Pick<PackageFunctions, "normalizeBashToken" | "tokenTarget">;
+type PathsModule = Pick<PackageFunctions, "isOutside" | "sandboxAllowedRoots" | "insideRoots">;
+type ResolveModule = Pick<PackageFunctions, "resolveSurfaceDetailed" | "mostRestrictive">;
 
 const importFromUrl = (fileUrl: string): Promise<unknown> => import(fileUrl);
 
@@ -103,14 +108,14 @@ export function makeRuntimeLoader(
 			let root = explicit || "(unresolved)";
 			try {
 				if (!explicit) root = defaultPackageRoot(await agentDir());
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				const load = (file: string) => importer(pathToFileURL(path.join(root, "src", file)).href) as Promise<any>;
+				// The cast claims the declared module shape; the function-export check below rejects a module that lacks it.
+				const load = <Module>(file: string) => importer(pathToFileURL(path.join(root, "src", file)).href) as Promise<Module>;
 				const [parse, config, heuristics, paths, resolve] = await Promise.all([
-					load("bash-parse.ts"),
-					load("config-load.ts"),
-					load("heuristics.ts"),
-					load("paths.ts"),
-					load("resolve.ts"),
+					load<ParseModule>("bash-parse.ts"),
+					load<ConfigModule>("config-load.ts"),
+					load<HeuristicsModule>("heuristics.ts"),
+					load<PathsModule>("paths.ts"),
+					load<ResolveModule>("resolve.ts"),
 				]);
 				const missing = [
 					["bash-parse.ts", parse, ["getTreeSitterParser", "expandShellCommands", "unwrapCommand"]],
@@ -140,7 +145,7 @@ export function makeRuntimeLoader(
 					},
 				};
 			} catch (error) {
-				warn(`cwd-guard: cannot load pi-permission-modes from ${source} ${root}; the guard is off: ${describe(error)}`);
+				warn(`cwd-guard: cannot load pi-permission-modes from ${source} ${root}; the guard is off: ${errorMessage(error)}`);
 				return undefined;
 			}
 		})();

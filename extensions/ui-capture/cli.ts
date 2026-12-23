@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
 import { CaptureService } from "./capture.ts";
+import { errorMessage } from "../../lib/errors.ts";
+import { isMainModule } from "../../lib/main-module.ts";
 
 const usage = "Usage: node extensions/ui-capture/cli.ts server <start|stop|status|logs> <spec> [tail] | run <before|after> <spec> [build] [--package-directory <dir>] | check <spec> <answers.json> [--force]";
 export async function main(args: string[], cwd = process.cwd(), service = new CaptureService()): Promise<unknown> {
@@ -35,6 +36,6 @@ export async function main(args: string[], cwd = process.cwd(), service = new Ca
 	}
 	throw new Error(usage);
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-	main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result, null, 2)), error => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });
+if (isMainModule(import.meta.url)) {
+	main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result, null, 2)), error => { console.error(errorMessage(error)); process.exitCode = 1; });
 }

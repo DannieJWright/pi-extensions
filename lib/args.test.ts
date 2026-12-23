@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeJsonEncoded, preview, wrapperSchema } from "./args.ts";
+import { normalizeJsonEncoded, preview, prepareJsonArguments, wrapperSchema } from "./args.ts";
+import { toolSchema } from "./schema.ts";
 
 // Pure module: no files, HOME or ledger paths are touched; the guard's isolated environment is left in place.
 const findingSchema = { type: "object", properties: { details: { type: "string" }, required_checks: { type: "array", items: { type: "string" } } }, required: ["details"] };
@@ -101,4 +102,12 @@ test("preview shortens long text", () => {
 	assert.equal(preview("abc", 5), "abc");
 	assert.equal(preview("abcdefgh", 5), "abcde…");
 	assert.equal(preview(["a"]), '["a"]');
+});
+
+test("prepareJsonArguments decodes like normalizeJsonEncoded and returns the arguments typed as the schema's parameters", () => {
+	const typed = toolSchema<{ limitations: string[] }>(schema);
+	const out: { limitations: string[] } = prepareJsonArguments(typed, { limitations: '["x"]' });
+	assert.deepEqual(out, { limitations: ["x"] });
+	const args = { note: "plain" };
+	assert.equal(prepareJsonArguments(typed, args), args as never);
 });
