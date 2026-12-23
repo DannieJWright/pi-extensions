@@ -5,7 +5,17 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { effectiveScoring, mergeDocuments, scoreComplexityRows, scoreProviderRows, type ComplexityQuerySignals, type MergedConfig, type ParsedDocument, type ProviderQuerySignals, type ScoredComplexityRow, type ScoredModelRow, type SourceRoot } from "./config.ts";
+import { type ParsedDocument, type SourceRoot } from "./load.ts";
+import { mergeDocuments, type MergedConfig } from "./merge.ts";
+import { effectiveScoring } from "./validate.ts";
+import {
+	scoreComplexityRows,
+	scoreProviderRows,
+	type ComplexityQuerySignals,
+	type ProviderQuerySignals,
+	type ScoredComplexityRow,
+	type ScoredModelRow,
+} from "./score.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 

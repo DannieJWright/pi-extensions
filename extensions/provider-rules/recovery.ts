@@ -5,6 +5,9 @@ import type { ActiveRecovery, ThinkingLevelName } from "./config.ts";
 
 export type ActivityOutcome = "completed" | "aborted" | "error";
 
+/** A level Pi can report or restore. A turn can run with thinking `off`, which is never configured as a recovery level. */
+export type SessionLevel = ThinkingLevelName | "off";
+
 /** customType of the message this extension injects before the retry. */
 export const RECOVERY_CUSTOM_TYPE = "provider-rules.recovery";
 
@@ -18,14 +21,14 @@ export interface TurnFacts {
 	/** Number of tool results executed in this turn. */
 	toolResults: number;
 	/** Thinking level in effect for this turn. */
-	thinkingLevel: ThinkingLevelName | null;
+	thinkingLevel: SessionLevel | null;
 }
 
 export interface RecoveryState {
 	/** Consecutive recovery attempts in this session. */
 	attempts: number;
 	/** Level to restore after the recovery turn, or null when nothing was lowered. */
-	pendingRestore: ThinkingLevelName | null;
+	pendingRestore: SessionLevel | null;
 	/** Whether the attempt limit has already been reported. */
 	reportedLimit: boolean;
 }
@@ -41,7 +44,7 @@ export function isTruncatedThinking(facts: TurnFacts): boolean {
 
 export interface Decision {
 	/** Level to restore before anything else, or null. */
-	restore: ThinkingLevelName | null;
+	restore: SessionLevel | null;
 	/** What to do for this turn. */
 	action: "none" | "recover" | "limit";
 	/** Whether the attempt counter was reset by this turn. */

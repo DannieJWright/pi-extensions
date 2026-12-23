@@ -1,3 +1,4 @@
+import { errorMessage } from "./errors.ts";
 // Minimal YAML subset shared by the feature-ledger extension and the capture skill.
 // Supports: nested mappings, folded block scalars (>), lists of scalars and objects,
 // flow arrays ([a, b]), flow maps ({a: b}), comments, plain and quoted scalars.
@@ -10,6 +11,7 @@ type Value = unknown;
 
 // Limitation: a mapping key is always a string. The parser stores keys as JavaScript object keys and does not record
 // whether a key was quoted, so `5:` and `"5":` produce the same key and cannot be told apart by a caller.
+// The top level must be a mapping: a document that starts with a list item throws `top level must be a mapping, found a list on line N`.
 export function parseYaml(text: string): Record<string, Value> {
 	const rawLines = text.split("\n");
 	const entries: Entry[] = [];
@@ -20,9 +22,10 @@ export function parseYaml(text: string): Record<string, Value> {
 		entries.push({ indent: line.length - trimmed.length, text: trimmed, lineNo: i });
 	}
 	if (entries.length === 0) return {};
-	const [value, next] = parseNode(entries, rawLines, 0, entries[0].indent);
+	if (entries[0].text.startsWith("- ")) throw new Error(`top level must be a mapping, found a list on line ${entries[0].lineNo + 1}`);
+	const [map, next] = parseMap(entries, rawLines, 0, entries[0].indent);
 	if (next < entries.length) throw new Error(`bad line ${entries[next].lineNo + 1}: ${entries[next].text}`);
-	return value as Record<string, Value>;
+	return map;
 }
 
 function parseNode(entries: Entry[], rawLines: string[], i: number, indent: number): [Value, number] {
@@ -131,7 +134,7 @@ function valueOnLine(text: string, lineNo: number): Value {
 		return scalar(text, lineNo);
 	} catch (error) {
 		if (error instanceof LocatedError) throw error;
-		const detail = error instanceof Error ? error.message : String(error);
+		const detail = errorMessage(error);
 		throw new Error(`bad line ${lineNo + 1}: ${detail}`);
 	}
 }

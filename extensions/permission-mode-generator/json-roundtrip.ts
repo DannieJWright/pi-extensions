@@ -11,7 +11,7 @@ function decimalParts(text: string): string {
 	return `${match[1]}${digits}e${exponent}`;
 }
 
-/** Parse JSON, or JSONC after stripping, rejecting numbers that cannot round-trip. */
+/** Parse JSON text with `JSON.parse`, rejecting numbers that cannot round-trip. It does not strip comments: callers strip JSONC first with `lib/jsonc`. `offsetSpace` only labels error offsets as relative to that stripped text. */
 export function parseRoundtripJson(text: string, file: string, offsetSpace: "JSON" | "stripped JSONC" = "JSON"): unknown {
 	// Retain the recursive parse so excessive nesting fails during preflight.
 	const parsed: unknown = JSON.parse(text, (_key, value) => value);

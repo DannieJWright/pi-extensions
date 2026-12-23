@@ -2,122 +2,119 @@
 
 All notable changes to this project are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No release tags exist yet, so entries
-accumulate under Unreleased. Each entry names an observable behaviour, because problem wording is part
-of that behaviour: consumers match these lines against their own parsing, so they stay stable.
+accumulate under Unreleased. This file records public-facing changes only: agent tool definitions and
+their observable behaviour, agent tool output locations, consumer config file changes and renames, and
+new error surfaces or changed error codes. Internal imports, function renames, module moves and
+internal refactors, this repository's own just recipes, and error message text are not recorded.
 
 ## [Unreleased]
+
+### Upgrading
+
+These changes can break an existing setup. Each item says what changed and what to do. The matching
+entries below are marked **Breaking**.
+
+1. **`ledger_orchestrate` no longer releases claims.** Before: `ledger_orchestrate` with
+   `action: release`. Now: `ledger_orchestrate` is read-only and refuses the release action. Do this:
+   call `ledger_release_claim` with `id`, `agent_id`, `claim_token` and an optional `path`. Update any
+   prompt, skill copy or script that releases through `ledger_orchestrate`.
+2. **`git_r_*` refuses a `dir` outside the session working directory.** Before: `dir` accepted any
+   readable directory. Now: `dir` must resolve to the session working directory or a directory below
+   it. Do this: run the Git inspection from a session whose working directory contains the
+   repository, or open a session in that repository.
+3. **Your own permissions file needs new tool names.** Before: the example named `ledger_list` and `ledger_next`.
+   Now: it names `ledger_check`, `ledger_get_feature`, `ledger_orchestrate`, `ledger_work`, `ledger_review` and
+   `ledger_release_claim`, and classifies `capture_*` and `orchestrate_*`. The example is not copied into your
+   file for you. Do this: compare your permissions source with `configs/permissions.example.src.jsonc` and
+   add the missing tools, then regenerate. A tool with no entry falls to your `"*"` rule, which is `ask` in
+   the example.
+4. **A ledger file whose top level is a list is now refused.** Do this: fix the ledger so its top
+   level is a mapping.
+5. **New peer dependencies.** `@earendil-works/pi-coding-agent`, `typebox` and `@earendil-works/pi-ai` are
+   declared as peerDependencies. Do this: make sure the host provides them.
+6. **Scheduled for removal at the next minor release.** The legacy config name
+   `provider-prompt-rules.jsonc`. Do this: rename it to `provider-rules.jsonc`.
 
 ### Added
 
 - The `effective-communications` skill. It sets plain-language writing rules for text a person reads,
   and a format for questions and decisions: numbered questions, lettered options, and a marked
   recommendation.
-
-- The `justfile-recipes` skill. It states the recipe style used in this repository: one recipe
-  per group of related operations with a validated action argument, long-option flags with
-  defaults, pass-through arguments after `--`, groups with one-line doc comments, and a default
-  recipe that lists all recipes. A full worked recipe sits in
-  `skills/justfile-recipes/resources/example-justfile.md`.
-- The `agent-orchestration` extension. Three read-only tools resolve which provider, model id, thinking
-  level and parallel ceiling a subagent should use from a user-authored YAML config:
-  `orchestrate_providers`, `orchestrate_complexities` and `orchestrate_check`. They score query terms,
-  report ties and the nothing-passed case, and never dispatch. The config is read from three roots
-  (workspace, Pi root, agent root) and merged field by field. A named provider limits which rows can answer
-  an `orchestrate_providers` query; rows outside the matched group are left out and the result carries the
-  note `<label>: rows outside the matched provider group were left out`. The threshold is absolute: when nothing in the matched group passes, the query returns no row and the nothing-passed note, and the group's defaults do not answer. Every position of the config is
-  checked against its expected type, and a refusal names the file and the dotted field path, for example
-  `<file>: providers.acme.models.m must be a mapping of tags, thinking and parallel`. A root file that exists but
-  cannot be read adds a warning naming it, so a partial merge is not silent. Human and CI reference:
-  `extensions/agent-orchestration/README.md`.
-- The `agent-orchestration` skill, which tells an agent in another project when to call these tools, how to
-  build queries and how to report results. Its resources hold the single source for scoring, config shape
-  and workflow order.
-- The `resources/authoring-guide.md` resource for the `agent-orchestration` skill. It gives the ordered stages
-  for writing or editing a consumer config file with the user: choosing a root and checking for an existing
-  config, narrowing providers and models from what the harness reports (models offered one provider at a time,
-  capped at 20 per offer), top-level defaults, complexities and roles, a short explanation of resolution and
-  default fallbacks including the blank-query case, and optional scoring overrides shown as a commented format
-  example without restating values owned by `query-rules.md`. The skill description now also triggers when the
-  user asks to write or edit the config, and the Resources table routes the guide.
-- The recipe `just agent-orchestration` with actions `check` and `test`, and two groups in `just test`,
-  `agent-orchestration check` and `agent-orchestration test`, so the suite summary now has two more lines.
+- The `justfile-recipes` skill. It guides an agent in another project to write a justfile's recipes in
+  one consistent shape: one recipe per group of related operations with a validated action argument,
+  long-option flags with defaults, pass-through arguments after `--`, groups with one-line doc
+  comments, and a default recipe that lists all recipes.
+- The `agent-orchestration` extension. Three read-only tools resolve which provider, model id,
+  thinking level and parallel ceiling a subagent should use from a user-authored YAML config:
+  `orchestrate_providers`, `orchestrate_complexities` and `orchestrate_check`. They never dispatch.
+  Human and CI reference: `extensions/agent-orchestration/README.md`.
+- The `agent-orchestration` skill. It tells an agent in another project when to call these tools, how
+  to build queries and how to report results. Its resources include an authoring guide that walks the
+  user through writing or editing a consumer config file in ordered stages.
 
 ### Changed
 
-- **A no-signal `agent-orchestration` query reports the effective threshold as its score.** A query with
-  no tags and no name answers through the default chain; the agent is explicitly requesting the default,
-  so its row `score` and the query's `best_score` equal the effective `threshold` (0.3 built in, or the
-  configured value) instead of 0, and never read as below it. The note now reads
-  `q1: the query has no signal, so the default chain supplies this result at the threshold score 0.3 through defaults`
-  (before: `... at score 0 regardless of the threshold ...`). Scored rows are unchanged: the threshold stays absolute.
-
-- **The shared YAML parser keeps the line number for a quoted value that reads like a line reference.**
-  A parse error is reported as `bad line N: <detail>`; only a duplicate key inside a flow map, which
-  already names its line, is passed through as it was. Before, any inner message containing `line <digits>`
-  skipped the prefix, so `second: {"see line 3"}` was reported as `bad flow map entry: "see line 3"` with no
-  line. It now reads `bad line 2: bad flow map entry: "see line 3"`. This applies to `feature-ledger`,
-  `agent-orchestration` and `ui-capture`.
-
-Behaviour changes to the feature-ledger validation gate. One shared gate serves every action and runs
-before any work, reads included, so a file with problems is refused by every tool and by the CLI. A
-consuming project's existing ledger can newly fail here: a file accepted before these rules landed now
-reports problems for the same content.
-
-- **Emptiness is decided once, in the model module.** A value required non-empty (`id`, `short_goal`,
-  `required_checks` entries, assignment fields, plain-value fields such as `workspace` and `branch`) is
-  refused when it is blank in whole or part, so a whitespace-only value no longer passes. A blank entry
-  inside a list is reported naming field and index — `features[0] (alpha): tests[1] must be a non-empty
-  string`, and the same form for `acceptance_criteria`, `constraints`, `files.in` and `files.out`,
-  `limitations`, `validation_scripts` and `commits.submissions`. Before, only an empty string was caught
-  and `"   "` read as a usable value. Presence itself stays optional for what an author may leave empty on
-  a new item (`goal`, `summary`, `limitations`): an absent value or an empty list is still accepted, so a
-  new ledger is not affected. Tool arguments follow the same rule through their own wording —
-  `ledger_get_feature: id: must be a non-empty string`, `ledger_work: limitations[0]: must be a
-  non-empty string`; Pi's argument validator counts characters only, so a schema `minLength` accepts `" "`
-  and remains a coarse guard rather than the authority. Effect on an existing ledger: a stray blank list
-  entry or a whitespace-only `id` now fails every call instead of being read normally.
-
-- **Unknown item-level and ledger-level keys are refused as problems**, checked against the key lists the
-  serializer writes (`ITEM_KEYS`, `LEDGER_KEYS`). One line per key, in written order:
-  `features[n] (id): unknown field X` and `ledger: unknown field X`. Keys inside sub-shapes such as
-  `files`, `commits`, `findings` and `assignment` keep their own field rules and are not reported by this
-  check. Nothing stores a key outside those lists, so writing the file back drops its value; that is why
-  the gate refuses it instead of accepting it quietly. Effect on an existing ledger: a misspelled field
-  such as `reveiw:` or `sumary:`, which previously produced no problem line at all and lost its content on
-  the next write, now reports one before any tool works with the file.
-
-- **A present commit value must be a string**, checked by type at the gate and reported as it was written:
-  `features[n] (id): commits.start must be a string, got 6576964`, `... commits.end must be a string, got
-  ["abc"]`, `... commits.start must be a string, got true`. Absent and null remain allowed, because a new
-  item leaves `commits` empty, and no format pattern is applied, so nothing here depends on git. String
-  values round-trip unchanged. Before, `String()` turned a YAML integer, boolean, or flow sequence into text
-  that passed the gate and failed later inside a git call. Effect on an existing ledger: a hand-written
-  numeric, boolean, or list-shaped commit value now fails every call naming the field, instead of reaching
-  git as coerced text.
-
-- **A recipe with exactly one action now takes no `action` argument**, so its call form changes:
-  `just just-tools test` becomes `just just-tools`, and the same for `git-tools`, `ui-capture`, and
-  `skills`. A recipe serving several actions keeps its validated action argument and its existing call
-  form. Pass-through arguments after `--` reach the guarded command as before.
-
-Behaviour changes to the shared YAML parser in `lib/yaml.ts`, used by `feature-ledger` and `ui-capture`.
-Valid inputs parse as before; some input that was read quietly now fails.
-
-- **A duplicate key inside a flow collection is refused.** `{a: 1, a: 2}` used to parse with the last value
-  winning; it now fails with `duplicate key a on line N`, the same wording a block mapping already used.
-  A ledger or capture spec that contains such a collection newly fails.
-- **A scalar or flow error carries a `bad line N:` prefix.** The line number is the one-based source line, for
-  example `bad line 3: <detail>`. An error that already names its line is left as it was. A consumer that
-  matched the old unprefixed wording must match the prefixed form.
-- **The `creating-skills` skill states the quoting rule for long values.** `resources/authoring-guide.md` now
-  tells an author to write a value containing `": "` as a quoted string, because an unquoted one reads as a
-  nested mapping and the whole frontmatter is refused, and the pre-deploy checklist in
-  `resources/testing-validation.md` checks that no value is left bare.
+- **The permission examples classify the `capture_*` and `orchestrate_*` tools.** The common fragment
+  allows the three `orchestrate_*` tools in every mode, because they only read a config. The `capture_*`
+  tools launch a browser and write capture evidence, so Plan (and Plan (local)) denies them, Build (and
+  its local and yolo variants) allows them, and Default still asks through the `"*": "ask"` entry.
+- **Breaking:** **The `git_r_*` tools refuse a `dir` outside the session working directory.** `dir` used
+  to accept any readable directory, which let a mode whose `external_directory` is `deny` still inspect
+  other repositories. `dir` now has to resolve, as a real path, to the session working directory or a
+  directory below it. A symlink or `..` segment that leaves it is refused too.
+- **Breaking:** **Releasing a claim is its own tool, so `ledger_orchestrate` is read-only.**
+  `ledger_orchestrate` previously wrote the ledger through `action: release`. Its actions are now
+  `list | next`. The new `ledger_release_claim` tool takes `id`, `agent_id`, `claim_token` and optional
+  `path`, runs the same shared validation gate as the other ledger tools, and clears only the matching
+  claim. The permission examples treat it as a writer: Plan denies it, Build allows it, and the worker
+  fragment lists it in `tools+` and `mutationTools+`; `ledger_orchestrate` stays allowed in every mode.
+- **Breaking:** **The permission examples name the feature-ledger tools as the extension registers them
+  today.** The common fragment now allows `ledger_check`, `ledger_get_feature` and `ledger_orchestrate`;
+  Plan denies `ledger_work` and `ledger_review` while keeping the read-only tools allowed, and Build
+  allows both. The subagents fragments list those five names plus `ledger_release_claim`, so `tools+`
+  and `mutationTools+` no longer carry `ledger_list` or `ledger_next`.
+- **A no-signal `agent-orchestration` query reports the effective threshold as its score.** A query
+  with no tags and no name answers through the default chain, and its reported score now equals the
+  effective threshold instead of 0, so the result never reads as below the threshold. Scored rows are
+  unchanged: the threshold stays absolute.
+- Behaviour changes to the feature-ledger validation gate. One shared gate serves every action and
+  runs before any work, reads included, so a file with problems is refused by every tool and by the
+  command line check. A consuming project's existing ledger can newly fail here.
+  - A required non-empty value is refused when it is blank in whole or in part, so a whitespace-only
+    value no longer passes as a usable one.
+  - Unknown item-level and ledger-level keys are refused as problems, instead of being silently
+    dropped the next time the file is written.
+  - A present `commits` value must be a string; a numeric, boolean, or list-shaped commit value is
+    refused instead of being coerced to text and failing later inside a git call.
+- **A duplicate key inside a flow collection is refused.** A ledger or capture spec that contains such
+  a collection newly fails.
 
 ### Fixed
 
-- **The `agent-orchestration` skill's frontmatter parses.** Its `description` was one long unquoted value
-  containing `": "`, which reads as a nested mapping and is refused with `Nested mappings are not allowed in
-  compact mappings at line 2, column 14`, so the skill did not load. The description text itself is unchanged;
-  it is now written as a double-quoted string. `skills/agent-orchestration/skill.test.mjs` checks that raw line
-  shape, so adding a colon inside the description cannot make the file unreadable again.
+- **ui-capture rejects a non-mapping `server.ready` when the spec is parsed.** A spec whose
+  `server.ready` is not a mapping now fails when the spec is parsed. The server manager and the driver
+  read readiness through one shared reader, so neither treats it as empty.
+- **ui-capture no longer hides unexpected errors while it checks for a current pair.** Only a pair that
+  is genuinely not current makes a capture run skip the diff. Any other error while checking for a
+  current pair now fails the run instead of silently skipping it.
+- **provider-rules drops the old rules when a re-read fails.** When the config read fails for any
+  reason other than a missing file, or the file is not valid JSONC, the previous rules no longer stay
+  active under the new path. The extension now uses an empty config and reports the error as an
+  `error` notification and under `problems:` in the `/provider-rules` report. A missing file is still
+  silent. Without a UI, the same message goes to stderr.
+- **The legacy config name has a removal condition.** `provider-prompt-rules.jsonc` is still read when
+  `provider-rules.jsonc` does not exist. The fallback is removed at the next minor release; the removal
+  will be recorded here.
+- **Breaking:** **The shared YAML parser rejects a document whose top level is a list.** A ledger file
+  whose top level is a list is now refused by the feature-ledger tools, and an `agent-orchestration`
+  config or a `ui-capture` capture spec whose top level is a list is refused too.
+- **The command line checks run only when started directly.** Exit codes: 0 success, 1 the checked
+  input has problems, 2 a usage error or unexpected failure.
+- **`ledger_check` no longer reports a path it could not examine as missing.** A permission or I/O
+  failure while checking a workspace, a `files.in` entry, or a plan file was previously reported as if
+  the path did not exist. Only a genuinely missing path is reported as missing now; any other failure
+  is reported as an error on its own. After an unreadable workspace, the Git repository check for that
+  item is skipped.
+- **The `agent-orchestration` skill's frontmatter parses, so the skill now loads.**
+- **A `commits` value that is not a mapping no longer reads as its characters.** It is now read as an
+  empty mapping, like any other value that is not a mapping. Nothing that parses correctly changes.

@@ -10,8 +10,35 @@ import { fileURLToPath } from "node:url";
 import { collectRecipes, toolName } from "./recipes.ts";
 import { argvFor, schemaFor } from "./arguments.ts";
 import extension from "./index.ts";
+import { runJust } from "./runner.ts";
 
 const exec = promisify(execFile);
+
+// Resolves when the fixture has written the readiness file, so a test waits on the fixture's own signal and not on a guessed delay.
+// The deadline only bounds a fixture that never signals; it is not a wait the test relies on.
+async function waitForFile(path: string, timeoutMs = 10_000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		try { await stat(path); return; }
+		catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || Date.now() >= deadline) throw error;
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+	}
+}
+
+function processIsGone(pid: number): boolean {
+	try { process.kill(pid, 0); return false; }
+	catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+async function waitUntilProcessIsGone(pid: number, timeoutMs = 10_000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!processIsGone(pid)) {
+		if (Date.now() >= deadline) throw new Error(`process ${pid} is still running after ${timeoutMs} ms`);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
 
 test("real just supports expression defaults, option terminators, and repeatable options", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "just-tools-argv-"));
@@ -49,7 +76,8 @@ test("project just-tools recipe has no action argument because it has one action
 	assert.equal(recipe.parameters[0].name, "args");
 	assert.equal(recipe.parameters[0].kind, "star");
 	const dryRun = await exec("just", ["--justfile", file, "-n", "just-tools"]);
-	assert.match(dryRun.stdout + dryRun.stderr, /just-tools\/execution\.test\.ts/);
+	// The recipe takes every test file in its own directory, so the dry run shows the glob rather than file names.
+	assert.match(dryRun.stdout + dryRun.stderr, /extensions\/just-tools\/"\*\.test\.ts/);
 });
 
 async function fixture(justfile: string, fn: (tool: any, dir: string) => Promise<void>): Promise<void> {
@@ -335,8 +363,9 @@ test("a pathological regular expression does not hang or stop the recipe", { tim
 		assert.match(await readFile(result.details.fullOutputPath, "utf8"), /a{35}X/);
 
 		const controller = new AbortController();
+		await rm(join(dir, "finished"));
 		const execution = tool.execute("id", { just_options: { grep: "^(a+)+$" } }, controller.signal);
-		await new Promise((resolve) => setTimeout(resolve, 500));
+		await waitForFile(join(dir, "finished"));
 		controller.abort();
 		const cancelled = await execution;
 		assert.equal(cancelled.details.cancelled, true);
@@ -395,41 +424,32 @@ test("cancellation during log finalization is reported", { timeout: 20_000 }, as
 	} finally { watcher.close(); controller.abort(); }
 }));
 
-test("closing idle inherited pipes does not kill a background child", { timeout: 10_000 }, async () => fixture(`output:
-    @node -e "require('child_process').spawn('sh', ['-c', 'sleep 3; touch survived'], {stdio: 'inherit'}).unref()"
+test("closing idle inherited pipes does not kill a background child", { timeout: 20_000 }, async () => fixture(`output:
+    @node -e "require('child_process').spawn(process.execPath, ['background.cjs'], {stdio: 'inherit'}).unref()"
 `, async (tool, dir) => {
+	// The child writes `survived` only after the test releases it, which happens after the tool has returned.
+	await writeFile(join(dir, "background.cjs"), `const fs = require('fs'); const timer = setInterval(() => { if (fs.existsSync('release')) { fs.writeFileSync('survived', ''); clearInterval(timer); } }, 20); setTimeout(() => process.exit(1), 15000);`);
 	const result = await tool.execute("id", {});
 	assert.equal(result.details.incomplete, true);
-	const deadline = Date.now() + 6_000;
-	for (;;) {
-		try { await stat(join(dir, "survived")); break; }
-		catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || Date.now() >= deadline) throw error;
-			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
-	}
+	await writeFile(join(dir, "release"), "");
+	await waitForFile(join(dir, "survived"));
 }));
 
-test("cancellation escalates after the parent exits and pipes close", { timeout: 10_000 }, async () => fixture(`output:
+test("cancellation escalates after the parent exits and pipes close", { timeout: 20_000 }, async () => fixture(`output:
     @node parent.cjs
 `, async (tool, dir) => {
 	await writeFile(join(dir, "parent.cjs"), `require('child_process').spawn(process.execPath, ['child.cjs'], {stdio: 'ignore'}).unref(); setInterval(() => {}, 1000);`);
-	await writeFile(join(dir, "child.cjs"), `process.on('SIGTERM', () => {}); require('fs').writeFileSync('child-ready', ''); setTimeout(() => require('fs').writeFileSync('child-survived', ''), 2500);`);
+	// The child ignores SIGTERM and publishes its pid atomically. It writes `child-survived` only if nothing kills it within 2.5 seconds.
+	await writeFile(join(dir, "child.cjs"), `process.on('SIGTERM', () => {}); const fs = require('fs'); fs.writeFileSync('child-pid.tmp', String(process.pid)); fs.renameSync('child-pid.tmp', 'child-pid'); setTimeout(() => fs.writeFileSync('child-survived', ''), 2500);`);
 	const controller = new AbortController();
 	const execution = tool.execute("id", {}, controller.signal);
 	try {
-		const deadline = Date.now() + 5_000;
-		for (;;) {
-			try { await stat(join(dir, "child-ready")); break; }
-			catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT" || Date.now() >= deadline) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 20));
-			}
-		}
+		await waitForFile(join(dir, "child-pid"), 5_000);
+		const childPid = Number(await readFile(join(dir, "child-pid"), "utf8"));
 		controller.abort();
 		const result = await execution;
 		assert.equal(result.details.cancelled, true);
-		await new Promise((resolve) => setTimeout(resolve, 3_000));
+		await waitUntilProcessIsGone(childPid);
 		await assert.rejects(stat(join(dir, "child-survived")), { code: "ENOENT" });
 	} finally { controller.abort(); await execution; }
 }));
@@ -440,14 +460,7 @@ test("cancellation reports a partial saved log", async () => fixture(`output:
 	const controller = new AbortController();
 	const execution = tool.execute("id", {}, controller.signal);
 	try {
-		const deadline = Date.now() + 10_000;
-		for (;;) {
-			try { await stat(join(dir, "ready")); break; }
-			catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT" || Date.now() >= deadline) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 20));
-			}
-		}
+		await waitForFile(join(dir, "ready"));
 		controller.abort();
 		const result = await execution;
 		assert.equal(result.isError, true);
@@ -460,5 +473,217 @@ test("cancellation reports a partial saved log", async () => fixture(`output:
 		const saved = await readFile(result.details.fullOutputPath, "utf8");
 		assert.equal(result.details.fullOutputLines, (saved.match(/\n/g) ?? []).length);
 		assert.match(saved, /started/);
+	} finally { controller.abort(); await execution; }
+}));
+
+// The tests below pin the runner result shape that index.ts renders: which fields
+// are always present and which appear only in some situations.
+async function runnerFixture(justfile: string, fn: (run: (options?: { grep?: RegExp; tail?: number; signal?: AbortSignal }) => Promise<Awaited<ReturnType<typeof runJust>>>, dir: string) => Promise<void>): Promise<void> {
+	const dir = await mkdtemp(join(tmpdir(), "just-tools-runner-"));
+	try {
+		await writeFile(join(dir, "justfile"), justfile);
+		await fn((options = {}) => runJust(["--justfile", join(dir, "justfile"), "output"], { cwd: dir, outputDir: join(dir, "logs"), ...options }), dir);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+const ALWAYS_PRESENT = ["cancelled", "code", "filterIncomplete", "fullOutputPath", "incomplete", "killed", "stderr", "stdout", "truncated"];
+const CONDITIONAL = ["capturePaths", "fullOutputLines", "logError", "matched", "outputUnavailable"];
+
+function assertAlwaysPresent(result: Record<string, unknown>): void {
+	assert.deepEqual(ALWAYS_PRESENT.filter((key) => !Object.hasOwn(result, key)), [], "always-present fields");
+	for (const key of ["cancelled", "filterIncomplete", "incomplete", "killed", "truncated"]) assert.equal(typeof result[key], "boolean", key);
+	assert.equal(typeof result.code, "number");
+	assert.equal(typeof result.stdout, "string");
+	assert.equal(typeof result.stderr, "string");
+	assert.equal(typeof result.fullOutputPath, "string");
+}
+
+function presentConditional(result: Record<string, unknown>): string[] {
+	return CONDITIONAL.filter((key) => Object.hasOwn(result, key));
+}
+
+test("runner result of a plain run has only fullOutputLines among the conditional fields", async () => runnerFixture(`output:
+    @echo out; echo err >&2
+`, async (run) => {
+	const result = await run();
+	assertAlwaysPresent(result);
+	assert.deepEqual(Object.keys(result).sort(), [...ALWAYS_PRESENT, "fullOutputLines"].sort());
+	assert.deepEqual(presentConditional(result), ["fullOutputLines"]);
+	assert.equal(result.code, 0);
+	assert.equal(result.stdout, "out\n");
+	assert.equal(result.stderr, "err\n");
+	assert.equal(result.killed, false);
+	assert.equal(result.cancelled, false);
+	assert.equal(result.truncated, false);
+	assert.equal(result.incomplete, false);
+	assert.equal(result.filterIncomplete, false);
+	assert.equal(result.fullOutputLines, 6);
+}));
+
+test("runner result carries matched exactly when a grep pattern is given", async () => runnerFixture(`output:
+    @printf 'skip\\nmatch\\n'
+`, async (run) => {
+	const hit = await run({ grep: /^match$/ });
+	assertAlwaysPresent(hit);
+	assert.deepEqual(presentConditional(hit), ["fullOutputLines", "matched"]);
+	assert.equal(hit.matched, true);
+	assert.equal(hit.stdout, "match\n");
+	assert.equal(hit.filterIncomplete, false);
+	const miss = await run({ grep: /^absent$/ });
+	assert.deepEqual(presentConditional(miss), ["fullOutputLines", "matched"]);
+	assert.equal(miss.matched, false);
+	assert.equal(miss.stdout, "");
+	assert.equal(miss.filterIncomplete, false);
+	assert.equal(miss.truncated, false);
+	assert.equal((await run()).matched, undefined);
+}));
+
+test("runner result can be truncated with no grep match", async () => runnerFixture(`output:
+    @echo only; for i in $(seq 1 30); do echo "err $i" >&2; done
+`, async (run) => {
+	const result = await run({ grep: /absent/, tail: 5 });
+	assert.equal(result.matched, false);
+	assert.equal(result.truncated, true, "stderr was cut to the tail");
+	assert.equal(result.stdout, "");
+	assert.equal(result.stderr, "err 26\nerr 27\nerr 28\nerr 29\nerr 30\n");
+	assert.equal(result.filterIncomplete, false);
+	assert.equal(result.incomplete, false);
+	assert.deepEqual(presentConditional(result), ["fullOutputLines", "matched"]);
+}));
+
+test("runner result of a run cancelled before it starts is cancelled and incomplete but not truncated", async () => runnerFixture(`output:
+    @touch ran; echo out
+`, async (run, dir) => {
+	const controller = new AbortController();
+	controller.abort();
+	const result = await run({ signal: controller.signal });
+	assertAlwaysPresent(result);
+	assert.equal(result.cancelled, true);
+	assert.equal(result.incomplete, true);
+	assert.equal(result.truncated, false);
+	assert.equal(result.killed, false);
+	assert.equal(result.code, -1);
+	assert.equal(result.stdout, "");
+	assert.equal(result.stderr, "");
+	assert.equal(result.filterIncomplete, false);
+	assert.deepEqual(presentConditional(result), ["fullOutputLines"]);
+	assert.equal(result.fullOutputLines, 4, "an empty log still has its headers and separators");
+	assert.match(await readFile(result.fullOutputPath, "utf8"), /^--- stdout \(0+ bytes\) ---\n\n--- stderr \(0+ bytes\) ---\n\n$/);
+	await assert.rejects(stat(join(dir, "ran")), { code: "ENOENT" }, "the recipe never started");
+}));
+
+test("runner result of a pre-cancelled run with grep reports the filter as incomplete without matching", async () => runnerFixture(`output:
+    @echo out
+`, async (run) => {
+	const controller = new AbortController();
+	controller.abort();
+	const result = await run({ grep: /out/, signal: controller.signal });
+	assert.equal(result.cancelled, true);
+	assert.equal(result.incomplete, true);
+	assert.equal(result.matched, false);
+	assert.equal(result.filterIncomplete, true);
+	assert.equal(result.stdout, "");
+	assert.deepEqual(presentConditional(result), ["fullOutputLines", "matched"]);
+}));
+
+test("runner result of a run cancelled mid-run with little output is cancelled and incomplete but not truncated", { timeout: 20_000 }, async () => runnerFixture(`output:
+    @echo started; touch ready; sleep 30
+`, async (run, dir) => {
+	const controller = new AbortController();
+	const execution = run({ signal: controller.signal });
+	try {
+		await waitForFile(join(dir, "ready"));
+		controller.abort();
+		const result = await execution;
+		assertAlwaysPresent(result);
+		assert.equal(result.cancelled, true);
+		assert.equal(result.killed, false, "just handles SIGTERM itself and exits with 128 + 15");
+		assert.equal(result.code, 143);
+		assert.equal(result.incomplete, true);
+		assert.equal(result.truncated, false);
+		assert.equal(result.stdout, "started\n");
+		assert.deepEqual(presentConditional(result), ["fullOutputLines"]);
+	} finally { controller.abort(); await execution; }
+}));
+
+test("runner result marks the filter incomplete when a line exceeds the grep limit", async () => runnerFixture(`output:
+    @node -e "process.stdout.write('x'.repeat(9 * 1024 * 1024) + '\\\\nneedle\\\\n')"
+`, async (run) => {
+	const result = await run({ grep: /needle/ });
+	assert.equal(result.filterIncomplete, true);
+	assert.equal(result.matched, true, "later lines are still matched");
+	assert.equal(result.stdout, "needle\n");
+	assert.equal(result.incomplete, false, "the process output itself is complete");
+	assert.deepEqual(presentConditional(result), ["fullOutputLines", "matched"]);
+}));
+
+test("runner result reports captures and a log error when the log path is denied", { skip: typeof process.getuid === "function" && process.getuid() === 0 }, async () => runnerFixture(`output:
+    @echo needle; chmod 500 logs
+`, async (run, dir) => {
+	try {
+		const result = await run({ grep: /needle/ });
+		assertAlwaysPresent(result);
+		assert.deepEqual(presentConditional(result), ["capturePaths", "logError", "matched"]);
+		assert.equal(result.incomplete, true);
+		assert.equal(result.filterIncomplete, true, "a failed log finalization also marks the filter incomplete");
+		assert.equal(result.matched, true);
+		assert.equal(result.fullOutputLines, undefined);
+		assert.equal(result.outputUnavailable, undefined);
+		assert.match(result.logError!, /^Log finalization failed: /);
+		assert.equal(result.capturePaths!.length, 2, "no log was linked into place");
+		assert.deepEqual(result.capturePaths!.map((path) => path.slice(path.lastIndexOf("/") + 1)), ["stdout", "stderr"]);
+		assert.ok(result.capturePaths![0].startsWith(join(dir, "logs", ".capture-")));
+		assert.match(await readFile(result.capturePaths![0], "utf8"), /needle/);
+	} finally { await chmod(join(dir, "logs"), 0o700); }
+}));
+
+test("runner result marks output unavailable when the output directory disappears", { skip: process.platform !== "linux" }, async () => runnerFixture(`output:
+    @echo out; rm -rf logs
+`, async (run) => {
+	const result = await run();
+	assertAlwaysPresent(result);
+	assert.deepEqual(presentConditional(result), ["logError", "outputUnavailable"]);
+	assert.equal(result.outputUnavailable, true);
+	assert.equal(result.incomplete, true);
+	assert.equal(result.truncated, false);
+	assert.equal(result.fullOutputLines, undefined);
+	assert.equal(result.capturePaths, undefined);
+	assert.match(result.logError!, /Output directory was removed; its files are unavailable by path/);
+}));
+
+test("rendered text of a plain run, a grep with no match, and a filter warning is exact", async () => {
+	await fixture(`output:
+    @echo out; echo err >&2
+`, async (tool) => {
+		const plain = await tool.execute("id", {});
+		assert.equal(plain.content[0].text, `Exit code: 0; cancelled: false; killed: false; truncated: false.\nstdout:\nout\n\nstderr:\nerr\n\nFull output: ${plain.details.fullOutputPath} (6 lines)`);
+		assert.deepEqual(plain.details, { exitCode: 0, cancelled: false, killed: false, truncated: false, fullOutputPath: plain.details.fullOutputPath, fullOutputLines: 6, incomplete: false, filterIncomplete: false, logError: undefined, capturePaths: undefined, outputUnavailable: undefined });
+		const miss = await tool.execute("id", { just_options: { grep: "absent" } });
+		assert.equal(miss.content[0].text, `Exit code: 0; cancelled: false; killed: false; truncated: false.\nstdout:\n[No matches.]\nstderr:\nerr\n\nFull output: ${miss.details.fullOutputPath} (6 lines)`);
+	});
+	await fixture(`output:
+    @node -e "process.stdout.write('x'.repeat(9 * 1024 * 1024) + '\\\\nneedle\\\\n')"
+`, async (tool) => {
+		const result = await tool.execute("id", { just_options: { grep: "needle" } });
+		assert.equal(result.isError, false);
+		assert.equal(result.content[0].text, `Exit code: 0; cancelled: false; killed: false; truncated: false.\nstdout:\nneedle\n\n[Warning: grep filtering is incomplete; matching lines may be omitted (a line exceeded the limit, matching timed out, or capture was incomplete).]\nstderr:\n\nFull output: ${result.details.fullOutputPath} (${result.details.fullOutputLines} lines)`);
+	});
+});
+
+test("runner result of a run cancelled mid-run skips the grep filter and reports it incomplete", { timeout: 20_000 }, async () => runnerFixture(`output:
+    @echo needle; touch ready; sleep 30
+`, async (run, dir) => {
+	const controller = new AbortController();
+	const execution = run({ grep: /needle/, signal: controller.signal });
+	try {
+		await waitForFile(join(dir, "ready"));
+		controller.abort();
+		const result = await execution;
+		assert.equal(result.cancelled, true);
+		assert.equal(result.incomplete, true);
+		assert.equal(result.filterIncomplete, true);
+		assert.equal(result.matched, false, "the log holds needle, but filtering was skipped because the signal was already aborted");
+		assert.equal(result.stdout, "");
+		assert.match(await readFile(result.fullOutputPath, "utf8"), /needle/);
 	} finally { controller.abort(); await execution; }
 }));

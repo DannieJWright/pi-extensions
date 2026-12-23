@@ -15,7 +15,7 @@ The target launcher implementation was not accessible, so its provision of a ver
 Independently, automatic host startup currently fails closed on Linux and macOS for both detached and foreground commands because safe containment cannot be guaranteed. `extensions/ui-capture/server.ts` calls `assertLaunchSupported()` for a new managed server before launch. The following direct, side-effect-free check of the actual host runtime produced the refusal (it is not a managed-launch dry run):
 
 ```sh
-node --input-type=module -e 'import { HostServerRuntime } from "./extensions/ui-capture/server-runtime.ts"; try { new HostServerRuntime().assertLaunchSupported(); } catch (e) { console.log(e.message); }'
+node --input-type=module -e 'import { HostServerRuntime } from "./extensions/ui-capture/server/server-runtime.ts"; try { new HostServerRuntime().assertLaunchSupported(); } catch (e) { console.log(e.message); }'
 # Automatic server launch is unavailable: safe containment cannot be guaranteed; start the server yourself and use server.url
 ```
 

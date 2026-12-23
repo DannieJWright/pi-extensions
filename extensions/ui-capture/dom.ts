@@ -11,8 +11,8 @@ export function inspectDom(input: { selector: string; fields: string[] }): Eleme
 			} else if (field === "text") result.text = element.textContent;
 			else if (field.startsWith("computed:")) {
 				const name = field.slice(9), style = getComputedStyle(element);
-				const property = name.startsWith("--") || name.includes("-") ? style.getPropertyValue(name) : style[name as keyof CSSStyleDeclaration];
-				(result.computed ??= {})[name] = property || null;
+				const property: unknown = name.startsWith("--") || name.includes("-") ? style.getPropertyValue(name) : style[name as keyof CSSStyleDeclaration];
+				(result.computed ??= {})[name] = typeof property === "string" && property ? property : null;
 			} else {
 				const name = field.startsWith("attribute:") ? field.slice(10) : field;
 				(result.attributes ??= {})[name] = element.getAttribute(name);

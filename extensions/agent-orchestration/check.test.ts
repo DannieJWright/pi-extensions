@@ -1,7 +1,7 @@
 // Contract tests for orchestrate_check and the CLI behind its check action. Every fixture lives in a temporary directory, HOME points at that
 // temporary home, and both Pi path variables are cleared before each case; no fixture reads a real ~/.pi or ~/.agents. The tool handler runs
 // through the same hooks Pi uses, so nothing here needs a Pi session, and the CLI is called through run() with an injected context rather than as a
-// child process. Both entry points share one gate in config.ts, which is what lets these cases compare their output against each other.
+// child process. Both entry points share one gate in validate.ts, which is what lets these cases compare their output against each other.
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +10,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import extension from "./index.ts";
-import { buildCheckResponse, checkConfig, checkConfigFile, effectiveScoring, ENV_PATH_NAME, type LoadContext } from "./config.ts";
+import { ENV_PATH_NAME, type LoadContext } from "./load.ts";
+import { checkConfig, checkConfigFile, effectiveScoring } from "./validate.ts";
+import { buildCheckResponse } from "./check-report.ts";
 import { run } from "./check.ts";
 
 const BASENAME = "agent-orchestration.yaml";

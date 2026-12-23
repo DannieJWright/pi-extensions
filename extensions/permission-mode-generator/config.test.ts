@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { run } from "./generate.ts";
-import { withOutputLocks } from "../../lib/settings-lock.ts";
+import { withOutputLocks } from "./settings-lock.ts";
 
 function fixture(t: test.TestContext) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-config-test-"));
@@ -43,7 +43,7 @@ test("no config entry never reads config, even when malformed", async (t) => {
 	fs.writeFileSync(p.subagentsState, JSON.stringify({ config: { old: 1 } }));
 	source({ settings: {} });
 	const original = fs.readFileSync;
-	fs.readFileSync = ((file, ...args) => { if (file === p.subagentConfig) throw new Error("config was read"); return original(file, ...args); }) as typeof fs.readFileSync;
+	fs.readFileSync = ((file: fs.PathOrFileDescriptor, ...args: unknown[]) => { if (file === p.subagentConfig) throw new Error("config was read"); return Reflect.apply(original, fs, [file, ...args]); }) as typeof fs.readFileSync;
 	try { assert.equal((await run({ ...p, action: "gen" })).status, "wrote"); assert.equal((await run({ ...p, action: "check" })).status, "clean"); }
 	finally { fs.readFileSync = original; }
 	assert.deepEqual(JSON.parse(fs.readFileSync(p.subagentsState, "utf8")).config, { old: 1 });

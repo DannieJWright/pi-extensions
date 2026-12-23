@@ -1,24 +1,21 @@
 #!/usr/bin/env node
 // Pi extension for the agent-orchestration selection tools. The workflow lives in skills/agent-orchestration/SKILL.md; the two query tools
-// answer which model row a query resolves to, at what thinking level and parallel ceiling. Core logic stays in config.ts so it is testable
+// answer which model row a query resolves to, at what thinking level and parallel ceiling. Core logic stays in the modules this file imports so it is testable
 // without a Pi session. Those two resolve only: they never dispatch work or track children, and unlike orchestrate_check they refuse with
 // the problem list instead of reporting it as data.
 
 import { homedir } from "node:os";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { TSchema } from "typebox";
-import { normalizeJsonEncoded } from "../../lib/args.ts";
-import {
-	buildCheckResponse,
-	buildComplexityResponse,
-	buildProviderResponse,
-	checkConfig,
-	checkQueryLabels,
-	THINKING_VOCABULARY,
-	type ComplexityQueryInput,
-	type LoadContext,
-	type ProviderQueryInput,
-} from "./config.ts";
+import type { TUnsafe } from "typebox";
+import { prepareJsonArguments } from "../../lib/args.ts";
+import { toolSchema } from "../../lib/schema.ts";
+import { THINKING_VOCABULARY } from "./constants.ts";
+import { type LoadContext } from "./load.ts";
+import { checkConfig } from "./validate.ts";
+import { buildComplexityResponse, buildProviderResponse, checkQueryLabels, type ComplexityQueryInput, type ProviderQueryInput } from "./results.ts";
+import { buildCheckResponse } from "./check-report.ts";
+import { toolError, toolReply } from "../../lib/tool-reply.ts";
+import { isObject } from "../../lib/objects.ts";
 
 const PROVIDERS_TOOL = "orchestrate_providers";
 const COMPLEXITIES_TOOL = "orchestrate_complexities";
@@ -27,7 +24,7 @@ const CHECK_TOOL = "orchestrate_check";
 // These schemas decide presence and declared type. Label content belongs to checkQueryLabels, which runs after this gate and before anything is
 // scored, so a label that is empty after trimming or shared by two queries reaches that function rather than being decided here. A node typed
 // string cannot refuse a scalar, because Pi validates tool arguments through a coercing validator, so the type half of the same rule is decided
-// by requireStringLabels at the argument stage. Value vocabularies are referenced through the constants config.ts exports, never copied, and no
+// by requireStringLabels at the argument stage. Value vocabularies are referenced through the constants constants.ts exports, never copied, and no
 // signal field is required: a query with no signal is allowed because the default chain answers it.
 const LABEL = { type: "string", minLength: 1, description: "What the query asks for. It identifies the query and is echoed back unchanged; it is not scored. Put the terms that should score in tags. A label that is empty after trimming is refused, and two queries cannot share one." };
 const TAGS = { type: "array", items: { type: "string" }, description: "Single-word terms scored against the candidate's tags, taken from the configured tag inventory (orchestrate_check reports it). Prose left in the label does not score. An omitted or empty list means the query has no tag signal." };
@@ -62,23 +59,23 @@ const COMPLEXITY_QUERY = {
 	additionalProperties: false,
 };
 
-const PROVIDERS_PARAMS = {
+const PROVIDERS_PARAMS = toolSchema<{ queries: QueryArguments<ProviderQueryInput>[] }>({
 	type: "object",
 	properties: { queries: { type: "array", items: PROVIDER_QUERY, description: "One entry per query, answered in request order with ids q1, q2, ... in that order." } },
 	required: ["queries"],
 	additionalProperties: false,
-} as unknown as TSchema;
+});
 
-const COMPLEXITIES_PARAMS = {
+const COMPLEXITIES_PARAMS = toolSchema<{ queries: QueryArguments<ComplexityQueryInput>[] }>({
 	type: "object",
 	properties: { queries: { type: "array", items: COMPLEXITY_QUERY, description: "One entry per query, answered in request order with ids q1, q2, ... in that order." } },
 	required: ["queries"],
 	additionalProperties: false,
-} as unknown as TSchema;
+});
 
 /* Nothing is accepted here, not even an optional path override or a detail level: the diagnostic reads the same resolved config the other two
    would, so an argument could only make it disagree with them. */
-const CHECK_PARAMS = { type: "object", properties: {}, additionalProperties: false } as unknown as TSchema;
+const CHECK_PARAMS = toolSchema<Record<string, never>>({ type: "object", properties: {}, additionalProperties: false });
 
 // The config is read through the documented resolution order from the session root and the user's Pi home, so neither tool takes a path.
 function callContext(ctx: ExtensionContext): LoadContext {
@@ -86,11 +83,12 @@ function callContext(ctx: ExtensionContext): LoadContext {
 }
 
 /* Arguments reach here already validated against the strict schema, so every field present has its declared type. Only absence needs deciding: an omitted optional field stays absent because that is what makes a query have no signal for it, while tags is read as an empty list, which is how the response builders see no tag signal. */
-function readQueries<Q extends { label: string; tags: readonly string[] }>(queries: readonly Record<string, unknown>[]): Q[] {
-	return queries.map((query) => ({ ...query, tags: Array.isArray(query.tags) ? query.tags : [] }) as Q);
-}
+// The schema allows tags to be omitted, so the arguments type marks it optional where the query inputs require it.
+type QueryArguments<Q extends { tags: readonly string[] }> = Omit<Q, "tags"> & { tags?: readonly string[] };
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+function readQueries<Q extends { tags?: readonly string[] }>(queries: readonly Q[]): (Q & { tags: readonly string[] })[] {
+	return queries.map((query) => ({ ...query, tags: query.tags ?? [] }));
+}
 
 // Both tools refuse with the problem list unchanged, one line per problem, before anything is scored, and do nothing when there is no problem
 // to report. The gate runs first, so a call with both a bad value and a duplicate label reports only the config problems.
@@ -103,15 +101,15 @@ function refuse(problems: readonly string[]): void {
    first because it can carry a scalar too, but its validity check goes through the same coercing validator, so on that path the original type is
    already gone and the handler sees the converted string. Label content still belongs to checkQueryLabels, which runs after the config gate. An
    error thrown from an argument hook reaches the caller as its message unchanged, without the tool-name prefix the handlers add. */
-function requireStringLabels(params: TSchema, args: unknown): unknown {
-	const prepared = normalizeJsonEncoded(params, args);
-	if (!isObject(prepared)) return prepared;
+function requireStringLabels<Params>(params: TUnsafe<Params>, args: unknown): Params {
+	const prepared: unknown = prepareJsonArguments(params, args);
+	if (!isObject(prepared)) return prepared as Params;
 	const problems: string[] = [];
 	(Array.isArray(prepared.queries) ? prepared.queries : []).forEach((query, index) => {
 		if (isObject(query) && "label" in query && typeof query.label !== "string") problems.push(`queries[${index}].label must be a string`);
 	});
 	refuse(problems);
-	return prepared;
+	return prepared as Params;
 }
 
 export default function agentOrchestration(pi: ExtensionAPI): void {
@@ -124,16 +122,16 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 		It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid. 
 		Always invoke the associated the associated agent-orchestration skill before using these tools`,
 		parameters: PROVIDERS_PARAMS,
-		prepareArguments: (args) => requireStringLabels(PROVIDERS_PARAMS, args) as never,
+		prepareArguments: (args) => requireStringLabels(PROVIDERS_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			try {
 				const gate = checkConfig(callContext(ctx));
 				refuse(gate.problems);
-				const queries = readQueries<ProviderQueryInput>(params.queries as readonly Record<string, unknown>[]);
+				const queries = readQueries(params.queries);
 				refuse(checkQueryLabels(queries.map((query) => query.label)));
-				return { content: [{ type: "text", text: JSON.stringify(buildProviderResponse(gate.merged, queries, gate.scoring), null, 2) }], details: {} };
+				return toolReply(JSON.stringify(buildProviderResponse(gate.merged, queries, gate.scoring), null, 2));
 			} catch (error) {
-				return { content: [{ type: "text", text: `${PROVIDERS_TOOL}: ${error instanceof Error ? error.message : String(error)}` }], details: {}, isError: true };
+				return toolError(PROVIDERS_TOOL, error);
 			}
 		},
 	});
@@ -143,16 +141,16 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 		label: "Agent orchestration complexities",
 		description: `Resolve complexity entries for a set of queries against the merged agent-orchestration config: each query scores its explicit complexity name field and its single-word tags, since the label is an identifier only, and the entries at or above the threshold are reported through their role entry with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
 		parameters: COMPLEXITIES_PARAMS,
-		prepareArguments: (args) => requireStringLabels(COMPLEXITIES_PARAMS, args) as never,
+		prepareArguments: (args) => requireStringLabels(COMPLEXITIES_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			try {
 				const gate = checkConfig(callContext(ctx));
 				refuse(gate.problems);
-				const queries = readQueries<ComplexityQueryInput>(params.queries as readonly Record<string, unknown>[]);
+				const queries = readQueries(params.queries);
 				refuse(checkQueryLabels(queries.map((query) => query.label)));
-				return { content: [{ type: "text", text: JSON.stringify(buildComplexityResponse(gate.merged, queries, gate.scoring), null, 2) }], details: {} };
+				return toolReply(JSON.stringify(buildComplexityResponse(gate.merged, queries, gate.scoring), null, 2));
 			} catch (error) {
-				return { content: [{ type: "text", text: `${COMPLEXITIES_TOOL}: ${error instanceof Error ? error.message : String(error)}` }], details: {}, isError: true };
+				return toolError(COMPLEXITIES_TOOL, error);
 			}
 		},
 	});
@@ -166,7 +164,7 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 		parameters: CHECK_PARAMS,
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
 			const gate = checkConfig(callContext(ctx));
-			return { content: [{ type: "text", text: JSON.stringify(buildCheckResponse(gate), null, 2) }], details: {} };
+			return toolReply(JSON.stringify(buildCheckResponse(gate), null, 2));
 		},
 	});
 }

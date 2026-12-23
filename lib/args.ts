@@ -1,8 +1,23 @@
 import { validateToolArguments } from "@earendil-works/pi-ai";
+import type { TUnsafe } from "typebox";
+import { isObject } from "./objects.ts";
 
 // Decodes JSON text that a model sent where a tool schema declares an array or object. Pure, synchronous, never throws.
 // Not handled: nested anyOf branches and $ref (no schema in this repository uses them); only top-level anyOf is read.
-type Schema = Record<string, any>;
+interface Schema {
+	type?: unknown;
+	items?: unknown;
+	anyOf?: unknown;
+	properties?: Record<string, Schema>;
+	[key: string]: unknown;
+}
+/** The fields validateToolArguments reads from a tool; pi-ai's own Tool type is wider than this repository needs. */
+export interface ValidatedTool { name: string; parameters: unknown }
+/** The tool call it validates: arguments are the model's raw JSON object. */
+export interface ValidatedToolCall { type: "toolCall"; id: string; name: string; arguments: Record<string, unknown> }
+// pi-ai types the call with its own JSON value types and returns any; this one cast narrows both to the shapes above.
+export const validateToolCall = validateToolArguments as (tool: ValidatedTool, call: ValidatedToolCall) => unknown;
+
 const MAX_TEXT = 8192, MAX_DEPTH = 8;
 const wrappers = new WeakMap<Schema, Schema>();
 
@@ -19,13 +34,12 @@ export function wrapperSchema(property: Schema): Schema {
 	return wrapper;
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isEncodable = (schema: Schema) => schema.type === "array" || schema.type === "object";
 
 // Validity is decided by Pi's own validator (with coercion) for this property only; failure leaves the value alone.
 function accepted(property: Schema, value: unknown): { value: unknown } | undefined {
 	try {
-		return { value: validateToolArguments({ name: "value", parameters: wrapperSchema(property) } as any, { name: "value", arguments: { value } } as any).value };
+		return { value: (validateToolCall({ name: "value", parameters: wrapperSchema(property) }, { type: "toolCall", id: "value", name: "value", arguments: { value } }) as { value: unknown }).value };
 	} catch { return undefined; }
 }
 
@@ -54,7 +68,7 @@ function walk(schemas: Schema[], value: unknown, depth: number): unknown {
 	if (!isObject(value)) return value;
 	let copy: Record<string, unknown> | undefined;
 	for (const key of Object.keys(value)) {
-		const properties = schemas.filter((schema) => isObject(schema.properties?.[key])).map((schema) => schema.properties[key] as Schema);
+		const properties = schemas.filter((schema) => isObject(schema.properties?.[key])).map((schema) => schema.properties?.[key] as Schema);
 		if (!properties.length) continue;
 		const next = walk(properties, value[key], depth + 1);
 		if (next !== value[key]) (copy ??= { ...value })[key] = next;
@@ -71,4 +85,14 @@ export function normalizeJsonEncoded(schema: unknown, args: unknown): unknown {
 		const matched = branches.filter((branch) => branch.properties?.action?.const === args.action);
 		return walk(matched.length ? matched : branches, args, 0);
 	} catch { return args; }
+}
+
+/**
+ * The `prepareArguments` body for a tool: decodes JSON-encoded properties and returns the result typed as the schema's
+ * parameters. Pi types `prepareArguments` as returning the validated parameters, but this runs before validation, so the
+ * cast below is the one place that claims a type the value does not yet have; Pi still validates the result against the
+ * unchanged schema before `execute` runs.
+ */
+export function prepareJsonArguments<Params>(schema: TUnsafe<Params>, args: unknown): Params {
+	return normalizeJsonEncoded(schema, args) as Params;
 }

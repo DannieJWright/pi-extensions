@@ -62,7 +62,7 @@ function referencesIn(value: unknown, keyPath = ""): Array<{ keyPath: string; ra
 /** Fail naming the key path and the reference as authored when it resolves outside the repository or the declared stand-in root. */
 export function checkReadScope(value: unknown, sourceFile: string, keyPath: string, homeRoot: string): void {
 	for (const ref of referencesIn(value, keyPath)) {
-		const resolved = referencePath(ref.raw, sourceFile, homeRoot);
+		const resolved = referencePath(ref.raw, { sourceFile, homeRoot });
 		assert.ok(isInScope(resolved, [repositoryRoot, homeRoot]), `${ref.keyPath}: reference ${JSON.stringify(ref.raw)} resolves outside the repository or the declared stand-in root (${resolved})`);
 	}
 }
@@ -70,5 +70,5 @@ export function checkReadScope(value: unknown, sourceFile: string, keyPath: stri
 /** Resolve through the resolver after every recorded reference has been checked against the read scope. */
 export function resolveWithinScope(value: unknown, sourceFile: string, keyPath: string, homeRoot: string): unknown {
 	checkReadScope(value, sourceFile, keyPath, homeRoot);
-	return resolveFiles(value, sourceFile, keyPath, homeRoot);
+	return resolveFiles(value, { sourceFile, homeRoot }, keyPath);
 }

@@ -36,9 +36,9 @@ The example references two files this repository owns — its own addendum (`con
 
 A relative reference resolves against the source file, so it only works while the source stays where the example puts it. Run the example in place, or name absolute paths for your own files; copying a referenced file somewhere else changes what the reference resolves to.
 
-The sample replaces the whole user `subagents` key. Its worker incorporates the operator-supplied live override (including its ledger extension and mutation tools), adds `ledger_list` and the Git tools, and uses `~` in the provider path for portability. Preserve and compare your existing settings before using it, and update extension paths to match your installation. The tested loader deduplicates ambient and explicit providers only when both paths resolve to the same file; see [Git tools](../git-tools/README.md).
+The sample replaces the whole user `subagents` key. Its worker incorporates the operator-supplied live override (including its ledger extension and mutation tools), adds `ledger_get_feature` and the Git tools, and uses `~` in the provider path for portability. Preserve and compare your existing settings before using it, and update extension paths to match your installation. The tested loader deduplicates ambient and explicit providers only when both paths resolve to the same file; see [Git tools](../git-tools/README.md).
 
-When pi-permission-modes is loaded, the sample allows ledger reads in common modes and ledger mutations in Build, denies mutations in Plan, and asks for mutations in Default. YOLO allows all tools and has no Bash sandbox. Direct ledger operations bypass ordinary file-tool path gating, and `ledger_submit` intentionally runs validation outside the Bash sandbox. These are accepted features, not defects solely on that basis; use trusted ledger paths, workspaces, and validation scripts and consider other security issues. An omitted path can resolve through the environment or `plan/ledger.path`. The Default tool-name prompt does not display arguments or the resolved path; session and forever grants cover later calls as well.
+When pi-permission-modes is loaded, the sample allows ledger reads and the read-only `orchestrate_*` tools in common modes, and ledger mutations in Build, denies mutations in Plan, and asks for mutations in Default. The `capture_server`, `capture_run` and `capture_check` tools follow the same split as ledger mutations: allowed in Build, denied in Plan, asked in Default. YOLO allows all tools and has no Bash sandbox. Direct ledger operations bypass ordinary file-tool path gating, and `ledger_work` intentionally runs validation outside the Bash sandbox. These are accepted features, not defects solely on that basis; use trusted ledger paths, workspaces, and validation scripts and consider other security issues. An omitted path can resolve through the environment or `plan/ledger.path`. The Default tool-name prompt does not display arguments or the resolved path; session and forever grants cover later calls as well.
 
 The sample leaves `subagents.config` inactive, so existing native child rules remain effective. Foreground children in the tested pi-subagents version do not load ambient permission-mode extensions; consequently the sample mode policy is not enforced there unless another effective mechanism is configured. Background children load ambient extensions in the tested builder. Project settings, per-agent rules, and external runners can change enforcement; inspect the effective configuration before delegating.
 
@@ -127,8 +127,8 @@ callable; use distinct names for variants. Agent discovery priority is defined i
     "agents": {
       "worker-ledger": {
         "extends": ["workerBase"],
-        "tools+": ["ledger_check", "ledger_list", "ledger_next", "ledger_start", "ledger_submit"],
-        "mutationTools+": ["ledger_start", "ledger_submit"]
+        "tools+": ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "ledger_release_claim"],
+        "mutationTools+": ["ledger_work", "ledger_review", "ledger_release_claim"]
       },
       "worker-gittools": {
         "extends": ["workerBase"],
@@ -172,6 +172,6 @@ Generator locks are taken in sorted physical-path order for each active output (
 - `merge.ts` — merge rules, no fs and no pi imports.
 - `generate.ts` — `run()` plus the CLI entry; options are `--src`, `--modes-out`, `--modes-state`, `--settings`, `--subagents-state`, `--subagent-config`, and `--force`.
 - `migrate.ts` — conservative old-source and settings import.
-- `../../lib/settings-lock.ts` — settings and generator output locks.
+- `settings-lock.ts` — settings and generator output locks.
 - `index.ts` — the pi extension: run at startup and `/reload`, report at `session_start`.
 - `merge.test.ts` — `node:test` tests. Needs Node >= 22.12.

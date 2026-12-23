@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { QUERY_SCORES, THINKING_VOCABULARY } from "./config.ts";
+import { QUERY_SCORES, THINKING_VOCABULARY } from "./constants.ts";
 
 test("the built-in scoring object holds the documented values", () => {
 	assert.deepEqual(QUERY_SCORES, {

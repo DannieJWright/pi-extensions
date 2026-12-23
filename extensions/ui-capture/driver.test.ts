@@ -1,15 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createDriver, gitRoot, resolvePlaywright } from "./driver.ts";
-import { redactUrl as redact } from "./redact.ts";
-import type { CaptureSpec } from "./spec.ts";
+import { plainArtifactDirectory } from "./artifacts/plain-artifact-directory.ts";
+import { redactUrl as redact } from "./shared/redact.ts";
+import type { CaptureSpec } from "./shared/spec.ts";
 
 async function pkg(root: string, dir: string, name: string, source: string) {
 	const path = join(root, dir, "node_modules", name); await mkdir(path, { recursive: true });
 	await writeFile(join(path, "package.json"), JSON.stringify({ main: "index.cjs" })); await writeFile(join(path, "index.cjs"), source);
+}
+// The test packages export { marker }, which a CommonJS import exposes under `default`.
+async function marker(...args: Parameters<typeof resolvePlaywright>): Promise<string> {
+	return ((await resolvePlaywright(...args)) as unknown as { default: { marker: string } }).default.marker;
 }
 test("Playwright resolution anchors precedence and separates missing from load failure", async () => {
 	const root = await mkdtemp(join(tmpdir(), "capture-anchor-"));
@@ -17,14 +22,14 @@ test("Playwright resolution anchors precedence and separates missing from load f
 		await pkg(root, "", "playwright", "module.exports = { marker: 'root' }");
 		await pkg(root, "app", "@playwright/test", "module.exports = { marker: 'test' }");
 		await pkg(root, "explicit", "playwright", "module.exports = { marker: 'explicit' }");
-		assert.equal((await resolvePlaywright(root, {})).default.marker, "root");
+		assert.equal((await marker(root, {})), "root");
 		// Node's resolution searches ancestors of the chosen anchor for playwright before trying @playwright/test.
-		assert.equal((await resolvePlaywright(root, { cwd: "app" })).default.marker, "root");
-		assert.equal((await resolvePlaywright(root, { cwd: "app" }, "explicit")).default.marker, "explicit");
+		assert.equal((await marker(root, { cwd: "app" })), "root");
+		assert.equal((await marker(root, { cwd: "app" }, "explicit")), "explicit");
 		const isolated = await mkdtemp(join(tmpdir(), "capture-isolated-"));
 		try {
 			await pkg(isolated, "app", "@playwright/test", "module.exports = { marker: 'test' }");
-			assert.equal((await resolvePlaywright(isolated, { cwd: "app" })).default.marker, "test");
+			assert.equal((await marker(isolated, { cwd: "app" })), "test");
 			await assert.rejects(resolvePlaywright(isolated, {}, "empty"), /Playwright not found.*dev dependency/);
 		} finally { await rm(isolated, { recursive: true, force: true }); }
 		await pkg(root, "broken", "playwright", "throw new Error('module exploded')");
@@ -55,7 +60,7 @@ function fake() {
 	const playwright = { chromium: { launch: async (opts: any) => { calls.push(["launch", opts]); if (failures.length) throw failures.shift(); return browser; } } };
 	return { calls, events, boxes, page, context, browser, playwright, failures, setGotoFailures: (errors: Error[]) => { gotoFailures = errors; }, setGateError: (error: Error) => { gateError = error; } };
 }
-const opts = (f: ReturnType<typeof fake>, s = spec()) => ({ root: process.cwd(), spec: s, baseUrl: "http://example", outputDir: "/tmp", phase: "before" as const, playwright: f.playwright });
+const opts = (f: ReturnType<typeof fake>, s = spec()) => ({ root: process.cwd(), spec: s, baseUrl: "http://example", outputDir: plainArtifactDirectory("/tmp"), phase: "before" as const, playwright: f.playwright });
 test("createDriver accepts the CommonJS Playwright default export", async () => {
 	const f = fake();
 	const driver = await createDriver({ ...opts(f), playwright: { default: f.playwright } });
@@ -100,16 +105,6 @@ test("hydration waits while loading text is present and completes after it disap
 	};
 	const d = await createDriver(opts(f)); assert.equal(polls, 2); await d.close();
 });
-test("relative output paths resolve from the session's git root", async () => {
-	const dir = await mkdtemp(join(process.cwd(), "capture-driver-"));
-	try {
-		const f = fake(); const d = await createDriver({ ...opts(f), root: join(process.cwd(), "extensions/ui-capture"), outputDir: dir.slice(process.cwd().length + 1) });
-		await d.screenshot();
-		assert.equal(await readFile(join(dir, "before.png"), "utf8"), "png");
-		assert.equal(f.calls.find(c => c[0] === "screenshot")[1].path, undefined);
-		await d.close();
-	} finally { await rm(dir, { recursive: true, force: true }); }
-});
 test("cancellation during hydration closes browser and context", async () => {
 	const f = fake(), controller = new AbortController();
 	f.page.waitForFunction = async () => { controller.abort(); throw new Error("browser closed"); };
@@ -140,7 +135,7 @@ test("screenshot bounds transform viewport, full page and padded target coordina
 	const dir = await mkdtemp(join(tmpdir(), "capture-driver-"));
 	try {
 	const f = fake(); const s = spec({ diff: { regions: { selected: { target: "#region" }, missing: { target: "#none" }, fixed: [1, 2, 3, 4] } } });
-	const d = await createDriver({ ...opts(f, s), outputDir: dir });
+	const d = await createDriver({ ...opts(f, s), outputDir: plainArtifactDirectory(dir) });
 	const viewport = await d.screenshot({ name: "viewport" });
 	const full = await d.screenshot({ name: "full", full_page: true });
 	const target = await d.screenshot({ name: "target", target: "#area", padding: 5 });

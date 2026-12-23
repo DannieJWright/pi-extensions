@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { createSubmoduleIndexParser, inspectGit, runGit } from "./git.ts";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import extension from "./index.ts";
@@ -184,12 +184,27 @@ test("submodule scan fails closed on malformed output, errors, timeout and cance
  const cancelled = await pending; assert.equal(cancelled.isError, true); assert.match(text(cancelled), /Git cancelled/);
 }));
 
+test("submodule scan streams stdout past outputLimit without truncating or missing a later submodule", async () => fixture(async (dir) => {
+ const script = join(dir, "fake-git");
+ const hash = "0123456789abcdef0123456789abcdef01234567";
+ const record = (mode: string, name: string) => `${mode} ${hash} 0\\t${name}\\000`;
+ const writeScript = (records: string[]) => writeFile(script, `#!/bin/sh\ncase " $* " in\n *" ls-files "*) printf '${records.join("")}'; exit 0 ;;\n *) exec git "$@" ;;\nesac\n`, { mode: 0o755 });
+ const files = Array.from({ length: 5 }, (_, i) => record("100644", `file-${i}`));
+ // Five records are about 300 bytes of stdout against outputLimit: 100.
+ await writeScript(files);
+ const clean = await inspectGit("status", {}, { cwd: dir, executable: script, outputLimit: 100 });
+ assert.equal(clean.isError, false); assert.doesNotMatch(text(clean), /exceeded output limit/);
+ await writeScript([...files, record("160000", "late-submodule")]);
+ const guarded = await inspectGit("status", {}, { cwd: dir, executable: script, outputLimit: 100 });
+ assert.equal(guarded.isError, true); assert.match(text(guarded), /index contains submodules/);
+}));
+
 test("discovery lookup runs first and owns its anomaly labels against the filter preflight", async () => fixture(async (dir) => {
  const script = join(dir, "fake-git");
  // The script answers the lookup itself so these branches are reached through it. Fixture names stay short because these cases use outputLimit: 100.
  const writeScript = (body: string) => writeFile(script, `#!/bin/sh\ncase " $* " in\n *" rev-parse --show-toplevel "*) ${body} ;;\n *" config "*) echo 'filter.evil.clean touch ran'; exit 0 ;;\n *) exec git "$@" ;;\nesac\n`, { mode: 0o755 });
  for (const [body, expected] of [
-  ["printf '/'; head -c 120 /dev/zero | tr '\\000' a; exit 0", /^Working-tree inspection refused: repository root check exceeded output limit\./],
+  ["printf '/'; head -c 120 /dev/zero | tr '\\000' a; exit 0", /^git_r_status: Working-tree inspection refused: repository root check exceeded output limit\./],
   ["echo 'fatal: not a git repository' >&2; exit 128", /^Could not locate repository root:[\s\S]*not a git repository/],
   ["echo failed >&2; exit 2", /^Could not locate repository root:[\s\S]*failed/],
   ["printf 'garbage'; exit 0", /Could not locate repository root: unexpected Git output/],
@@ -239,13 +254,10 @@ test("submodule scan reuses the discovery lookup result instead of calling --sho
 test("a symlinked target falls back to --show-cdup for the prefix because Git reports the physical top level", async () => fixture(async (dir) => {
  git(dir, "update-index", "--add", "--cacheinfo", `160000,${git(dir, "rev-parse", "HEAD")},zz-submodule`);
  await mkdir(join(dir, "nested"));
- const outer = await mkdtemp(join(tmpdir(), "sym-outer-"));
- try {
-  await symlink(join(dir, "nested"), join(outer, "link"));
-  // Deriving the prefix here would compare the symlink path against the physical top level and fail closed. The fallback asks Git, so the scan still covers the whole superproject index.
-  const throughLink = await unchanged(dir, "status", { dir: join(outer, "link") }, { cwd: outer });
-  assert.equal(throughLink.isError, true); assert.match(text(throughLink), /index contains submodules/);
- } finally { await rm(outer, { recursive: true, force: true }); }
+ await symlink(join(dir, "nested"), join(dir, "link"));
+ // Deriving the prefix here would compare the symlink path against the physical top level and fail closed. The fallback asks Git, so the scan still covers the whole superproject index.
+ const throughLink = await unchanged(dir, "status", { dir: join(dir, "link") });
+ assert.equal(throughLink.isError, true); assert.match(text(throughLink), /index contains submodules/);
 }));
 
 test("dirty submodule status and diff do not execute submodule clean filters", async () => fixture(async (dir) => {
@@ -317,7 +329,7 @@ test("dir values are rejected like the other scalar arguments through the plain 
  }
  // dir is in the allowed key lists, so an unknown parameter alongside it is still the reported problem.
  const unknown = await unchanged(base, "status", { dir: ".", flags: "--help" });
- assert.equal(unknown.isError, true); assert.match(text(unknown), /Unknown parameter: flags/);
+ assert.equal(unknown.isError, true); assert.match(text(unknown), /^git_r_status: Unknown parameter: flags$/);
  // Nonexistent and non-directory targets are validation-stage rejections: no label and no header.
  await writeFile(join(base, "plain-file"), "x\n");
  for (const target of [join(base, "no-such-directory"), join(base, "plain-file")]) {
@@ -327,7 +339,7 @@ test("dir values are rejected like the other scalar arguments through the plain 
  }
 }));
 
-test("dir selects the run directory relative to the working directory, accepts absolute paths outside the session subtree, and follows only the target itself when it is a symlink", async () => {
+test("dir selects the run directory relative to the working directory, accepts absolute paths inside it, and follows only the target itself when it is a symlink", async () => {
  const parent = await mkdtemp(join(tmpdir(), "git-dir-outer-"));
  try {
   const main = join(parent, "A");
@@ -338,7 +350,7 @@ test("dir selects the run directory relative to the working directory, accepts a
    // The plain parent is not a repository, so a successful call proves the relative value resolved against its cwd.
    const relative = await unchanged(main, "log", { dir: "A", limit: 1 }, { cwd: parent });
    assert.equal(relative.isError, false, text(relative)); assert.match(text(relative), /subject A/); assert.doesNotMatch(text(relative), /subject B/);
-   const absolute = await unchanged(main, "log", { dir: main }, { cwd: outside });
+   const absolute = await unchanged(main, "log", { dir: main }, { cwd: parent });
    assert.equal(absolute.isError, false, text(absolute)); assert.match(text(absolute), /subject A/); assert.doesNotMatch(text(absolute), /subject B/);
    // The passed target may itself be a symlink that resolves to a directory; children under it are not followed.
    await symlink(main, join(parent, "link-to-A"));
@@ -350,6 +362,27 @@ test("dir selects the run directory relative to the working directory, accepts a
   } finally { await rm(outside, { recursive: true, force: true }); }
  } finally { await rm(parent, { recursive: true, force: true }); }
 });
+
+test("dir outside the session working directory is refused, including through a symlink and a parent segment", async () => fixture(async (base) => {
+ const outside = await mkdtemp(join(tmpdir(), "git-dir-outside-"));
+ try {
+  git(outside, "init", "-q"); await writeFile(join(outside, "other file"), "x\n"); git(outside, "add", "--", "."); git(outside, "commit", "-qm", "subject B");
+  await symlink(outside, join(base, "escape-link"));
+  const sibling = relative(base, outside);
+  for (const target of [outside, sibling, join(base, ".."), "escape-link"]) {
+   const result = await unchanged(base, "log", { dir: target, limit: 1 });
+   assert.equal(result.isError, true, target); assert.match(text(result), /^git_r_log: dir must be inside the session working directory: /);
+   assert.doesNotMatch(text(result), /subject B/);
+  }
+  // The registered tool applies the same rule against the child session working directory.
+  const tools: any[] = []; extension({ registerTool(tool: any) { tools.push(tool); } } as any);
+  const viaTool = await tools[1].execute("id", { dir: outside }, undefined, undefined, { cwd: base });
+  assert.equal(viaTool.isError, true); assert.ok(text(viaTool).startsWith(`${tools[1].name}: dir must be inside the session working directory: `), text(viaTool));
+  // A directory below the working directory stays allowed.
+  await mkdir(join(base, "inner"));
+  assert.equal((await unchanged(base, "status", { dir: "inner" })).isError, false);
+ } finally { await rm(outside, { recursive: true, force: true }); }
+}));
 
 test("the report header names the run directory and top level only when either differs from the caller working directory", async () => fixture(async (dir) => {
  const statusArgs = ["status", "--porcelain=v1", "--branch", "--untracked-files=all"];
@@ -457,7 +490,7 @@ test("a candidate whose repository cannot be resolved is an unverified hint that
   assert.equal(atCandidate.isError, true);
   assert.match(text(atCandidate), /invalid gitfile format/);
   assert.match(text(atCandidate), /Pass the "dir" parameter/);
-  assert.equal(atCandidate.details.exitCode, 128);
+  assert.equal("exitCode" in atCandidate.details && atCandidate.details.exitCode, 128);
  } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
@@ -546,7 +579,7 @@ test("the guidance note lists other registered worktrees in porcelain order, mar
   assert.notDeepEqual(records, [...records].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
   assert.equal(listedWorktrees(result), `${main} (current repository, main working tree), ${linked}`);
   assert.match(text(result), /Worktree guidance \(20 records maximum, 81920 bytes of Git output maximum, this appended message is not bounded by the tool output limit\): Records in git worktree list --porcelain order, which lists the main working tree first: /);
-  assert.match(text(result), /Nothing was auto-selected; pass the "dir" parameter with a path from this list\.\]/);
+  assert.match(text(result), /Nothing was auto-selected; pass the "dir" parameter with a path from this list that is inside the session working directory\.\]/);
  } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
@@ -661,7 +694,7 @@ test("bare repositories keep log and show working with no top level in the heade
   // Working-tree kinds still reach Git's own fatal there, reported as the inspection itself with its exit code.
   for (const [kind, args] of [["status", {}], ["diff", {}]] as const) {
    const result = await inspectGit(kind, args, { cwd: bare });
-   assert.equal(result.isError, true); assert.match(text(result), /must be run in a work tree/); assert.equal(result.details.exitCode, 128);
+   assert.equal(result.isError, true); assert.match(text(result), /must be run in a work tree/); assert.equal("exitCode" in result.details && result.details.exitCode, 128);
   }
   // Nothing differs when the run directory is the caller working directory, so the label stays plain. Reached through dir, only the run-directory part can appear because no top level resolves in a bare repository.
   assert.equal(headerLine(log), "Git inspection:"); assert.equal(headerLine(shown), "Git inspection:");
@@ -731,7 +764,7 @@ test("helper forwards extra run options while keeping its default run directory"
 test("output cap, timeout, cancellation and spawn failure", async () => fixture(async (dir) => {
  await writeFile(join(dir, "-dash"), "x".repeat(20000));
  const large = await unchanged(dir, "diff"); assert.equal(large.isError, false);
- const capped = await inspectGit("diff", {}, { cwd: dir, outputLimit: 500 }); assert.equal(capped.details.truncated, true); assert.match(text(capped), /truncated/);
+ const capped = await inspectGit("diff", {}, { cwd: dir, outputLimit: 500 }); assert.equal("truncated" in capped.details && capped.details.truncated, true); assert.match(text(capped), /truncated/);
  const script = join(dir, "slow"); await writeFile(script, "#!/bin/sh\n(sleep 1; touch child-survived) &\nexit 0\n", { mode: 0o755 });
  let started = Date.now(); const timeout = await runGit([], { cwd: dir, executable: script, timeoutMs: 100 }); assert.equal(timeout.timedOut, true); assert.ok(Date.now() - started < 2000);
  const controller = new AbortController(); started = Date.now(); const pending = runGit([], { cwd: dir, executable: script, signal: controller.signal }); setTimeout(() => controller.abort(), 100); assert.equal((await pending).cancelled, true); assert.ok(Date.now() - started < 2000);

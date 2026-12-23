@@ -5,9 +5,13 @@ user-authored YAML config. Three tools answer with values. They resolve only: no
 tracks live children, or enforces a cap at runtime. Dispatch mechanics stay with whatever subagent skill the
 working project has, so this extension owns selection only.
 
-The agent workflow lives in [SKILL.md](../../skills/agent-orchestration/SKILL.md) and its resources. Core
-logic stays in `config.ts`, which is testable without a Pi session; `index.ts` registers the three tools and
-`check.ts` is the CLI behind the check action.
+The agent workflow lives in [SKILL.md](../../skills/agent-orchestration/SKILL.md) and its resources. The
+logic is split by responsibility into modules that are testable without a Pi session:
+`constants.ts` (vocabulary and built-in scoring numbers), `load.ts` (read the config roots),
+`merge.ts` (combine the roots), `validate.ts` (the shared gate), `terms.ts` and `score.ts` (term matching
+and scoring), `resolve.ts` (fill a result row), `results.ts` (the query tools' response shape) and
+`check-report.ts` (the check response). `index.ts` registers the three tools and `check.ts` is the CLI
+behind the check action.
 
 ## Commands
 
@@ -38,7 +42,7 @@ rules: top-level keys, precedence, merge behaviour, quoting caveats, and the thi
 threshold, cap, tie reporting, and the nothing-passed case live once in
 [Query rules](../../skills/agent-orchestration/resources/query-rules.md). Those two files are the single
 source rather than a copy because a test asserts that the numbers written there equal the constants exported
-by `config.ts`. Read them before calling a query tool or authoring a config. A provider named in an
+by `constants.ts`. Read them before calling a query tool or authoring a config. A provider named in an
 `orchestrate_providers` query limits which rows can answer. The threshold is absolute: a row below it is never returned, and a named group where nothing passes gives the nothing-passed state, not its defaults. The filter rule is in
 [Provider filter](../../skills/agent-orchestration/resources/query-rules.md#a-named-provider-filters-the-providers-tool).
 

@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
-import { mkdir, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
-import { canonicalJson, parseSpec, safeComponent, type CaptureSpec } from "./spec.ts";
-import { redactUrl } from "./redact.ts";
+import { errorCode } from "../../lib/errors.ts";
+import { runGit } from "./git.ts";
+import { canonicalJson, parseSpec, safeComponent, type CaptureSpec } from "./shared/spec.ts";
+import { redactUrl } from "./shared/redact.ts";
 import type { StepsResult } from "./steps.ts";
 import type { DiffResult, ShotEvidence } from "./diff.ts";
-import { openArtifactDirectory, publishArtifact, readArtifact, type ArtifactLocation } from "./artifacts.ts";
+import { openArtifactDirectory, publishArtifact, readArtifact, type ArtifactDirectory } from "./artifacts/artifacts.ts";
 
 export type PhaseName = "before" | "after";
 export type ImageEvidence = { path: string; sha256: string; evidence_id: string };
@@ -30,44 +30,56 @@ export async function artifactDirectory(gitRoot: string, spec: CaptureSpec, over
 	try { return directory.dir; } finally { await directory.close(); }
 }
 
-export async function ignoredOutputWarning(gitRoot: string, path: string, files?: string[]): Promise<string | undefined> {
+// Exit code 1 means the path is not ignored; any other failure is unexpected.
+async function isGitIgnored(root: string, target: string): Promise<boolean> {
+	try {
+		await runGit(root, ["check-ignore", "-q", "--", target]);
+		return true;
+	} catch (error) {
+		if ((error as { code?: number }).code !== 1) throw error;
+		return false;
+	}
+}
+
+export async function ignoredPathWarning(gitRoot: string, path: string): Promise<string | undefined> {
 	const root = await realpath(gitRoot);
-	const output = files ? await realpath(resolve(gitRoot, path)) : resolve(gitRoot, path);
+	const output = resolve(gitRoot, path);
+	if (!inside(root, output)) return `artifact output is outside the Git repository: ${output}`;
+	return await isGitIgnored(root, output) ? `artifact output is ignored: ${output}` : undefined;
+}
+
+export async function ignoredOutputFilesWarning(gitRoot: string, directory: string, files: string[]): Promise<string | undefined> {
+	const root = await realpath(gitRoot);
+	const output = await realpath(resolve(gitRoot, directory));
 	if (!inside(root, output)) return `artifact output is outside the Git repository: ${output}`;
 	const ignored: string[] = [];
-	for (const file of files ?? [output]) {
-		const target = files ? join(output, file) : file;
-		try {
-			await promisify(execFile)("git", ["check-ignore", "-q", "--", target], { cwd: root });
-			ignored.push(target);
-		} catch (error) {
-			if ((error as { code?: number }).code !== 1) throw error;
-		}
+	for (const file of files) {
+		const target = join(output, file);
+		if (await isGitIgnored(root, target)) ignored.push(target);
 	}
 	return ignored.length ? `artifact output is ignored: ${ignored.join(", ")}` : undefined;
 }
 
-async function existingSidecar(dir: ArtifactLocation, spec: CaptureSpec): Promise<Sidecar> {
+async function existingSidecar(dir: ArtifactDirectory, spec: CaptureSpec): Promise<Sidecar> {
 	try {
 		const data = JSON.parse((await readArtifact(dir, "sidecar.json")).toString("utf8")) as Sidecar;
 		if (!data.phases || data.feature !== spec.feature || data.subphase !== spec.subphase) throw new Error("sidecar identity mismatch or unsupported layout");
 		return data;
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { feature: spec.feature, subphase: spec.subphase, description: spec.description, phases: {} };
+		if (errorCode(error) === "ENOENT") return { feature: spec.feature, subphase: spec.subphase, description: spec.description, phases: {} };
 		throw error;
 	}
 }
-async function imageDigest(dir: ArtifactLocation, name: string): Promise<string> {
+async function imageDigest(dir: ArtifactDirectory, name: string): Promise<string> {
 	if (basename(name) !== name || !name.endsWith(".png")) throw new Error(`invalid image path: ${name}`);
 	return digest(await readArtifact(dir, name));
 }
 
 // The phase record is built without publishing it: a run keeps its start as failed evidence until its steps, required diff work, and browser cleanup have all completed.
-export async function buildPhase(options: { dir: ArtifactLocation; specText: string; phase: PhaseName; result: StepsResult; imageNames: string[]; build: string; url: string; consoleErrors?: string[]; shots?: ShotEvidence[] }): Promise<Sidecar> {
+export async function buildPhase(options: { dir: ArtifactDirectory; specText: string; phase: PhaseName; result: StepsResult; imageNames: string[]; build: string; url: string; consoleErrors?: string[]; shots?: ShotEvidence[] }): Promise<Sidecar> {
 	const { dir, specText, phase, result } = options;
 	if (phase !== "before" && phase !== "after") throw new Error("invalid phase");
 	const spec = parseSpec(specText);
-	if (typeof dir === "string") await mkdir(dir, { recursive: true });
 	const sidecar = await existingSidecar(dir, spec);
 	const id = randomUUID();
 	const images: ImageEvidence[] = [];
@@ -89,12 +101,12 @@ export async function buildPhase(options: { dir: ArtifactLocation; specText: str
 	return sidecar;
 }
 
-export async function publishSidecar(dir: ArtifactLocation, specText: string, sidecar: Sidecar): Promise<void> {
+export async function publishSidecar(dir: ArtifactDirectory, specText: string, sidecar: Sidecar): Promise<void> {
 	await publishArtifact(dir, "capture.yaml", redactUrl(specText));
 	await publishArtifact(dir, "sidecar.json", `${JSON.stringify(sidecar, null, 2)}\n`);
 }
 
-export async function savePhase(options: { dir: ArtifactLocation; specText: string; phase: PhaseName; result: StepsResult; imageNames: string[]; build: string; url: string; consoleErrors?: string[]; shots?: ShotEvidence[] }): Promise<Sidecar> {
+export async function savePhase(options: { dir: ArtifactDirectory; specText: string; phase: PhaseName; result: StepsResult; imageNames: string[]; build: string; url: string; consoleErrors?: string[]; shots?: ShotEvidence[] }): Promise<Sidecar> {
 	const sidecar = await buildPhase(options);
 	await publishSidecar(options.dir, options.specText, sidecar);
 	return sidecar;
@@ -114,12 +126,16 @@ function validateAnswers(value: unknown): asserts value is PairAnswers {
 	if (typeof input.note !== "string") throw new Error("pair_check note must be a string");
 }
 
-export async function validateCurrentPair(sidecar: Sidecar, dir: ArtifactLocation, spec: CaptureSpec): Promise<Sidecar> {
+// The pair is not a current complete pair; callers that only probe for one catch this class and nothing else.
+export class PairNotCurrentError extends Error {}
+const missingImageAsUndefined = (error: unknown): undefined => { if (errorCode(error) === "ENOENT") return undefined; throw error; };
+
+export async function validateCurrentPair(sidecar: Sidecar, dir: ArtifactDirectory, spec: CaptureSpec): Promise<Sidecar> {
 	const before = sidecar.phases.before, after = sidecar.phases.after;
-	if (!before || !after || before.status !== "success" || after.status !== "success" || !before.complete || !after.complete || !before.images.length || !after.images.length) throw new Error("pair requires two successful complete phases");
-	if (before.spec_hash !== spec.hash || after.spec_hash !== spec.hash || !conditionsMatch(before, after)) throw new Error("current spec or phase conditions do not match");
+	if (!before || !after || before.status !== "success" || after.status !== "success" || !before.complete || !after.complete || !before.images.length || !after.images.length) throw new PairNotCurrentError("pair requires two successful complete phases");
+	if (before.spec_hash !== spec.hash || after.spec_hash !== spec.hash || !conditionsMatch(before, after)) throw new PairNotCurrentError("current spec or phase conditions do not match");
 	for (const phase of [before, after]) for (const image of phase.images) {
-		if (image.evidence_id !== phase.evidence_id || await imageDigest(dir, image.path) !== image.sha256) throw new Error(`stale image: ${image.path}`);
+		if (image.evidence_id !== phase.evidence_id || await imageDigest(dir, image.path).catch(missingImageAsUndefined) !== image.sha256) throw new PairNotCurrentError(`stale image: ${image.path}`);
 	}
 	return sidecar;
 }
@@ -127,7 +143,7 @@ export async function validateCurrentPair(sidecar: Sidecar, dir: ArtifactLocatio
 // A pair check answers about what differs between two captures, so it approves only a diff that can still be
 // verified: its mask must exist with the content hash recorded for the exact phases being approved. A record
 // without that metadata fails closed rather than approving unverified evidence.
-async function validateCurrentDiff(diff: unknown, dir: ArtifactLocation, before: PhaseEvidence, after: PhaseEvidence): Promise<void> {
+async function validateCurrentDiff(diff: unknown, dir: ArtifactDirectory, before: PhaseEvidence, after: PhaseEvidence): Promise<void> {
 	if (!diff || typeof diff !== "object" || Array.isArray(diff)) throw new Error("pair requires a saved diff");
 	const record = diff as Record<string, unknown>;
 	if (typeof record.mask !== "string") throw new Error("saved diff has no mask path");
@@ -137,16 +153,16 @@ async function validateCurrentDiff(diff: unknown, dir: ArtifactLocation, before:
 	if (associated.before !== before.evidence_id || associated.after !== after.evidence_id) throw new Error("saved diff belongs to different evidence");
 	let recorded: string;
 	try { recorded = await imageDigest(dir, record.mask); }
-	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`missing diff mask: ${record.mask}`); throw error; }
+	catch (error) { if (errorCode(error) === "ENOENT") throw new Error(`missing diff mask: ${record.mask}`); throw error; }
 	if (recorded !== record.sha256) throw new Error(`stale diff mask: ${record.mask}`);
 }
 
-export async function currentPair(dir: ArtifactLocation, specText: string): Promise<Sidecar> {
+export async function currentPair(dir: ArtifactDirectory, specText: string): Promise<Sidecar> {
 	const spec = parseSpec(specText);
 	return validateCurrentPair(await existingSidecar(dir, spec), dir, spec);
 }
 
-export async function checkPair(dir: ArtifactLocation, specText: string, answers: unknown, force = false): Promise<Sidecar> {
+export async function savePairCheck(dir: ArtifactDirectory, specText: string, answers: unknown, force = false): Promise<Sidecar> {
 	validateAnswers(answers);
 	const sidecar = await currentPair(dir, specText);
 	const before = sidecar.phases.before!, after = sidecar.phases.after!;

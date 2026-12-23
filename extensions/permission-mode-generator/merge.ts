@@ -1,3 +1,4 @@
+import { isObject } from "../../lib/objects.ts";
 // Section-local inheritance and merge rules. Pure: no fs, no pi imports.
 
 export type JsonObject = Record<string, unknown>;
@@ -7,9 +8,6 @@ export class MergeError extends Error {}
 const RESERVED = new Set(["extends", "$replace"]);
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-function isObject(value: unknown): value is JsonObject {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Reject names that can change or expose an object's prototype, including append keys. */
 function validateKeys(value: unknown, path: string): void {
@@ -69,16 +67,17 @@ function mergeInto(target: JsonObject, source: JsonObject): JsonObject {
 	return target;
 }
 
+/** The section, entry kind, fragments and entries an entry is resolved against; shared by every step of one resolution. */
+interface ResolutionContext { section: string; entryKind: string; fragments: JsonObject; entries: JsonObject }
+
 /** Resolve an entry only against the fragments and entries of its own section. */
 function resolveEntry(
+	context: ResolutionContext,
 	body: JsonObject,
 	entryPath: string,
-	section: string,
-	entryKind: string,
-	fragments: JsonObject,
-	entries: JsonObject,
 	stack: Set<string>,
 ): JsonObject {
+	const { section, entryKind, fragments, entries } = context;
 	if (stack.has(entryPath)) {
 		throw new MergeError(`${entryPath}: extends cycle: ${[...stack].join(" -> ")} -> ${entryPath}`);
 	}
@@ -100,7 +99,7 @@ function resolveEntry(
 				throw new MergeError(`${entryPath}: unknown extends "${ref}" (known: ${known})`);
 			}
 			const refPath = `${section}.${inFragments ? "fragments" : entryKind}.${ref}`;
-			result = mergeInto(result, resolveEntry(entry, refPath, section, entryKind, fragments, entries, next));
+			result = mergeInto(result, resolveEntry(context, entry, refPath, next));
 		}
 	}
 
@@ -110,11 +109,12 @@ function resolveEntry(
 function resolveEntries(source: JsonObject, section: string, entryKind: string): JsonObject {
 	const fragments = Object.hasOwn(source, "fragments") && isObject(source.fragments) ? source.fragments : {};
 	const entries = Object.hasOwn(source, entryKind) && isObject(source[entryKind]) ? source[entryKind] : {};
+	const context: ResolutionContext = { section, entryKind, fragments, entries };
 	const resolved: JsonObject = {};
 	for (const [name, body] of Object.entries(entries)) {
 		const entryPath = `${section}.${entryKind}.${name}`;
 		if (!isObject(body)) throw new MergeError(`${entryPath}: must be an object`);
-		resolved[name] = resolveEntry(body, entryPath, section, entryKind, fragments, entries, new Set<string>());
+		resolved[name] = resolveEntry(context, body, entryPath, new Set<string>());
 	}
 	return resolved;
 }
@@ -157,5 +157,5 @@ export function buildSubagentConfig(source: JsonObject): JsonObject {
 	validateKeys(source, "subagents");
 	if (!isObject(source.config)) throw new MergeError("subagents.config: must be an object");
 	const fragments = isObject(source.fragments) ? source.fragments : {};
-	return resolveEntry(source.config, "subagents.config", "subagents", "agents", fragments, {}, new Set<string>());
+	return resolveEntry({ section: "subagents", entryKind: "agents", fragments, entries: {} }, source.config, "subagents.config", new Set<string>());
 }

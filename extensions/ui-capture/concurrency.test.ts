@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { errorMessage } from "../../lib/errors.ts";
 
 const text = `feature: serial\nsubphase: 1\ndescription: test\nserver: {url: 'http://127.0.0.1:1234'}\nconditions: {entry: /}\nsteps:\n  - screenshot: {name: full}\ndiff: {screenshot: full}\n`;
 const answers = { visible: true, conditions_match: true, only_difference_is_the_feature: true, same_target: true, preserved: [], measurements: [], note: "reviewed" };
-const fixtureScript = fileURLToPath(new URL("./concurrency-fixture.ts", import.meta.url));
+const fixtureScript = fileURLToPath(new URL("./fixtures/concurrency-fixture.ts", import.meta.url));
 const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 async function waitFor(path: string) {
@@ -108,7 +109,7 @@ test("a process interrupted during cleanup leaves no approvable evidence until i
 	const check = async () => {
 		for (let attempt = 0; attempt < 10; attempt++) {
 			try { return await promisify(execFile)(process.execPath, [cli, "check", spec, answersPath], { cwd: process.cwd(), env }); }
-			catch (error) { const message = error instanceof Error ? error.message : String(error); if (!message.includes("artifact directory is locked")) throw error; await new Promise(resolve => setTimeout(resolve, 200)); }
+			catch (error) { const message = errorMessage(error); if (!message.includes("artifact directory is locked")) throw error; await new Promise(resolve => setTimeout(resolve, 200)); }
 		}
 		throw new Error("the abandoned lock was never released by the exiting worker");
 	};

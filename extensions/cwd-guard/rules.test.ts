@@ -9,7 +9,9 @@ import {
 	boundaryFindings,
 	boundaryReason,
 	commandsWithoutParser,
+	insideSet,
 	judgeCommands,
+	parseCommands,
 	promptSectionText,
 	resolveMode,
 	type Action,
@@ -194,4 +196,44 @@ test("canned mostRestrictive: project overlay ordering is deny > ask > none acro
 	assert.equal(boundaryAction(withOverlay, "/t", pkg), "ask");
 	set({ op: "deny" });
 	assert.equal(boundaryAction({ permission: { path: "bp", external_directory: "be" } }, "/t", pkg), undefined, "no overlay: overlay surfaces are not consulted");
+});
+
+test("parseCommands: a parser expands inner scripts through the parse callback; without one the fallback splitter is used", async () => {
+	const outer = [cmd("sh", "-c", "cd /inner")];
+	const parsed: string[] = [];
+	const pkg = cannedPackage({
+		getTreeSitterParser: () => ({ parse: (script) => { parsed.push(script); return script === "cd /inner" ? [cmd("cd", "/inner")] : outer; } }),
+		expandShellCommands: (parse, tree) => (tree as BashCommand[]).flatMap((c) => (c.name === "sh" ? (parse(c.args[1]) as BashCommand[]) : [c])),
+	});
+	assert.deepEqual(await parseCommands("sh -c 'cd /inner'", pkg), [cmd("cd", "/inner")]);
+	assert.deepEqual(parsed, ["sh -c 'cd /inner'", "cd /inner"]);
+	// An async resolver that finds no parser takes the documented fallback.
+	const unavailable = cannedPackage({ getTreeSitterParser: async () => undefined });
+	assert.deepEqual((await parseCommands("cd /y", unavailable)).map((c) => [c.name, c.args]), [["cd", ["/y"]]]);
+});
+
+test("canned parser: an argument that normalizes to nothing is skipped, not judged", async () => {
+	await withRoot(async (root) => {
+		const judged: string[] = [];
+		const pkg = cannedPackage({ tokenTarget: (token) => { judged.push(token); return token; } });
+		const findings = judgeCommands([cmd("cd", '""', "/elsewhere")], root, mode, pkg);
+		assert.deepEqual(judged, ["/elsewhere"]);
+		assert.equal(findings[0].argument, "/elsewhere");
+	});
+});
+
+test("fallback splitter: a heredoc with no closing delimiter swallows the rest and keeps what came before", () => {
+	assert.deepEqual(commandsWithoutParser("cat <<EOF\ncd /never-closed").map((c) => c.name), ["cat"]);
+	assert.deepEqual(commandsWithoutParser("cat <<EOF\nEOF").map((c) => c.name), ["cat"]);
+});
+
+test("insideSet lists the sandbox bounds before the inside roots and passes the mode's sandbox through", () => {
+	const seen: unknown[] = [];
+	const pkg = cannedPackage({
+		sandboxAllowedRoots: (_root, sandbox) => { seen.push(sandbox); return ["/bounds"]; },
+		insideRoots: (_root, sandbox) => { seen.push(sandbox); return ["/inside"]; },
+	});
+	const sandbox = { enabled: true };
+	assert.deepEqual(insideSet("/root", { permission: {}, sandbox }, pkg), ["/bounds", "/inside"]);
+	assert.deepEqual(seen, [sandbox, sandbox]);
 });

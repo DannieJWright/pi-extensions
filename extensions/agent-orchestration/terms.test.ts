@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MIN_TERM_LENGTH, normalizeRole, normalizeTerm } from "./config.ts";
+import { MIN_TERM_LENGTH, normalizeRole, normalizeTerm } from "./terms.ts";
 
 test("a term is lowercased with its surrounding punctuation stripped", () => {
 	assert.equal(normalizeTerm("Cheap"), "cheap");

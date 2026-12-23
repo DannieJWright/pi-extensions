@@ -9,7 +9,10 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { serializeYaml } from "../../lib/yaml.ts";
-import { checkConfig, checkCrossReferences, checkValues, effectiveScoring, mergeDocuments, QUERY_SCORES, type LoadContext, type ParsedDocument, type SourceRoot } from "./config.ts";
+import { QUERY_SCORES } from "./constants.ts";
+import { type LoadContext, type ParsedDocument, type SourceRoot } from "./load.ts";
+import { mergeDocuments } from "./merge.ts";
+import { checkConfig, checkCrossReferences, checkValues, effectiveScoring } from "./validate.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 const BASENAME = "agent-orchestration.yaml";

@@ -120,7 +120,8 @@ test("merge keywords are stripped from the output", () => {
 
 	assert.deepEqual(mode(config, "m"), { permission: { write: { "*": "ask" }, read: "allow" } });
 	assert.ok(!("extends" in mode(config, "m")));
-	assert.ok(!("$replace" in map(config, "m", "permission")["write"]));
+	const write = map(config, "m", "permission")["write"];
+	assert.ok(typeof write === "object" && write !== null && !("$replace" in write));
 });
 
 test("unknown extends is an error", () => {
@@ -298,8 +299,8 @@ test("an agent entry inherits from a sibling agent entry", () => {
 			workerBase: { tools: ["read", "grep", "find"], mutationTools: ["bash"] },
 			"worker-ledger": {
 				extends: ["workerBase"],
-				"tools+": ["grep", "ledger_start"],
-				"mutationTools+": ["ledger_submit"],
+				"tools+": ["grep", "ledger_work"],
+				"mutationTools+": ["ledger_review"],
 			},
 			"worker-readonly": {
 				extends: ["workerBase"],
@@ -312,14 +313,14 @@ test("an agent entry inherits from a sibling agent entry", () => {
 	assert.deepEqual(result, {
 		agentOverrides: {
 			workerBase: { tools: ["read", "grep", "find"], mutationTools: ["bash"] },
-			"worker-ledger": { tools: ["read", "grep", "find", "ledger_start"], mutationTools: ["bash", "ledger_submit"] },
+			"worker-ledger": { tools: ["read", "grep", "find", "ledger_work"], mutationTools: ["bash", "ledger_review"] },
 			"worker-readonly": { tools: ["read", "grep", "find"] },
 		},
 	});
 
 	// Append order is the inherited array first, then the variant's own additions in source order.
 	const overrides = result.agentOverrides as Record<string, Record<string, unknown>>;
-	assert.deepEqual(overrides["worker-ledger"].tools as string[], ["read", "grep", "find", "ledger_start"]);
+	assert.deepEqual(overrides["worker-ledger"].tools as string[], ["read", "grep", "find", "ledger_work"]);
 	assert.deepEqual(Object.keys(overrides["worker-readonly"]), ["tools"]);
 });
 

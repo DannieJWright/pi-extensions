@@ -1,5 +1,6 @@
-import { redactUrl } from "./redact.ts";
-import type { CaptureSpec, Step, StepVerb } from "./spec.ts";
+import { redactUrl } from "./shared/redact.ts";
+import type { CaptureSpec, Step, StepVerb } from "./shared/spec.ts";
+import { errorMessage } from "../../lib/errors.ts";
 
 export type Box = { x: number; y: number; width: number; height: number };
 export type ElementSnapshot = { box?: Box; attributes?: Record<string, string | null>; computed?: Record<string, string | null>; text?: string | null };
@@ -204,7 +205,7 @@ export async function runSteps(driver: CaptureDriver, spec: Pick<CaptureSpec, "s
 			result.outcomes.push({ step, ok: true, ...(output === undefined ? {} : { result: output }) });
 		} catch (error) {
 			result.ok = false;
-			result.outcomes.push({ step, ok: false, error: redactUrl(error instanceof Error ? error.message : String(error)), ...(error instanceof CheckFailure ? { expected: error.expected, actual: error.actual } : step.verb === "assert" || step.verb === "measure" ? { expected: step, actual: null } : {}) });
+			result.outcomes.push({ step, ok: false, error: redactUrl(errorMessage(error)), ...(error instanceof CheckFailure ? { expected: error.expected, actual: error.actual } : step.verb === "assert" || step.verb === "measure" ? { expected: step, actual: null } : {}) });
 			break;
 		}
 	}

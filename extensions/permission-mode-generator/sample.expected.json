@@ -76,8 +76,11 @@
           "just_test": "allow",
           "git_r_*": "allow",
           "ledger_check": "allow",
-          "ledger_list": "allow",
-          "ledger_next": "allow"
+          "ledger_get_feature": "allow",
+          "ledger_orchestrate": "allow",
+          "orchestrate_providers": "allow",
+          "orchestrate_complexities": "allow",
+          "orchestrate_check": "allow"
         },
         "skill": "allow"
       },
@@ -209,10 +212,17 @@
           "just_test": "allow",
           "git_r_*": "allow",
           "ledger_check": "allow",
-          "ledger_list": "allow",
-          "ledger_next": "allow",
-          "ledger_start": "deny",
-          "ledger_submit": "deny"
+          "ledger_get_feature": "allow",
+          "ledger_orchestrate": "allow",
+          "orchestrate_providers": "allow",
+          "orchestrate_complexities": "allow",
+          "orchestrate_check": "allow",
+          "ledger_work": "deny",
+          "ledger_review": "deny",
+          "ledger_release_claim": "deny",
+          "capture_server": "deny",
+          "capture_run": "deny",
+          "capture_check": "deny"
         },
         "skill": "allow"
       },
@@ -344,10 +354,17 @@
           "just_test": "allow",
           "git_r_*": "allow",
           "ledger_check": "allow",
-          "ledger_list": "allow",
-          "ledger_next": "allow",
-          "ledger_start": "allow",
-          "ledger_submit": "allow"
+          "ledger_get_feature": "allow",
+          "ledger_orchestrate": "allow",
+          "orchestrate_providers": "allow",
+          "orchestrate_complexities": "allow",
+          "orchestrate_check": "allow",
+          "ledger_work": "allow",
+          "ledger_review": "allow",
+          "ledger_release_claim": "allow",
+          "capture_server": "allow",
+          "capture_run": "allow",
+          "capture_check": "allow"
         },
         "skill": "allow"
       },
@@ -483,10 +500,17 @@
           "just_test": "allow",
           "git_r_*": "allow",
           "ledger_check": "allow",
-          "ledger_list": "allow",
-          "ledger_next": "allow",
-          "ledger_start": "deny",
-          "ledger_submit": "deny"
+          "ledger_get_feature": "allow",
+          "ledger_orchestrate": "allow",
+          "orchestrate_providers": "allow",
+          "orchestrate_complexities": "allow",
+          "orchestrate_check": "allow",
+          "ledger_work": "deny",
+          "ledger_review": "deny",
+          "ledger_release_claim": "deny",
+          "capture_server": "deny",
+          "capture_run": "deny",
+          "capture_check": "deny"
         },
         "skill": "allow"
       },
@@ -618,10 +642,17 @@
           "just_test": "allow",
           "git_r_*": "allow",
           "ledger_check": "allow",
-          "ledger_list": "allow",
-          "ledger_next": "allow",
-          "ledger_start": "allow",
-          "ledger_submit": "allow"
+          "ledger_get_feature": "allow",
+          "ledger_orchestrate": "allow",
+          "orchestrate_providers": "allow",
+          "orchestrate_complexities": "allow",
+          "orchestrate_check": "allow",
+          "ledger_work": "allow",
+          "ledger_review": "allow",
+          "ledger_release_claim": "allow",
+          "capture_server": "allow",
+          "capture_run": "allow",
+          "capture_check": "allow"
         },
         "skill": "allow"
       },
@@ -745,10 +776,17 @@
           "just_test": "allow",
           "git_r_*": "allow",
           "ledger_check": "allow",
-          "ledger_list": "allow",
-          "ledger_next": "allow",
-          "ledger_start": "allow",
-          "ledger_submit": "allow"
+          "ledger_get_feature": "allow",
+          "ledger_orchestrate": "allow",
+          "orchestrate_providers": "allow",
+          "orchestrate_complexities": "allow",
+          "orchestrate_check": "allow",
+          "ledger_work": "allow",
+          "ledger_review": "allow",
+          "ledger_release_claim": "allow",
+          "capture_server": "allow",
+          "capture_run": "allow",
+          "capture_check": "allow"
         },
         "skill": "allow"
       },

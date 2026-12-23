@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig, formatReport, resolveRecovery, type ModelRef } from "./config.ts";
-import { initialState, isTruncatedThinking, planTurn, type TurnFacts } from "./recovery.ts";
+import { resolveRecovery, type ModelRef } from "./config.ts";
+import { parseProviderRules } from "./parse.ts";
+import { formatReport } from "./report.ts";
+import { initialState, isTruncatedThinking, planTurn, type RecoveryState, type TurnFacts } from "./recovery.ts";
 
 const SOURCE = "test-config";
 const LOCAL = { provider: "ollama", id: "qwen3.8-flash-next-iq2_xs" };
 
 function recoveryFor(configText: string, model: ModelRef = LOCAL) {
-	const { config, problems } = parseConfig(configText, SOURCE);
+	const { config, problems } = parseProviderRules(configText, SOURCE);
 	assert.deepEqual(problems, []);
 	return resolveRecovery(config, model);
 }
@@ -66,7 +68,7 @@ test("recovery fields resolve per field: model entry > provider entry > default 
 });
 
 test("bad recovery fields are reported and dropped, good fields survive", () => {
-	const { config, problems } = parseConfig(`{
+	const { config, problems } = parseProviderRules(`{
 		"localProviders": ["ollama", ""],
 		"providers": { "ollama": { "recovery": { "prompt": ["Line one.", "Line two."], "maxAttempts": 0, "thinkingLevel": "ultra", "display": "yes", "unknownField": true } } }
 	}`, SOURCE);
@@ -176,7 +178,7 @@ test("a gated provider plans nothing", () => {
 
 test("an aborted or errored turn does not reset the counter, but still restores the level", () => {
 	const recovery = recoveryFor(`{ "localProviders": ["ollama"] }`);
-	const state = { attempts: 1, pendingRestore: "high", reportedLimit: false };
+	const state: RecoveryState = { attempts: 1, pendingRestore: "high", reportedLimit: false };
 	const { decision, state: next } = planTurn(state, recovery, truncated({ outcome: "error", stopReason: "error" }));
 	assert.equal(decision.restore, "high");
 	assert.equal(decision.action, "none");
@@ -186,7 +188,7 @@ test("an aborted or errored turn does not reset the counter, but still restores 
 });
 
 test("the report shows the recovery settings and the gate", () => {
-	const { config, problems } = parseConfig(`{ "localProviders": ["ollama"], "providers": { "ollama": { "recovery": { "maxAttempts": 2 } } } }`, SOURCE);
+	const { config, problems } = parseProviderRules(`{ "localProviders": ["ollama"], "providers": { "ollama": { "recovery": { "maxAttempts": 2 } } } }`, SOURCE);
 	assert.deepEqual(problems, []);
 	const report = formatReport({ configPath: "/tmp/x.jsonc", result: { config, problems }, model: LOCAL });
 	assert.match(report, /^provider-rules: /);

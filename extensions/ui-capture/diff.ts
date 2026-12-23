@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { publishArtifact, readArtifact, type ArtifactLocation } from "./artifacts.ts";
+import { publishArtifact, readArtifact, type ArtifactDirectory } from "./artifacts/artifacts.ts";
 import { basename } from "node:path";
-import { safeComponent } from "./spec.ts";
-import { combineCleanupErrors } from "./driver.ts"; // driver imports these types only, so this stays one-way
+import { safeComponent } from "./shared/spec.ts";
+import { combineCleanupErrors } from "./errors.ts";
 import type { Box } from "./steps.ts";
 
 export type ShotEvidence = { name?: string; path: string; bounds: Record<string, Box | null> };
@@ -73,7 +73,7 @@ function bounds(value: unknown, image: Pixels, region: string, phase: string): B
 
 // Masks cover the entire before screenshot; red opaque pixels mark differences in the
 // before crop's coordinates, and all other pixels are transparent. Named masks are diff-<name>.png.
-export async function diffScreenshots(options: { dir: ArtifactLocation; before: ShotEvidence[]; after: ShotEvidence[]; diff?: Record<string, unknown>; codec: ImageCodec }): Promise<DiffResult> {
+export async function diffScreenshots(options: { dir: ArtifactDirectory; before: ShotEvidence[]; after: ShotEvidence[]; diff?: Record<string, unknown>; codec: ImageCodec }): Promise<DiffResult> {
 	const config = options.diff ?? {};
 	if (config.screenshot !== undefined && (typeof config.screenshot !== "string" || !config.screenshot)) throw new Error("diff.screenshot must be a screenshot name");
 	const name = config.screenshot as string | undefined;

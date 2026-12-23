@@ -8,9 +8,9 @@ import { join, relative } from "node:path";
 import { symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { CaptureService } from "./capture.ts";
-import { createDriver } from "./driver.ts";
+import { createDriver, type PlaywrightExports } from "./driver.ts";
 import type { ImageCodec } from "./diff.ts";
-import { CaptureServer, type Identity, type OwnedServer, type ServerRuntime } from "./server.ts";
+import { CaptureServer, type Identity, type OwnedServer, type ServerRuntime } from "./server/server.ts";
 import extension from "./index.ts";
 import { main } from "./cli.ts";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ const codec: ImageCodec = { async decode(data) { return { width: 1, height: 1, d
 
 function fake() {
 	const calls: string[] = []; let fail = false, color = 1, launches = 0;
-	const runtime = { locked: async (_key: string, fn: () => Promise<unknown>) => fn(), now: () => Date.now(), probe: async (url: string) => { calls.push(`probe ${url}`); return { healthy: true, listener: true }; } } as ServerRuntime;
+	const runtime = { locked: async <T>(_key: string, fn: () => Promise<T>) => fn(), now: () => Date.now(), probe: async (url: string) => { calls.push(`probe ${url}`); return { healthy: true, listener: true }; } } as Partial<ServerRuntime> as ServerRuntime;
 	const page = {
 		on() {}, context: () => ({ browser: () => browser }), goto: async (url: string) => { calls.push(`goto ${url}`); },
 		locator: (selector: string) => ({ waitFor: async () => { calls.push(`ready ${selector}`); if (fail) throw new Error("hydration failed"); } }),
@@ -31,7 +31,7 @@ function fake() {
 	};
 	const context = { addInitScript: async () => {}, newPage: async () => page, close: async () => { calls.push("context close"); } };
 	const browser = { newContext: async () => context, close: async () => { calls.push("browser close"); } };
-	const playwright = { chromium: { launch: async () => { launches++; return browser; } } };
+	const playwright = { chromium: { launch: async () => { launches++; return browser; } } } as unknown as PlaywrightExports;
 	return { calls, runtime, playwright, page, browser, context, launches: () => launches, fail: () => { fail = true; }, nextColor: () => { color++; } };
 }
 async function fixture(fn: (dir: string, spec: string) => Promise<void>) {
@@ -284,6 +284,7 @@ test("image comparison and isolated canvas context failures are reported togethe
 		f.nextColor();
 		const error = await service.run(process.cwd(), spec, "after").catch((error: unknown) => error);
 		assert.ok((error instanceof AggregateError) === c.combined);
+		assert.ok(error instanceof Error);
 		assert.equal(error.message, c.expected);
 		assert.equal(closed, 1); // the isolated context is closed on successful and failed comparisons alike
 		// A failed comparison cannot leave approvable evidence for this phase or its pair.
@@ -504,13 +505,13 @@ test("session shutdown stops only its own identity and respects keep and replace
 	const records = new Map<string, OwnedServer>(), stopped: Identity[] = [];
 	let serial = 0;
 	const runtime = {
-		locked: async (_key: string, fn: () => Promise<unknown>) => fn(), now: () => 1, pickPort: async () => 4321,
+		locked: async <T>(_key: string, fn: () => Promise<T>) => fn(), now: () => 1, pickPort: async () => 4321,
 		assertLaunchSupported: () => {},
 		probe: async (_url: string, identity?: Identity) => identity ? { listener: true, healthy: true, owned: true } : { listener: false, healthy: false },
 		launch: async () => ({ identity: { pid: ++serial + 10, start: String(serial), boot: "boot" }, logPath: "/log" }),
 		verify: async () => true, stop: async (identity: Identity) => { stopped.push(identity); }, logs: async () => "",
 		load: async (key: string) => records.get(key) ?? null, save: async (record: OwnedServer) => { records.set(record.key, record); }, remove: async (key: string) => { records.delete(key); },
-	} as ServerRuntime;
+	} as Partial<ServerRuntime> as ServerRuntime;
 	const configured = (keep = false) => `feature: tools\nsubphase: 1\ndescription: test\nserver: {start: 'just serve', port: 4321, keep: ${keep}}\nconditions: {entry: /}\nsteps:\n  - screenshot: {name: full}\n`;
 	await writeFile(spec, configured());
 	const prior = new CaptureServer(runtime, []), server = { start: "just serve", port: 4321, keep: false };
@@ -534,7 +535,7 @@ test("URL-mode stop reports no stop and retains the session-owned server for shu
 	const records = new Map<string, OwnedServer>(), stopped: Identity[] = [], probed: string[] = [];
 	let verified = true, serial = 0;
 	const runtime = {
-		locked: async (_key: string, fn: () => Promise<unknown>) => fn(), now: () => 1, pickPort: async () => 4321,
+		locked: async <T>(_key: string, fn: () => Promise<T>) => fn(), now: () => 1, pickPort: async () => 4321,
 		assertLaunchSupported: () => {},
 		probe: async (url: string, identity?: Identity) => {
 			probed.push(url);
@@ -543,7 +544,7 @@ test("URL-mode stop reports no stop and retains the session-owned server for shu
 		launch: async () => ({ identity: { pid: ++serial + 10, start: String(serial), boot: "boot" }, logPath: "/log" }),
 		verify: async () => verified, stop: async (identity: Identity) => { stopped.push(identity); }, logs: async () => "",
 		load: async (key: string) => records.get(key) ?? null, save: async (record: OwnedServer) => { records.set(record.key, record); }, remove: async (key: string) => { records.delete(key); },
-	} as ServerRuntime;
+	} as Partial<ServerRuntime> as ServerRuntime;
 	const configured = (keep: boolean) => text.replace("  url: http://127.0.0.1:1234", `  start: just serve\n  port: 4321\n  keep: ${keep}`);
 	const external = text.replace("http://127.0.0.1:1234", "http://external.example:3000");
 	const service = new CaptureService({ runtime, allowedCommands: [], artifacts: dir });
@@ -585,10 +586,10 @@ test("URL-mode health check and capture run work without the ownership lock whil
 		load: async (loadKey: string) => { events.push(`load ${loadKey}`); return records.get(loadKey) ?? null; },
 		save: async (record: OwnedServer) => { events.push(`save ${record.key}`); records.set(record.key, record); },
 		remove: async (removeKey: string) => { events.push(`remove ${removeKey}`); },
-	} as ServerRuntime;
+	} as Partial<ServerRuntime> as ServerRuntime;
 	const service = new CaptureService({ runtime, allowedCommands: [], codec: () => codec, artifacts: dir, createDriver: options => createDriver({ ...options, playwright: f.playwright }) });
 	await writeFile(spec, text); // an external URL: nothing to record or lock
-	assert.equal((await service.server(process.cwd(), "start", spec)).alive, true);
+	assert.equal(((await service.server(process.cwd(), "start", spec)) as { alive: boolean }).alive, true);
 	assert.match((await service.run(process.cwd(), spec, "before")).url, /127\.0\.0\.1:1234/);
 	assert.deepEqual(events, []); // a stale lock left by another run does not stop it
 	// The same contention still stops a managed server, whose record work must stay under the lock.

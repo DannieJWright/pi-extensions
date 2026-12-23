@@ -4,7 +4,7 @@ import { access, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml } from "../../lib/yaml.ts";
-import { QUERY_SCORES, THINKING_VOCABULARY } from "../../extensions/agent-orchestration/config.ts";
+import { QUERY_SCORES, THINKING_VOCABULARY } from "../../extensions/agent-orchestration/constants.ts";
 
 // These checks read only files inside this skill folder plus the constants exported by the extension, so no
 // personal configuration, home directory, session state, or ledger is touched. The compared values come from the

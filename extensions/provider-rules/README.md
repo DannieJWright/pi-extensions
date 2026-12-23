@@ -30,7 +30,8 @@ problems. The rule is resolved on every run, so a `/model` switch takes effect o
 
 The global config is `~/.pi/agent/provider-rules.jsonc`. The old name
 `provider-prompt-rules.jsonc` is still read when the new one does not exist, and the report says to
-rename it. Example: `configs/provider-rules.example.jsonc`.
+rename it. The fallback is temporary: it is removed at the next minor release, and the CHANGELOG records
+the removal. Rename the file before then. Example: `configs/provider-rules.example.jsonc`.
 
 Each entry sets the rule value, the wording for that level, and the recovery settings for that level.
 Wording and recovery settings are per provider, so two providers can differ.
@@ -130,7 +131,11 @@ process-global, so it applies to every provider in the session, not only the lis
 
 ## Files
 
-- `config.ts` — parse, resolve, render, report. No Pi imports.
+- `config.ts` — the config model: rule vocabulary, recovery settings, per-model resolution. No Pi imports.
+- `parse.ts` — `parseProviderRules`: config text to a config and a list of problems. A JSONC syntax error
+  throws; shape errors are problems.
+- `paths.ts` — where the config file lives, including the legacy name fallback.
+- `report.ts` — `formatReport`, the plain-text report.
 - `recovery.ts` — the decision logic (trigger, gate, counter, level bookkeeping). Pure: takes facts and
   state, returns a decision and the next state. No Pi imports.
 - `index.ts` — the extension: `session_start` load, `before_agent_start` apply, `turn_end` recovery,
