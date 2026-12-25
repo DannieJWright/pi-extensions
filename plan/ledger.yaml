@@ -253,14 +253,14 @@ ledger:
           - 6c9294e2d9eb12484cdb6f2f2016180774f18130
           - 0506b7ca5efd76864050d511aec5e26f8925f454
     - id: submit-requires-verify
-      status: in-progress
+      status: done
       goal: "Make ledger_work submit require a current verify pass and stop running the validation scripts. Plan section 3.3 (submit part) of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Submit is refused without a fresh verify pass and no longer runs validation scripts.
       review: true
       failed_reviews: 1
       findings:
         - id: finding-e06f38f4-66f5-4870-b510-b0a8492e65db
-          status: open
+          status: closed
           details: "Duplicate test name: ledger-lifecycle.test.ts:636 and :674 both declare 'worker submit refuses stale verify pass: new untracked file'. The second test uses later.txt instead of new.txt, providing different coverage but a misleading duplicate name."
           rationale: "Node test runner permits duplicate names, so tests pass, but the duplication obscures test intent and could confuse future maintainers. The criterion specifies coverage for 'a new untracked file', which both tests provide, so the deviation is in test naming, not coverage."
           severity: nit
@@ -268,7 +268,7 @@ ledger:
             - "ledger-lifecycle.test.ts:636-674 test names differ"
           first_found_iteration: 0
         - id: finding-e6e8b438-78c9-4266-9255-8b540e46c8b9
-          status: open
+          status: closed
           details: "Marker test (ledger-lifecycle.test.ts:695-727) uses join(dir, 'script-marker.txt') inside the tracked tree. The fixture .gitignore (test-harness.ts:124) only ignores 'plan/', so the marker is in-tree and not ignored. Criterion specifies 'outside the tracked tree or in an ignored path'. During submit, the marker is untracked and not ignored, so it gets staged and committed. The test checks marker content unchanged (which passes) but does not check filesOut, so the commit side effect is invisible."
           rationale: "The test proves scripts run once in verify and not in submit (core criterion satisfied), but the marker placement deviates from the guidance. The deviation is a test implementation detail that does not affect the implementation's correctness, so it is a nit."
           severity: nit
@@ -276,7 +276,7 @@ ledger:
             - "ledger-lifecycle.test.ts:695-727 marker file location"
           first_found_iteration: 0
         - id: finding-23b1c076-76be-4f91-97cd-a8332968c1d6
-          status: open
+          status: closed
           details: "worker.test.ts:635 'git rm -f src/c.ts' fails silently because src/c.ts is untracked (created via writeFile, not committed). The test ignores the exit code, so the untracked file persists and the subsequent commit includes it. The test still passes (the stale check triggers on HEAD movement, not the untracked file), but the silent failure obscures the test's intent."
           rationale: "The test covers the 'deleted file' scenario correctly (src/a.ts is tracked and deleted via git rm), but the c.ts cleanup failure is a test quality issue. The implementation is correct; the test just has a minor cleanup bug."
           severity: nit
@@ -318,12 +318,13 @@ ledger:
         - extensions/feature-ledger/worker.test.ts
         - extensions/feature-ledger/ledger-lifecycle.test.ts
       limitations: []
-      summary: "Added comprehensive test coverage for ledger_work submit refusing stale verify passes after file edits, new untracked files, deleted files, and new commits. Tests verify that submit correctly rejects when the working tree has changed since the verify pass, and that re-verify is required. All tests pass in isolated environment with proper HEAD tracking."
+      summary: "Fixed three review findings on the submit-requires-verify ledger item: renamed the duplicate test at ledger-lifecycle.test.ts:674 to \"...(later.txt)\", moved the marker test file from the tracked tree to the gitignored plan/ directory, and removed the unnecessary \"git rm -f src/c.ts\" cleanup from worker.test.ts. All tests pass (58/58) and typecheck succeeds."
       commits:
         start: f703c57877b50dc1d3f8ac3972c5a9a005609168
-        end: e14120bee1d7d2121951977a532089337d6127a2
+        end: d931c47b72c3aa55d207ef059cd85f1dec62f91a
         submissions:
           - e14120bee1d7d2121951977a532089337d6127a2
+          - d931c47b72c3aa55d207ef059cd85f1dec62f91a
     - id: read-views-verify-state
       status: todo
       goal: "Show whether a verify pass exists, and its HEAD, in the read views, and hide the fingerprint. Plan section 3.4 item 5 of plan/2026-12-24_ledger-session-claims-and-verify.md."
