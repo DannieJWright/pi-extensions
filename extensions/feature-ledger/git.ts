@@ -2,8 +2,9 @@
 // diff views a start response carries, and the ledger repository lookup. Each helper takes the exec the
 // caller supplies, so these stay testable without a Pi session.
 
+import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, mkdtemp, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { isInside } from "./paths.ts";
@@ -83,6 +84,39 @@ export async function addablePaths(porcelain: string, repoRoot: string, stat: En
 		if (isAddableEntry(info)) paths.push(entry.path);
 	}
 	return paths;
+}
+
+// The fingerprint a verify pass saves and a submit compares against: HEAD plus every working-tree
+// change a submit could commit, with the ledger file excluded (plan 3.4.2). The porcelain status
+// list is the one readWorkPaths uses; the ledger entry is dropped, the rest are sorted by path,
+// and each entry hashes its status code, path, content byte length and content bytes. A file that
+// cannot be read (a deletion, a broken link) hashes a fixed marker. The length prefix keeps the
+// serialization unambiguous when content contains the NUL separators.
+const UNREADABLE_MARKER = "<unreadable>";
+
+export async function workTreeFingerprint(workspace: string, ledgerPath: string, exec: Exec): Promise<string> {
+	const repoRoot = await resolveRepoRoot(workspace, exec);
+	if (!repoRoot) throw new Error(`workspace ${workspace} is not inside a git repository`);
+	const opts: GitContext = { exec, repoRoot, ledgerPath };
+	const head = (await gitResult(opts, ["rev-parse", "HEAD"])).trim();
+	const status = await gitResult(opts, ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"]);
+	const excluded = ledgerRepoPath(opts);
+	const entries = parsePorcelain(status)
+		.filter((entry) => entry.path !== excluded)
+		.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	const hash = createHash("sha256");
+	hash.update(`${head}\0`);
+	for (const entry of entries) {
+		let content: Buffer;
+		try {
+			content = await readFile(join(repoRoot, entry.path));
+		} catch {
+			content = Buffer.from(UNREADABLE_MARKER);
+		}
+		hash.update(`${entry.status}\0${entry.path}\0${content.length}\0`);
+		hash.update(content);
+	}
+	return hash.digest("hex");
 }
 
 export interface PatchView {
