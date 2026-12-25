@@ -51,6 +51,10 @@ entries below are marked **Breaking**.
 - The `agent-orchestration` skill. It tells an agent in another project when to call these tools, how
   to build queries and how to report results. Its resources include an authoring guide that walks the
   user through writing or editing a consumer config file in ordered stages.
+- The `verify` action on `ledger_work`. It runs the item's effective validation scripts for a claimed
+  in-progress item and, on a pass, records the pass in the assignment; on a failure it clears any
+  earlier pass, keeps the claim, and reports the failing script, exit code and log path. The tool
+  description now explains the worker flow: start, then verify, then submit.
 
 ### Changed
 
