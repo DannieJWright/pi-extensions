@@ -169,10 +169,12 @@ ledger:
         submissions:
           - b98388452afc1d901df57ca5510e15fe91badac9
     - id: work-tree-fingerprint
-      status: todo
+      status: done
       goal: "Add a function that computes a fingerprint of HEAD plus every working-tree change a submit could commit, with the ledger file excluded. Plan section 3.4, items 2 and 3, of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Add a tested working-tree fingerprint function for verify passes.
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - ">- A function in extensions/feature-ledger (git.ts or lifecycle.ts) returns a sha256 hex string for a workspace, given the workspace path and the ledger path to exclude."
         - ">- The value changes when any of these change after it was computed - a tracked file's content, a new untracked file, a deleted file, a renamed file, a staged change, or HEAD (a new commit)."
@@ -189,12 +191,18 @@ ledger:
           - extensions/feature-ledger/git.ts
           - extensions/feature-ledger/lifecycle.ts
           - extensions/feature-ledger/ledger-git.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/git.ts
+          - extensions/feature-ledger/ledger-git.test.ts
       tests:
         - extensions/feature-ledger/ledger-git.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Implemented workTreeFingerprint in extensions/feature-ledger/git.ts. The function computes a sha256 hash of the git HEAD plus each porcelain status entry (excluding the ledger path), where each entry includes status code, path, content length, and file content. Eight tests verify the fingerprint is stable on unchanged trees, changes on tracked/untracked/deleted/renamed/staged/HEAD changes, and does NOT change when only the ledger file changes. All validation passed: just test (170 feature-ledger tests pass), tsc --noEmit (clean)."
+      commits:
+        start: 646fd816e49d04b466bde720cad4364e6b524404
+        end: ad92fd78771e472cab4482437c39e60f0e86ae4c
+        submissions:
+          - ad92fd78771e472cab4482437c39e60f0e86ae4c
     - id: ledger-work-verify-action
       status: todo
       goal: "Add the verify action to ledger_work. It runs the validation scripts and, on a pass, saves the pass in the assignment. Plan section 3.3 (verify part) of plan/2026-12-24_ledger-session-claims-and-verify.md."
