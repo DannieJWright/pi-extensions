@@ -14,7 +14,7 @@ import { allowedValues, badShapeProblem, blankValue, checkParsed, FINDING_SEVERI
 import { resolveLedgerPath, resolveWorkspace } from "./paths.ts";
 import { checkFilesystem } from "./filesystem-check.ts";
 import { resolveRepoRoot, type Exec, type ExecResult } from "./git.ts";
-import { orchestrateList, orchestrateNext, releaseClaim, reviewConfigFor, startWork, submitWork, startReview, submitReview, type ItemContext, type NewFinding } from "./lifecycle.ts";
+import { orchestrateList, orchestrateNext, releaseClaim, reviewConfigFor, startWork, submitWork, startReview, submitReview, verifyWork, type ItemContext, type NewFinding } from "./lifecycle.ts";
 import { toolError, toolReply, type ToolReply } from "../../lib/tool-reply.ts";
 
 // The same path argument on every tool. It is never required: without it the path comes
@@ -29,10 +29,10 @@ const nonEmptyString = () => ({ type: "string", minLength: 1 });
 // the schema and the guard at call time, so an action is named once per tool. Vocabularies the model owns,
 // such as finding severity below, are referenced through the exported arrays in model.ts rather than copied.
 const ORCHESTRATE_ACTIONS = ["list", "next"] as const;
-const WORK_ACTIONS = ["start", "submit"] as const;
+const WORK_ACTIONS = ["start", "verify", "submit"] as const;
 const REVIEW_ACTIONS = ["start", "submit"] as const;
 const [ORCHESTRATE_LIST, ORCHESTRATE_NEXT] = ORCHESTRATE_ACTIONS;
-const [WORK_START, WORK_SUBMIT] = WORK_ACTIONS;
+const [WORK_START, WORK_VERIFY, WORK_SUBMIT] = WORK_ACTIONS;
 const [REVIEW_START, REVIEW_SUBMIT] = REVIEW_ACTIONS;
 
 // The argument shapes the schemas below accept, one type per tool. A call is validated against the schema before
@@ -42,7 +42,7 @@ type GetParams = PathArgument & { id: string };
 type CheckParams = PathArgument;
 type OrchestrateParams = PathArgument & { action: typeof ORCHESTRATE_LIST | typeof ORCHESTRATE_NEXT };
 type ReleaseClaimParams = PathArgument & { id: string };
-type WorkParams = PathArgument & ({ action: typeof WORK_START; id: string } | { action: typeof WORK_SUBMIT; id: string; commit_message: string; summary: string; limitations?: string[]; empty_commit?: boolean });
+type WorkParams = PathArgument & ({ action: typeof WORK_START; id: string } | { action: typeof WORK_VERIFY; id: string } | { action: typeof WORK_SUBMIT; id: string; commit_message: string; summary: string; limitations?: string[]; empty_commit?: boolean });
 type ReviewParams = PathArgument & ({ action: typeof REVIEW_START; id: string } | { action: typeof REVIEW_SUBMIT; id: string; commit_message: string; close_findings?: string[]; new_findings?: NewFinding[] });
 
 const GET_PARAMS = toolSchema<GetParams>({
@@ -73,6 +73,11 @@ const WORK_PARAMS = toolSchema<WorkParams>({
 		{
 			type: "object",
 			properties: { action: { const: WORK_START }, id: nonEmptyString(), path: PATH_PROPERTY },
+			required: ["action", "id"], additionalProperties: false,
+		},
+		{
+			type: "object",
+			properties: { action: { const: WORK_VERIFY }, id: nonEmptyString(), path: PATH_PROPERTY },
 			required: ["action", "id"], additionalProperties: false,
 		},
 		{
@@ -296,7 +301,7 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_work",
 		label: "Ledger work",
-		description: `Start or submit worker work. Start claims a todo or eligible in-progress item for the calling session and returns full item, effective config, pending findings and implementation/ledger diff views; the failed-review limit blocks start only. Submit requires the same session ID, runs validations and commits work, so a held claim still completes at the cap. empty_commit is only for an explained review fix. Claims fence stale sequential runs, not concurrent writers. The four patch previews share one 4 KiB budget per response; each oversized view writes its full patch to an artifact, and once the allowance is used up the result gives files and stat with a note pointing at the artifacts. ${PATH_DESCRIPTION}`,
+		description: `Start, verify and submit worker work; the worker flow is start, then verify, then submit. Start claims a todo or eligible in-progress item for the calling session and returns full item, effective config, pending findings and implementation/ledger diff views; the failed-review limit blocks start only. Verify runs the validation scripts for a claimed in-progress item and, on a pass, records the pass in the assignment; on a failure it clears any earlier pass, keeps the claim and reports the failing script, exit code and log path. Submit requires the same session ID, runs validations and commits work, so a held claim still completes at the cap. empty_commit is only for an explained review fix. Claims fence stale sequential runs, not concurrent writers. The four patch previews share one 4 KiB budget per response; each oversized view writes its full patch to an artifact, and once the allowance is used up the result gives files and stat with a note pointing at the artifacts. ${PATH_DESCRIPTION}`,
 		parameters: WORK_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(WORK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -305,6 +310,11 @@ export default function featureLedger(pi: LedgerHost): void {
 				const item = findItem(ledger, params.id, gate.path);
 				const opts = await itemContext(ctx, gate.path, ledger, item);
 				if (params.action === WORK_START) return jsonReply(await startWork({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined }));
+				if (params.action === WORK_VERIFY) {
+					const result = await verifyWork({ ...opts, agentId: sessionId, logDir: process.env.TMPDIR || undefined });
+					if (result.rejected) return toolError("ledger_work", `rejected by ${result.script} (exit ${result.exit}); claim retained\nFull output: ${result.logPath}\nLast output:\n${result.lastOutput}`);
+					return jsonReply({ scripts: result.scripts, head: result.head, log_path: result.logPath });
+				}
 				const result = await submitWork({ ...opts, agentId: sessionId, commitMessage: params.commit_message, summary: params.summary, limitations: params.limitations ?? [], emptyCommit: params.empty_commit, logDir: process.env.TMPDIR || undefined });
 				if (result.rejected) return toolError("ledger_work", `rejected by ${result.script} (exit ${result.exit}); claim retained\nFull output: ${result.logPath}\nLast output:\n${result.lastOutput}`);
 				const warning = result.outOfRepo.length ? `\nwarning: changes outside ${opts.workspace} are not committed:\n${result.outOfRepo.map((file) => `- ${file}`).join("\n")}` : "";

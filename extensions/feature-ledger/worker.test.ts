@@ -400,3 +400,174 @@ test("ledger_work limitations as JSON text records two entries", async () => {
 		assert.deepEqual((await readItem(path)).limitations.slice(-2), ["no focus ring", "slow"]);
 	} finally { await cleanup(); }
 });
+
+// --- ledger_work verify action ---
+
+const verifyArgs = (path: string) => ({ action: "verify", id: "alpha", path });
+
+test("ledger_work verify schema accepts id and optional path and nothing else", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		const schema = compile(api.tools.ledger_work.parameters);
+		assert.ok(schema.check({ action: "verify", id: "alpha" }));
+		assert.ok(schema.check({ action: "verify", id: "alpha", path }));
+		assert.ok(!schema.check({ action: "verify" }), "id is required");
+		assert.ok(!schema.check({ action: "verify", id: "alpha", commit_message: "x" }), "submit-only argument is not accepted");
+		assert.ok(!schema.check({ action: "verify", id: "alpha", agent_id: "a" }), "agent_id is not accepted");
+		assert.ok(!schema.check({ action: "verify", id: "alpha", claim_token: "t" }), "claim_token is not accepted");
+	} finally { await cleanup(); }
+});
+
+test("ledger_work verify refuses each precondition with no ledger change", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		let before = await readFile(path, "utf8");
+		// status todo: refuse before any other check
+		assert.match((await call(api, dir, verifyArgs(path))).content[0].text, /worker verify requires in-progress/);
+		assert.equal(await readFile(path, "utf8"), before);
+		const head = (await exec("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
+		await start(api, dir, path);
+		before = await readFile(path, "utf8");
+		// different session: refuse on the claim
+		const otherCtx = createFakeContext(dir, "other-session");
+		assert.match((await invoke(api.tools.ledger_work, verifyArgs(path), otherCtx)).content[0].text, /no matching worker claim/);
+		assert.equal(await readFile(path, "utf8"), before);
+		// branch mismatch: refuse on the branch
+		await changeItem(path, item => { item.branch = "wrong-branch"; });
+		before = await readFile(path, "utf8");
+		assert.match((await call(api, dir, verifyArgs(path))).content[0].text, /wrong-branch/);
+		assert.equal(await readFile(path, "utf8"), before);
+		await changeItem(path, item => { delete item.branch; });
+		// missing expected HEAD: refuse
+		await changeItem(path, item => { delete item.commits.expected; });
+		before = await readFile(path, "utf8");
+		assert.match((await call(api, dir, verifyArgs(path))).content[0].text, /lacks the expected HEAD/);
+		assert.equal(await readFile(path, "utf8"), before);
+		await changeItem(path, item => { item.commits.expected = head; });
+		// real-changes rule with failed_reviews 0: refuse before scripts run
+		before = await readFile(path, "utf8");
+		assert.match((await call(api, dir, verifyArgs(path))).content[0].text, /no implementation changes/);
+		assert.equal(await readFile(path, "utf8"), before);
+	} finally { await cleanup(); }
+});
+
+test("ledger_work verify continues with no changes when failed_reviews is above zero", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		await start(api, dir, path);
+		await changeItem(path, item => { item.failed_reviews = 1; item.assignment!.id = "alpha-1-worker"; });
+		const result = await call(api, dir, verifyArgs(path));
+		assert.ok(!result.isError, result.content[0].text);
+		assert.deepEqual(JSON.parse(result.content[0].text).scripts, ["echo base-ok"]);
+	} finally { await cleanup(); }
+});
+
+test("ledger_work verify refuses when HEAD moved after start", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		await start(api, dir, path);
+		assert.equal((await exec("git", ["commit", "--allow-empty", "-m", "move"], dir)).code, 0);
+		const before = await readFile(path, "utf8");
+		assert.match((await call(api, dir, verifyArgs(path))).content[0].text, /HEAD moved since worker start/);
+		assert.equal(await readFile(path, "utf8"), before);
+	} finally { await cleanup(); }
+});
+
+test("ledger_work verify passes with scripts and records head and fingerprint", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		const brief = await start(api, dir, path);
+		// A fresh start writes an assignment without verified.
+		assert.equal(brief.item.assignment.verified, undefined);
+		await writeFile(join(dir, "src/a.ts"), "implementation\n");
+		const result = await call(api, dir, verifyArgs(path));
+		assert.ok(!result.isError, result.content[0].text);
+		const body = JSON.parse(result.content[0].text);
+		assert.deepEqual(body.scripts, ["echo base-ok"]);
+		assert.equal(body.head, brief.item.commits.expected);
+		assert.ok(body.log_path);
+		const log = await readFile(body.log_path, "utf8");
+		assert.match(log, /\$ echo base-ok/);
+		assert.match(log, /base-ok/);
+		const item = await readItem(path);
+		assert.ok(item.assignment!.verified);
+		assert.equal(item.assignment!.verified!.head, brief.item.commits.expected);
+		assert.match(item.assignment!.verified!.fingerprint, /^[0-9a-f]{64}$/);
+	} finally { await cleanup(); }
+});
+
+test("ledger_work verify passes with no scripts and an empty script list", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		await start(api, dir, path);
+		await writeFile(join(dir, "src/a.ts"), "implementation\n");
+		await changeItem(path, item => { item.validation_scripts = []; });
+		const result = await call(api, dir, verifyArgs(path));
+		assert.ok(!result.isError, result.content[0].text);
+		const body = JSON.parse(result.content[0].text);
+		assert.deepEqual(body.scripts, []);
+		assert.ok(body.head);
+		assert.ok(body.log_path);
+		assert.ok((await readItem(path)).assignment!.verified);
+	} finally { await cleanup(); }
+});
+
+test("ledger_work verify failure clears an earlier pass and keeps the claim", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		await start(api, dir, path);
+		await writeFile(join(dir, "src/a.ts"), "implementation\n");
+		const pass = await call(api, dir, verifyArgs(path));
+		assert.ok(!pass.isError, pass.content[0].text);
+		assert.ok((await readItem(path)).assignment!.verified);
+		await changeItem(path, item => { item.validation_scripts = ["echo fail; exit 7"]; });
+		await writeFile(join(dir, "src/a.ts"), "second change\n");
+		const fail = await call(api, dir, verifyArgs(path));
+		assert.ok(fail.isError);
+		assert.match(fail.content[0].text, /rejected by echo fail; exit 7 \(exit 7\); claim retained/);
+		const item = await readItem(path);
+		assert.equal(item.assignment!.agent_id, "test-session");
+		assert.equal(item.assignment!.verified, undefined);
+	} finally { await cleanup(); }
+});
+
+test("ledger_work verify from a different session is refused", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		await start(api, dir, path);
+		await writeFile(join(dir, "src/a.ts"), "implementation\n");
+		const before = await readFile(path, "utf8");
+		const otherCtx = createFakeContext(dir, "other-session");
+		const result = await invoke(api.tools.ledger_work, verifyArgs(path), otherCtx);
+		assert.ok(result.isError);
+		assert.match(result.content[0].text, /no matching worker claim/);
+		assert.equal(await readFile(path, "utf8"), before);
+		assert.equal((await readItem(path)).assignment!.verified, undefined);
+	} finally { await cleanup(); }
+});
+
+test("ledger_work a fresh start after release carries no old verify pass", async () => {
+	const { dir, path, cleanup } = await setup(false);
+	try {
+		const api = createFakeApi(); featureLedger(api);
+		await start(api, dir, path);
+		await writeFile(join(dir, "src/a.ts"), "implementation\n");
+		const pass = await call(api, dir, verifyArgs(path));
+		assert.ok(!pass.isError, pass.content[0].text);
+		assert.ok((await readItem(path)).assignment!.verified);
+		// The orchestrator releases the claim by id, then a fresh start writes no verified.
+		const released = await invoke(api.tools.ledger_release_claim, { id: "alpha", path }, createFakeContext(dir));
+		assert.ok(!released.isError, released.content[0].text);
+		assert.equal((await readItem(path)).assignment, undefined);
+		const brief = await start(api, dir, path);
+		assert.equal(brief.item.assignment.verified, undefined);
+	} finally { await cleanup(); }
+});
