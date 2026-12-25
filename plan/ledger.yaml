@@ -1,91 +1,59 @@
 ledger:
-  description: >
-    Session-based ledger claims and a separate verify step for ledger work. Plan:
-    plan/2026-12-24_ledger-session-claims-and-verify.md. Read the plan before you start any item;
-    section numbers below refer to it. Note for every worker and reviewer: this ledger is driven by
-    the feature-ledger extension that is installed in your session, which is the OLD version (agent_id
-    and claim_token arguments, no verify action). The code you change is the NEW version. Do not
-    expect the tools you call to behave like the code you are writing.
+  description: "Session-based ledger claims and a separate verify step for ledger work. Plan: plan/2026-12-24_ledger-session-claims-and-verify.md. Read the plan before you start any item; section numbers below refer to it. Note for every worker and reviewer: this ledger is driven by the feature-ledger extension that is installed in your session, which is the OLD version (agent_id and claim_token arguments, no verify action). The code you change is the NEW version. Do not expect the tools you call to behave like the code you are writing."
   workspace: .
   branch: plan-ledger-worker-claim-submission-split
   max_failed_reviews: 5
   validation_scripts:
-    # Commands of this repository. `just test` runs every check and test group, including
-    # feature-ledger check and test, the skill tests and the permission sample tests.
-    # `just typecheck` is not part of `just test`, so it is listed too.
     - just test
     - just typecheck
-
   features:
     - id: harness-session-id
-      status: todo
-      review: true
-      goal: >
-        Give the feature-ledger test harness a fake session ID, so later items can test claims that
-        are tied to the calling session. Plan section 4 (Code, item 4) and section 5 (Constraints,
-        item 2) of plan/2026-12-24_ledger-session-claims-and-verify.md.
+      status: done
+      goal: "Give the feature-ledger test harness a fake session ID, so later items can test claims that are tied to the calling session. Plan section 4 (Code, item 4) and section 5 (Constraints, item 2) of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Add a settable fake session ID to the feature-ledger test harness.
+      review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
-        - >-
-          FakeContext in extensions/feature-ledger/test-harness.ts has a sessionManager object with a
-          getSessionId() method, the same method name Pi exposes on the real tool context.
-        - >-
-          createFakeContext(cwd) returns a context whose getSessionId() gives a fixed, non-empty test
-          session ID by default.
-        - >-
-          A test can make a context with a different session ID, and a context whose session ID is
-          blank, so later items can test "another session" and "no session" cases. An optional second
-          argument to createFakeContext, or a small helper, is enough.
-        - >-
-          extensions/feature-ledger/test-harness.test.ts covers the default ID, a custom ID and the
-          blank case.
+        - ">- FakeContext in extensions/feature-ledger/test-harness.ts has a sessionManager object with a getSessionId() method, the same method name Pi exposes on the real tool context."
+        - ">- createFakeContext(cwd) returns a context whose getSessionId() gives a fixed, non-empty test session ID by default."
+        - ">- A test can make a context with a different session ID, and a context whose session ID is blank, so later items can test \"another session\" and \"no session\" cases. An optional second argument to createFakeContext, or a small helper, is enough."
+        - ">- extensions/feature-ledger/test-harness.test.ts covers the default ID, a custom ID and the blank case."
         - No tool code changes in this item. All existing tests still pass unchanged.
       constraints:
-        - >-
-          The harness must never read a real session, the HOME directory, PI_SESSION_ID or any other
-          real environment value. The IDs are fixed strings in the test code.
+        - ">- The harness must never read a real session, the HOME directory, PI_SESSION_ID or any other real environment value. The IDs are fixed strings in the test code."
         - Keep it small. Do not add other fake session-manager methods that nothing uses.
       files:
         in:
           - extensions/feature-ledger/test-harness.ts
           - extensions/feature-ledger/test-harness.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/test-harness.test.ts
+          - extensions/feature-ledger/test-harness.ts
       tests:
         - extensions/feature-ledger/test-harness.test.ts
       limitations: []
-      summary: ''
-      commits: {}
-
+      summary: "Added a settable fake session ID to the feature-ledger test harness. FakeContext now has a sessionManager object with getSessionId() matching Pi's real tool context. createFakeContext(cwd, sessionId) returns a fixed non-empty session ID by default and accepts custom or blank overrides. Test-harness.test.ts covers all three cases. All 159 feature-ledger tests pass, typecheck passes, full just test suite exits 0."
+      commits:
+        start: d091cb974e6826771d807f9c344eae7655c32a8b
+        end: 3e347a9a6dcbcc2f25d352130ec054e13b163fe5
+        submissions:
+          - 3e347a9a6dcbcc2f25d352130ec054e13b163fe5
     - id: release-claim-by-id
       status: todo
-      review: true
-      goal: >
-        Make ledger_release_claim take only the item id and an optional path, with no identity
-        match. It is a tool for the orchestrator only. Plan section 3.2 of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: "Make ledger_release_claim take only the item id and an optional path, with no identity match. It is a tool for the orchestrator only. Plan section 3.2 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: ledger_release_claim takes only id and optional path and clears any held claim.
+      review: true
       acceptance_criteria:
-        - >-
-          The ledger_release_claim schema in extensions/feature-ledger/index.ts has only id (required)
-          and path (optional). The schema keeps additionalProperties false, so a call that sends
-          agent_id or claim_token is refused.
-        - >-
-          releaseClaim in extensions/feature-ledger/lifecycle.ts no longer compares agent_id or
-          claim_token. It clears the item's assignment and changes nothing else (status, findings,
-          commits and every other field stay the same).
-        - It still refuses an item that has no assignment, and an unknown item id.
-        - It still runs the shared validation gate first, as every ledger tool does.
-        - >-
-          The tool description says it is for the orchestrator (the parent session) after it has
-          established that the run stopped. The description does not mention a token.
-        - >-
-          Tests in extensions/feature-ledger cover release by id, the no-assignment refusal, an
-          unknown id, a refused agent_id or claim_token argument, and that status is unchanged.
-          Update the existing release tests (for example in ledger-lifecycle.test.ts,
-          error-shapes.test.ts and orchestration.test.ts) instead of deleting their coverage.
+        - ">- The ledger_release_claim schema in extensions/feature-ledger/index.ts has only id (required) and path (optional). The schema keeps additionalProperties false, so a call that sends agent_id or claim_token is refused."
+        - ">- releaseClaim in extensions/feature-ledger/lifecycle.ts no longer compares agent_id or claim_token. It clears the item's assignment and changes nothing else (status, findings, commits and every other field stay the same)."
+        - "It still refuses an item that has no assignment, and an unknown item id."
+        - "It still runs the shared validation gate first, as every ledger tool does."
+        - ">- The tool description says it is for the orchestrator (the parent session) after it has established that the run stopped. The description does not mention a token."
+        - ">- Tests in extensions/feature-ledger cover release by id, the no-assignment refusal, an unknown id, a refused agent_id or claim_token argument, and that status is unchanged. Update the existing release tests (for example in ledger-lifecycle.test.ts, error-shapes.test.ts and orchestration.test.ts) instead of deleting their coverage."
       constraints:
         - Do not change ledger_work or ledger_review in this item.
-        - Do not change skill files, the README or the changelog in this item; later items do that.
+        - "Do not change skill files, the README or the changelog in this item; later items do that."
         - Do not change the assignment shape in model.ts in this item.
       files:
         in:
@@ -98,66 +66,31 @@ ledger:
         - extensions/feature-ledger/ledger-lifecycle.test.ts
         - extensions/feature-ledger/error-shapes.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: session-claim-identity
       status: todo
+      goal: Tie worker and reviewer claims to the calling session instead of an agent_id argument and a claim token. Remove claim_token from the code and the ledger. Plan section 3.1 of plan/2026-12-24_ledger-session-claims-and-verify.md.
+      short_goal: "Claims for both roles use the caller's session ID; claim_token is removed."
       review: true
-      goal: >
-        Tie worker and reviewer claims to the calling session instead of an agent_id argument and a
-        claim token. Remove claim_token from the code and the ledger. Plan section 3.1 of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
-      short_goal: Claims for both roles use the caller's session ID; claim_token is removed.
       acceptance_criteria:
-        - >-
-          Each ledger_work and ledger_review call reads the caller's session ID with
-          ctx.sessionManager.getSessionId(). It does not read the PI_SESSION_ID environment variable,
-          because a foreground subagent runs inside the parent process.
+        - ">- Each ledger_work and ledger_review call reads the caller's session ID with ctx.sessionManager.getSessionId(). It does not read the PI_SESSION_ID environment variable, because a foreground subagent runs inside the parent process."
         - A call where the session ID is missing or blank is refused before any ledger write.
-        - >-
-          The ledger_work start and submit schemas and the ledger_review start and submit schemas no
-          longer list agent_id or claim_token. The schemas keep additionalProperties false, so a call
-          that sends either one is refused.
-        - >-
-          Start (both roles) stores the session ID in assignment.agent_id. assignment.id keeps its
-          current form, <feature-id>-<failed-reviews>-<role>. No claim_token is generated or written.
-          Start results no longer contain a token.
-        - >-
-          Submit (both roles) is accepted only when the stored assignment.agent_id equals the caller's
-          session ID and the role matches. A different session is refused and makes no commit and no
-          ledger change.
-        - >-
-          A reviewer claims with its own session ID from its own ledger_review start. The worker's
-          session ID plays no part in a review submission. A test shows a worker session and a
-          different reviewer session each submit their own step on the same item.
-        - >-
-          generateClaimToken and the newClaimToken option are removed from
-          extensions/feature-ledger/lifecycle.ts. claim_token is removed from the Assignment type and
-          from the required assignment keys in extensions/feature-ledger/model.ts.
-        - >-
-          The gate in model.ts no longer requires claim_token. It still requires non-empty id and
-          agent_id, an allowed role consistent with the status, and the id form above.
-        - >-
-          Tool descriptions for ledger_work and ledger_review no longer mention agent_id or a claim
-          token; they say the claim is tied to the calling session.
-        - >-
-          Existing tests that pass agent_id or claim_token, or that pin the old claim error wording,
-          are updated to the new behaviour, not deleted (worker.test.ts, reviewer.test.ts,
-          ledger-lifecycle.test.ts, ledger-paths.test.ts, ledger-model.test.ts, error-shapes.test.ts,
-          orchestration.test.ts, and any others that fail).
-        - >-
-          extensions/feature-ledger/test-fixtures.ts and any fixture ledgers that contain claim_token
-          are updated.
+        - ">- The ledger_work start and submit schemas and the ledger_review start and submit schemas no longer list agent_id or claim_token. The schemas keep additionalProperties false, so a call that sends either one is refused."
+        - ">- Start (both roles) stores the session ID in assignment.agent_id. assignment.id keeps its current form, <feature-id>-<failed-reviews>-<role>. No claim_token is generated or written. Start results no longer contain a token."
+        - ">- Submit (both roles) is accepted only when the stored assignment.agent_id equals the caller's session ID and the role matches. A different session is refused and makes no commit and no ledger change."
+        - ">- A reviewer claims with its own session ID from its own ledger_review start. The worker's session ID plays no part in a review submission. A test shows a worker session and a different reviewer session each submit their own step on the same item."
+        - ">- generateClaimToken and the newClaimToken option are removed from extensions/feature-ledger/lifecycle.ts. claim_token is removed from the Assignment type and from the required assignment keys in extensions/feature-ledger/model.ts."
+        - ">- The gate in model.ts no longer requires claim_token. It still requires non-empty id and agent_id, an allowed role consistent with the status, and the id form above."
+        - ">- Tool descriptions for ledger_work and ledger_review no longer mention agent_id or a claim token; they say the claim is tied to the calling session."
+        - ">- Existing tests that pass agent_id or claim_token, or that pin the old claim error wording, are updated to the new behaviour, not deleted (worker.test.ts, reviewer.test.ts, ledger-lifecycle.test.ts, ledger-paths.test.ts, ledger-model.test.ts, error-shapes.test.ts, orchestration.test.ts, and any others that fail)."
+        - ">- extensions/feature-ledger/test-fixtures.ts and any fixture ledgers that contain claim_token are updated."
       constraints:
-        - >-
-          No compatibility path for old claims. A ledger that still has claim_token in an assignment
-          does not need special handling (assignment sub-keys are not allow-listed, so it is simply
-          ignored).
+        - ">- No compatibility path for old claims. A ledger that still has claim_token in an assignment does not need special handling (assignment sub-keys are not allow-listed, so it is simply ignored)."
         - Do not add an agent label field. agent_id is the session ID and nothing else.
         - Do not add the verify action in this item.
         - Use the harness session ID support from item harness-session-id. Tests never read a real session.
-        - Do not change skill files, the README or the changelog in this item.
+        - "Do not change skill files, the README or the changelog in this item."
       files:
         in:
           - extensions/feature-ledger/index.ts
@@ -174,35 +107,22 @@ ledger:
         - extensions/feature-ledger/ledger-model.test.ts
         - extensions/feature-ledger/error-shapes.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: assignment-verified-model
       status: todo
-      review: true
-      goal: >
-        Add the optional verified record (head and fingerprint) to a worker assignment in the ledger
-        model and its validation gate. Plan section 3.4, items 1 and 4, of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: "Add the optional verified record (head and fingerprint) to a worker assignment in the ledger model and its validation gate. Plan section 3.4, items 1 and 4, of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: The model and gate accept assignment.verified with head and fingerprint on a worker claim.
+      review: true
       acceptance_criteria:
-        - >-
-          The Assignment type in extensions/feature-ledger/model.ts has an optional verified field
-          with two string fields, head and fingerprint.
-        - >-
-          The gate accepts a worker assignment with verified, where head and fingerprint are both
-          non-empty strings.
-        - >-
-          The gate refuses verified on a reviewer assignment, verified that is not a mapping, and a
-          missing or blank head or fingerprint. Each refusal is a problem line that names the item and
-          the field, in the same style as the other assignment problem lines.
-        - >-
-          The serializer writes verified back unchanged, so a parse then write round trip keeps it
-          (shape shown in plan section 3.4 item 1).
+        - ">- The Assignment type in extensions/feature-ledger/model.ts has an optional verified field with two string fields, head and fingerprint."
+        - ">- The gate accepts a worker assignment with verified, where head and fingerprint are both non-empty strings."
+        - ">- The gate refuses verified on a reviewer assignment, verified that is not a mapping, and a missing or blank head or fingerprint. Each refusal is a problem line that names the item and the field, in the same style as the other assignment problem lines."
+        - ">- The serializer writes verified back unchanged, so a parse then write round trip keeps it (shape shown in plan section 3.4 item 1)."
         - extensions/feature-ledger/ledger-model.test.ts covers every case above.
       constraints:
-        - Model and gate only. No tool writes verified yet; later items do that.
-        - Keep the field inside assignment, so clearing the assignment clears the pass.
+        - "Model and gate only. No tool writes verified yet; later items do that."
+        - "Keep the field inside assignment, so clearing the assignment clears the pass."
       files:
         in:
           - extensions/feature-ledger/model.ts
@@ -211,34 +131,22 @@ ledger:
       tests:
         - extensions/feature-ledger/ledger-model.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: work-tree-fingerprint
       status: todo
-      review: true
-      goal: >
-        Add a function that computes a fingerprint of HEAD plus every working-tree change a submit
-        could commit, with the ledger file excluded. Plan section 3.4, items 2 and 3, of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: "Add a function that computes a fingerprint of HEAD plus every working-tree change a submit could commit, with the ledger file excluded. Plan section 3.4, items 2 and 3, of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Add a tested working-tree fingerprint function for verify passes.
+      review: true
       acceptance_criteria:
-        - >-
-          A function in extensions/feature-ledger (git.ts or lifecycle.ts) returns a sha256 hex string
-          for a workspace, given the workspace path and the ledger path to exclude.
-        - >-
-          The value changes when any of these change after it was computed - a tracked file's content,
-          a new untracked file, a deleted file, a renamed file, a staged change, or HEAD (a new commit).
+        - ">- A function in extensions/feature-ledger (git.ts or lifecycle.ts) returns a sha256 hex string for a workspace, given the workspace path and the ledger path to exclude."
+        - ">- The value changes when any of these change after it was computed - a tracked file's content, a new untracked file, a deleted file, a renamed file, a staged change, or HEAD (a new commit)."
         - The value does not change when only the ledger file changes.
         - The value is the same when it is computed twice on an unchanged tree.
-        - >-
-          Suggested method (the worker may choose another that meets the rules above) - take the same
-          porcelain status list readWorkPaths uses with the ledger path excluded, sort by path, and
-          hash HEAD plus each entry's status code, path and current file content, with a fixed marker
-          for a deleted file.
+        - ">- Suggested method (the worker may choose another that meets the rules above) - take the same porcelain status list readWorkPaths uses with the ledger path excluded, sort by path, and hash HEAD plus each entry's status code, path and current file content, with a fixed marker for a deleted file."
         - Tests in temporary git repositories cover every case above.
       constraints:
-        - No new dependencies. Use node:crypto and the existing git helpers.
+        - "No new dependencies. Use node:crypto and the existing git helpers."
         - Do not wire the function into any tool in this item.
         - Tests use temporary repositories only.
       files:
@@ -250,51 +158,25 @@ ledger:
       tests:
         - extensions/feature-ledger/ledger-git.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: ledger-work-verify-action
       status: todo
-      review: true
-      goal: >
-        Add the verify action to ledger_work. It runs the validation scripts and, on a pass, saves the
-        pass in the assignment. Plan section 3.3 (verify part) of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: "Add the verify action to ledger_work. It runs the validation scripts and, on a pass, saves the pass in the assignment. Plan section 3.3 (verify part) of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Add ledger_work action verify that runs validation scripts and records a pass.
+      review: true
       acceptance_criteria:
-        - >-
-          The ledger_work schema in extensions/feature-ledger/index.ts accepts action verify with id
-          (required) and path (optional) and nothing else. The tool description explains the order
-          start, verify, submit.
-        - >-
-          Verify checks, in order, status in-progress, a worker claim held by the calling session,
-          the branch and the expected HEAD. Each failure is refused with no ledger change.
-        - >-
-          Verify applies the real-changes rule before it runs scripts. With no implementation changes
-          and failed_reviews 0 it is refused. With failed_reviews above 0 it continues, because the
-          later submit may use empty_commit.
-        - >-
-          Verify runs the effective validation scripts in order from the workspace and stops at the
-          first failure, reusing runValidationScripts. With no scripts it passes with an empty list.
-        - After the scripts, it checks that HEAD and the branch did not move.
-        - >-
-          On a pass it computes the fingerprint (item work-tree-fingerprint) after the scripts ran,
-          writes assignment.verified with head and fingerprint, writes the ledger, and returns the
-          scripts that ran, the HEAD and the path of a log file with the full output of all scripts.
-        - >-
-          On a failure it removes any earlier assignment.verified, writes the ledger, keeps the claim,
-          and returns an error result with the failing script, exit code, log path and last 20 lines
-          of output, the same shape submit returns today for a failed script.
-        - >-
-          A fresh ledger_work start writes an assignment without verified, so a new claim never has
-          an old pass.
-        - >-
-          Tests cover each refusal, a pass with scripts, a pass with no scripts, a failure that clears
-          an earlier pass, the claim kept after a failure, and a verify from a different session.
+        - ">- The ledger_work schema in extensions/feature-ledger/index.ts accepts action verify with id (required) and path (optional) and nothing else. The tool description explains the order start, verify, submit."
+        - ">- Verify checks, in order, status in-progress, a worker claim held by the calling session, the branch and the expected HEAD. Each failure is refused with no ledger change."
+        - ">- Verify applies the real-changes rule before it runs scripts. With no implementation changes and failed_reviews 0 it is refused. With failed_reviews above 0 it continues, because the later submit may use empty_commit."
+        - ">- Verify runs the effective validation scripts in order from the workspace and stops at the first failure, reusing runValidationScripts. With no scripts it passes with an empty list."
+        - "After the scripts, it checks that HEAD and the branch did not move."
+        - ">- On a pass it computes the fingerprint (item work-tree-fingerprint) after the scripts ran, writes assignment.verified with head and fingerprint, writes the ledger, and returns the scripts that ran, the HEAD and the path of a log file with the full output of all scripts."
+        - ">- On a failure it removes any earlier assignment.verified, writes the ledger, keeps the claim, and returns an error result with the failing script, exit code, log path and last 20 lines of output, the same shape submit returns today for a failed script."
+        - ">- A fresh ledger_work start writes an assignment without verified, so a new claim never has an old pass."
+        - ">- Tests cover each refusal, a pass with scripts, a pass with no scripts, a failure that clears an earlier pass, the claim kept after a failure, and a verify from a different session."
       constraints:
-        - >-
-          Do not change submit in this item; it still runs the scripts. The next item changes it.
-          Every existing test must keep passing.
+        - ">- Do not change submit in this item; it still runs the scripts. The next item changes it. Every existing test must keep passing."
         - Reviewers get no verify action.
         - Tests use the fake session ID from the harness and temporary repositories only.
       files:
@@ -306,47 +188,24 @@ ledger:
       tests:
         - extensions/feature-ledger/worker.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: submit-requires-verify
       status: todo
-      review: true
-      goal: >
-        Make ledger_work submit require a current verify pass and stop running the validation
-        scripts. Plan section 3.3 (submit part) of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: "Make ledger_work submit require a current verify pass and stop running the validation scripts. Plan section 3.3 (submit part) of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Submit is refused without a fresh verify pass and no longer runs validation scripts.
+      review: true
       acceptance_criteria:
-        - >-
-          The ledger_work submit schema has id, commit_message, summary, and optional limitations,
-          empty_commit and path.
-        - >-
-          Submit checks status, a worker claim held by the calling session, the branch and the
-          expected HEAD, as before.
-        - Submit is refused, with no commit and no ledger change, when assignment.verified is absent.
-        - >-
-          Submit is refused as stale, with no commit and no ledger change, when HEAD differs from
-          verified.head or the recomputed fingerprint differs from verified.fingerprint. The message
-          tells the agent to run verify again.
-        - >-
-          The real-changes rule and the empty_commit rule stay (empty_commit only when
-          failed_reviews is above 0).
-        - >-
-          Submit does not run the validation scripts. The script run and the moved-HEAD and branch
-          checks after scripts are removed from submitWork (they now live in verify).
-        - >-
-          Submit stages, commits and records the submission as before. Clearing the assignment also
-          clears the pass.
-        - >-
-          Tests cover - submit without a pass; stale after a file edit, a new untracked file, a
-          deleted file and a new commit; a fresh pass that commits; and that scripts run once in
-          verify and not in submit (use a script that appends to a marker file outside the tracked
-          tree or in an ignored path).
-        - The empty_commit review-fix path works through verify then submit, with a test.
-        - >-
-          All existing submit tests are updated to call verify first. Their coverage is kept, not
-          deleted.
+        - ">- The ledger_work submit schema has id, commit_message, summary, and optional limitations, empty_commit and path."
+        - ">- Submit checks status, a worker claim held by the calling session, the branch and the expected HEAD, as before."
+        - "Submit is refused, with no commit and no ledger change, when assignment.verified is absent."
+        - ">- Submit is refused as stale, with no commit and no ledger change, when HEAD differs from verified.head or the recomputed fingerprint differs from verified.fingerprint. The message tells the agent to run verify again."
+        - ">- The real-changes rule and the empty_commit rule stay (empty_commit only when failed_reviews is above 0)."
+        - ">- Submit does not run the validation scripts. The script run and the moved-HEAD and branch checks after scripts are removed from submitWork (they now live in verify)."
+        - ">- Submit stages, commits and records the submission as before. Clearing the assignment also clears the pass."
+        - ">- Tests cover - submit without a pass; stale after a file edit, a new untracked file, a deleted file and a new commit; a fresh pass that commits; and that scripts run once in verify and not in submit (use a script that appends to a marker file outside the tracked tree or in an ignored path)."
+        - "The empty_commit review-fix path works through verify then submit, with a test."
+        - ">- All existing submit tests are updated to call verify first. Their coverage is kept, not deleted."
       constraints:
         - Reviewer submit is unchanged in this item except for what session-claim-identity did.
         - Tests use temporary repositories and the fake session ID only.
@@ -361,28 +220,19 @@ ledger:
         - extensions/feature-ledger/worker.test.ts
         - extensions/feature-ledger/ledger-lifecycle.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: read-views-verify-state
       status: todo
-      review: true
-      goal: >
-        Show whether a verify pass exists, and its HEAD, in the read views, and hide the fingerprint.
-        Plan section 3.4 item 5 of plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: "Show whether a verify pass exists, and its HEAD, in the read views, and hide the fingerprint. Plan section 3.4 item 5 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Read views show the verify pass and HEAD but never the fingerprint.
+      review: true
       acceptance_criteria:
-        - >-
-          ledger_get_feature, ledger_orchestrate list and next, and the ledger_work and ledger_review
-          start results show assignment.verified.head when a pass exists, and show no verified field
-          when it does not.
+        - ">- ledger_get_feature, ledger_orchestrate list and next, and the ledger_work and ledger_review start results show assignment.verified.head when a pass exists, and show no verified field when it does not."
         - None of these outputs contains the fingerprint value.
-        - >-
-          Tests cover an item with a pass and one without, for ledger_get_feature and
-          ledger_orchestrate, and check the fingerprint string does not appear in the output text or
-          details.
+        - ">- Tests cover an item with a pass and one without, for ledger_get_feature and ledger_orchestrate, and check the fingerprint string does not appear in the output text or details."
       constraints:
-        - Do not change what is written to the ledger file; this is only about what the tools return.
+        - "Do not change what is written to the ledger file; this is only about what the tools return."
       files:
         in:
           - extensions/feature-ledger/index.ts
@@ -392,36 +242,22 @@ ledger:
       tests:
         - extensions/feature-ledger/orchestration.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: permission-example-release
       status: todo
-      review: true
-      goal: >
-        Stop giving ledger_release_claim to subagents in the permission example and its generator
-        samples. Plan section 3.5 of plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: Stop giving ledger_release_claim to subagents in the permission example and its generator samples. Plan section 3.5 of plan/2026-12-24_ledger-session-claims-and-verify.md.
       short_goal: No subagent gets ledger_release_claim in the permission example.
+      review: true
       acceptance_criteria:
-        - >-
-          In configs/permissions.example.src.jsonc, the ledgerTools fragment no longer lists
-          ledger_release_claim in tools+ or mutationTools+, and the comment above it is correct.
-        - >-
-          The main-session modes keep their entries for ledger_release_claim (Plan denies, Build
-          allows). ledger_work keeps its per-mode entries.
-        - >-
-          extensions/permission-mode-generator/sample.expected.json is regenerated or edited to match
-          the example, so no subagent output allows ledger_release_claim.
-        - >-
-          extensions/permission-mode-generator/sample-integration.test.ts lists and checks match the
-          change, and a test asserts that no subagent fragment contains ledger_release_claim.
-        - >-
-          extensions/permission-mode-generator/README.md (the example near line 130) and
-          extensions/permission-mode-generator/test-fixtures/detached-hook-probe.ts are updated if
-          they show subagent access to ledger_release_claim.
+        - ">- In configs/permissions.example.src.jsonc, the ledgerTools fragment no longer lists ledger_release_claim in tools+ or mutationTools+, and the comment above it is correct."
+        - ">- The main-session modes keep their entries for ledger_release_claim (Plan denies, Build allows). ledger_work keeps its per-mode entries."
+        - ">- extensions/permission-mode-generator/sample.expected.json is regenerated or edited to match the example, so no subagent output allows ledger_release_claim."
+        - ">- extensions/permission-mode-generator/sample-integration.test.ts lists and checks match the change, and a test asserts that no subagent fragment contains ledger_release_claim."
+        - ">- extensions/permission-mode-generator/README.md (the example near line 130) and extensions/permission-mode-generator/test-fixtures/detached-hook-probe.ts are updated if they show subagent access to ledger_release_claim."
       constraints:
-        - Do not change the generator's merge rules or code; only the example, samples, test and docs.
-        - Tests must not read the user's real permission files.
+        - "Do not change the generator's merge rules or code; only the example, samples, test and docs."
+        - "Tests must not read the user's real permission files."
       files:
         in:
           - configs/permissions.example.src.jsonc
@@ -433,44 +269,25 @@ ledger:
       tests:
         - extensions/permission-mode-generator/sample-integration.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: skill-core-docs
       status: todo
+      goal: "Update the core feature-ledger skill text for session claims, the verify step and release by id. Plan sections 3.1, 3.2, 3.3 and 3.6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
+      short_goal: "Update SKILL.md, implementation-flow.md, writing-flow.md and ledger.yaml for the new flow."
       review: true
-      goal: >
-        Update the core feature-ledger skill text for session claims, the verify step and release by
-        id. Plan sections 3.1, 3.2, 3.3 and 3.6 of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
-      short_goal: Update SKILL.md, implementation-flow.md, writing-flow.md and ledger.yaml for the new flow.
       acceptance_criteria:
-        - >-
-          skills/feature-ledger/SKILL.md Safety section says claims are tied to the calling session and
-          fence stale sequential runs; no tokens. The release sentence says only the orchestrator
-          releases, by item id, after it establishes the run stopped.
-        - >-
-          skills/feature-ledger/references/implementation-flow.md tool contract lists ledger_work
-          start, verify and submit with their real arguments, ledger_review start and submit, and
-          ledger_release_claim with id and optional path. No agent_id or claim_token argument appears.
-        - >-
-          Its work order says - start, implement, call verify (which runs the validation scripts),
-          fix and verify again on failure, then submit with commit message, summary and limitations.
-          It says not to run the full test suite before submit; targeted tests for debugging are fine.
-        - Its Common issues cover a submit refused for no pass, a stale pass, and a different session.
-        - >-
-          skills/feature-ledger/references/writing-flow.md describes assignment as id, role, agent_id
-          (the session ID) and optional verified (head and fingerprint), and drops claim_token.
+        - ">- skills/feature-ledger/SKILL.md Safety section says claims are tied to the calling session and fence stale sequential runs; no tokens. The release sentence says only the orchestrator releases, by item id, after it establishes the run stopped."
+        - ">- skills/feature-ledger/references/implementation-flow.md tool contract lists ledger_work start, verify and submit with their real arguments, ledger_review start and submit, and ledger_release_claim with id and optional path. No agent_id or claim_token argument appears."
+        - ">- Its work order says - start, implement, call verify (which runs the validation scripts), fix and verify again on failure, then submit with commit message, summary and limitations. It says not to run the full test suite before submit; targeted tests for debugging are fine."
+        - "Its Common issues cover a submit refused for no pass, a stale pass, and a different session."
+        - ">- skills/feature-ledger/references/writing-flow.md describes assignment as id, role, agent_id (the session ID) and optional verified (head and fingerprint), and drops claim_token."
         - skills/feature-ledger/references/ledger.yaml is updated only if it shows an assignment.
-        - >-
-          No file changed here names a just recipe or script of this repository (AGENTS.md rule for
-          skill files).
-        - >-
-          Skill tests that pin the old text (extensions/feature-ledger/skill.test.ts) are updated, and
-          a test asserts no file under skills/feature-ledger mentions claim_token.
+        - ">- No file changed here names a just recipe or script of this repository (AGENTS.md rule for skill files)."
+        - ">- Skill tests that pin the old text (extensions/feature-ledger/skill.test.ts) are updated, and a test asserts no file under skills/feature-ledger mentions claim_token."
       constraints:
         - Short plain sentences. Do not restate merge-keyword rules or agent inheritance.
-        - Do not change the agent workflow files or subagents files in this item; the next item does.
+        - "Do not change the agent workflow files or subagents files in this item; the next item does."
       files:
         in:
           - skills/feature-ledger/SKILL.md
@@ -482,44 +299,20 @@ ledger:
       tests:
         - extensions/feature-ledger/skill.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: skill-agent-workflows
       status: todo
+      goal: "Update the worker, reviewer and orchestrator workflows and the subagent prompts for session claims and the verify step, and drop AGENT_ID. Plan section 3.6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
+      short_goal: "Update agent workflow files and subagent prompts; remove tokens and AGENT_ID."
       review: true
-      goal: >
-        Update the worker, reviewer and orchestrator workflows and the subagent prompts for session
-        claims and the verify step, and drop AGENT_ID. Plan section 3.6 of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
-      short_goal: Update agent workflow files and subagent prompts; remove tokens and AGENT_ID.
       acceptance_criteria:
-        - >-
-          skills/feature-ledger/references/agents/worker-workflow.md describes start, implement,
-          verify, fix and verify again on failure, then submit. It tells the worker not to run the
-          full test suite before submit and allows targeted tests for debugging. The tests report
-          field takes the verify result (scripts and log path) plus any targeted tests and finding
-          checks.
-        - >-
-          skills/feature-ledger/references/agents/reviewer-workflow.md steps 1 and 3 and its example
-          call contain no agent_id or claim_token. The reviewer still requires item ID, pinned ledger
-          path and original session root.
-        - >-
-          skills/feature-ledger/references/agents/orchestrator-workflow.md says the orchestrator does
-          not run validation or any verification; the tooling runs it through verify. It no longer
-          builds <feature-id>-<failed-reviews>-<role> agent IDs for delegates. Routing by route stays.
-          The recovery section releases by item id only, after establishing the run stopped, and may
-          compare the stored agent_id (from ledger_get_feature) with the child's session ID.
-        - >-
-          skills/feature-ledger/subagents/worker.md, ui-worker.md and reviewer.md have no AGENT_ID
-          placeholder and no token text.
-        - >-
-          No file under skills/feature-ledger tells an agent to keep, send or match a token or an
-          agent ID, and none names a just recipe or script of this repository.
-        - >-
-          skills/feature-ledger/orchestrator.test.mjs and extensions/feature-ledger/skill.test.ts are
-          updated to the new text. Tests assert no AGENT_ID in the subagents files, that the worker
-          workflow names verify, and that the orchestrator workflow says it does not run validation.
+        - ">- skills/feature-ledger/references/agents/worker-workflow.md describes start, implement, verify, fix and verify again on failure, then submit. It tells the worker not to run the full test suite before submit and allows targeted tests for debugging. The tests report field takes the verify result (scripts and log path) plus any targeted tests and finding checks."
+        - ">- skills/feature-ledger/references/agents/reviewer-workflow.md steps 1 and 3 and its example call contain no agent_id or claim_token. The reviewer still requires item ID, pinned ledger path and original session root."
+        - ">- skills/feature-ledger/references/agents/orchestrator-workflow.md says the orchestrator does not run validation or any verification; the tooling runs it through verify. It no longer builds <feature-id>-<failed-reviews>-<role> agent IDs for delegates. Routing by route stays. The recovery section releases by item id only, after establishing the run stopped, and may compare the stored agent_id (from ledger_get_feature) with the child's session ID."
+        - ">- skills/feature-ledger/subagents/worker.md, ui-worker.md and reviewer.md have no AGENT_ID placeholder and no token text."
+        - ">- No file under skills/feature-ledger tells an agent to keep, send or match a token or an agent ID, and none names a just recipe or script of this repository."
+        - ">- skills/feature-ledger/orchestrator.test.mjs and extensions/feature-ledger/skill.test.ts are updated to the new text. Tests assert no AGENT_ID in the subagents files, that the worker workflow names verify, and that the orchestrator workflow says it does not run validation."
       constraints:
         - Short plain sentences. Keep the existing return contract fields.
         - Do not restate merge-keyword rules or agent inheritance.
@@ -537,39 +330,21 @@ ledger:
         - skills/feature-ledger/orchestrator.test.mjs
         - extensions/feature-ledger/skill.test.ts
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
-
     - id: readme-and-changelog
       status: todo
-      review: true
-      goal: >
-        Update the feature-ledger README and the CHANGELOG for session claims, the verify action,
-        release by id and the permission example. Plan section 6 of
-        plan/2026-12-24_ledger-session-claims-and-verify.md.
+      goal: "Update the feature-ledger README and the CHANGELOG for session claims, the verify action, release by id and the permission example. Plan section 6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Update extensions/feature-ledger/README.md and CHANGELOG.md for the new tool surface.
+      review: true
       acceptance_criteria:
-        - >-
-          extensions/feature-ledger/README.md tool list shows ledger_work start, verify and submit with
-          their real arguments, ledger_review without agent_id and claim_token, and
-          ledger_release_claim with id and optional path. Its Safety section has no tokens and says
-          release is for the orchestrator only.
-        - >-
-          CHANGELOG.md Unreleased entries that describe ledger_release_claim with agent_id and
-          claim_token (Upgrading item 1 near line 19, and the entries near lines 67 and 74) are edited
-          to the final shape, not contradicted by new entries.
-        - >-
-          CHANGELOG.md Unreleased has entries, marked Breaking where they break a setup, for - claims
-          tied to the calling session with agent_id and claim_token no longer accepted; the new verify
-          action; submit refused without a current or with a stale verify pass and no longer running
-          scripts; release by id only; the permission example no longer giving release to subagents;
-          and the new refusal for a call with no session ID.
-        - >-
-          The changelog does not quote error message text, name internal functions, or mention this
-          repository's just recipes.
+        - ">- extensions/feature-ledger/README.md tool list shows ledger_work start, verify and submit with their real arguments, ledger_review without agent_id and claim_token, and ledger_release_claim with id and optional path. Its Safety section has no tokens and says release is for the orchestrator only."
+        - ">- CHANGELOG.md Unreleased entries that describe ledger_release_claim with agent_id and claim_token (Upgrading item 1 near line 19, and the entries near lines 67 and 74) are edited to the final shape, not contradicted by new entries."
+        - ">- CHANGELOG.md Unreleased has entries, marked Breaking where they break a setup, for - claims tied to the calling session with agent_id and claim_token no longer accepted; the new verify action; submit refused without a current or with a stale verify pass and no longer running scripts; release by id only; the permission example no longer giving release to subagents; and the new refusal for a call with no session ID."
+        - ">- The changelog does not quote error message text, name internal functions, or mention this repository's just recipes."
       constraints:
         - Follow the Changelog rules in AGENTS.md.
-        - Documentation only; verified by reading. No code change.
+        - "Documentation only; verified by reading. No code change."
       files:
         in:
           - extensions/feature-ledger/README.md
@@ -577,5 +352,5 @@ ledger:
         out: []
       tests: []
       limitations: []
-      summary: ''
+      summary: ""
       commits: {}
