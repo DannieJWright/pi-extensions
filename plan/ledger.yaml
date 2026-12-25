@@ -40,7 +40,7 @@ ledger:
         submissions:
           - 3e347a9a6dcbcc2f25d352130ec054e13b163fe5
     - id: release-claim-by-id
-      status: todo
+      status: done
       goal: "Make ledger_release_claim take only the item id and an optional path, with no identity match. It is a tool for the orchestrator only. Plan section 3.2 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: ledger_release_claim takes only id and optional path and clears any held claim.
       review: true
@@ -61,18 +61,29 @@ ledger:
           - extensions/feature-ledger/lifecycle.ts
           - extensions/feature-ledger/ledger-lifecycle.test.ts
           - extensions/feature-ledger/error-shapes.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/error-shapes.test.ts
+          - extensions/feature-ledger/index.ts
+          - extensions/feature-ledger/ledger-lifecycle.test.ts
+          - extensions/feature-ledger/lifecycle.ts
+          - extensions/feature-ledger/orchestration.test.ts
       tests:
         - extensions/feature-ledger/ledger-lifecycle.test.ts
         - extensions/feature-ledger/error-shapes.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "ledger_release_claim now takes only id (required) and optional path; a call sending agent_id or claim_token is refused by the schema. releaseClaim clears the item's assignment by id with no identity match and changes nothing else. Updated the release coverage in ledger-lifecycle.test.ts, error-shapes.test.ts and orchestration.test.ts instead of deleting it. Full just test suite passes (feature-ledger 159 pass, typecheck clean)."
+      commits:
+        start: ec3b2df3859ac030012b196bb62470c35a88c4c5
+        end: 2fff5cbcc92a360a1c8867f9e16d13f0634dbec6
+        submissions:
+          - 2fff5cbcc92a360a1c8867f9e16d13f0634dbec6
     - id: session-claim-identity
-      status: todo
+      status: done
       goal: Tie worker and reviewer claims to the calling session instead of an agent_id argument and a claim token. Remove claim_token from the code and the ledger. Plan section 3.1 of plan/2026-12-24_ledger-session-claims-and-verify.md.
       short_goal: "Claims for both roles use the caller's session ID; claim_token is removed."
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - ">- Each ledger_work and ledger_review call reads the caller's session ID with ctx.sessionManager.getSessionId(). It does not read the PI_SESSION_ID environment variable, because a foreground subagent runs inside the parent process."
         - A call where the session ID is missing or blank is refused before any ledger write.
@@ -100,15 +111,31 @@ ledger:
           - extensions/feature-ledger/worker.test.ts
           - extensions/feature-ledger/reviewer.test.ts
           - extensions/feature-ledger/ledger-model.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/error-shapes.test.ts
+          - extensions/feature-ledger/index.ts
+          - extensions/feature-ledger/ledger-git.test.ts
+          - extensions/feature-ledger/ledger-lifecycle.test.ts
+          - extensions/feature-ledger/ledger-model.test.ts
+          - extensions/feature-ledger/ledger-paths.test.ts
+          - extensions/feature-ledger/lifecycle.ts
+          - extensions/feature-ledger/model.ts
+          - extensions/feature-ledger/orchestration.test.ts
+          - extensions/feature-ledger/reviewer.test.ts
+          - extensions/feature-ledger/skill.test.ts
+          - extensions/feature-ledger/worker.test.ts
       tests:
         - extensions/feature-ledger/worker.test.ts
         - extensions/feature-ledger/reviewer.test.ts
         - extensions/feature-ledger/ledger-model.test.ts
         - extensions/feature-ledger/error-shapes.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Claims are tied to the calling session ID; removed claim tokens and agent_id parameters."
+      commits:
+        start: 2fff5cbcc92a360a1c8867f9e16d13f0634dbec6
+        end: ac63f980af0265423bf69e44a2bb8dd0c1e4f4c2
+        submissions:
+          - ac63f980af0265423bf69e44a2bb8dd0c1e4f4c2
     - id: assignment-verified-model
       status: todo
       goal: "Add the optional verified record (head and fingerprint) to a worker assignment in the ledger model and its validation gate. Plan section 3.4, items 1 and 4, of plan/2026-12-24_ledger-session-claims-and-verify.md."
