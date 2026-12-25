@@ -127,8 +127,8 @@ callable; use distinct names for variants. Agent discovery priority is defined i
     "agents": {
       "worker-ledger": {
         "extends": ["workerBase"],
-        "tools+": ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "ledger_release_claim"],
-        "mutationTools+": ["ledger_work", "ledger_review", "ledger_release_claim"]
+        "tools+": ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review"],
+        "mutationTools+": ["ledger_work", "ledger_review"]
       },
       "worker-gittools": {
         "extends": ["workerBase"],

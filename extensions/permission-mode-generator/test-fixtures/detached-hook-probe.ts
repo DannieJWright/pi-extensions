@@ -31,7 +31,7 @@ try {
   session.extensionRunner.onError((error: unknown) => { throw error; });
   await session.extensionRunner.emit({ type: "session_start", reason: "startup" });
   await new Promise(resolve => setTimeout(resolve, 100));
-  for (const name of ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "ledger_release_claim", "git_r_status"]) {
+  for (const name of ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "git_r_status"]) {
     assert.ok(session.getActiveToolNames().includes(name), name);
     const decision = await session.extensionRunner.emitToolCall({ type: "tool_call", toolCallId: name, toolName: name, input: {} });
     assert.notEqual(decision?.block, true, name);

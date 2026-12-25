@@ -14,8 +14,10 @@ import { isObject } from "../../lib/objects.ts";
 const repo = repositoryRoot;
 const sample = join(repo, "configs/permissions.example.src.jsonc");
 const gitTools = ["git_r_diff", "git_r_status", "git_r_log", "git_r_show"];
-const ledgerTools = ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "ledger_release_claim"];
+const ledgerTools = ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review"];
+// Ledger mutation tools the main session writes with; subagents are granted a narrower set.
 const ledgerWriters = ["ledger_work", "ledger_review", "ledger_release_claim"];
+const subagentLedgerWriters = ["ledger_work", "ledger_review"];
 const orchestrateTools = ["orchestrate_providers", "orchestrate_complexities", "orchestrate_check"];
 const captureTools = ["capture_server", "capture_run", "capture_check"];
 
@@ -161,8 +163,14 @@ test("deployed sample composes agents, prompt, and mode policies", async () => {
       assert.deepEqual(new Set(overrides[name].tools), new Set([...tools, ...gitTools, ...(name === "worker" ? ledgerTools : [])]));
       assert.ok(overrides[name].subagentOnlyExtensions.some((p: string) => p.endsWith("/git-tools/index.ts")));
     }
-    assert.deepEqual(overrides.worker.mutationTools, ledgerWriters);
+    assert.deepEqual(overrides.worker.mutationTools, subagentLedgerWriters);
     assert.ok(overrides.worker.subagentOnlyExtensions.some((p: string) => p.endsWith("/feature-ledger/index.ts")));
+    // No subagent is granted ledger_release_claim; releasing claims stays with the main session.
+    for (const name of Object.keys(overrides)) {
+      assert.ok(!(overrides[name].tools as string[]).includes("ledger_release_claim"), `${name}: subagent tools must not include ledger_release_claim`);
+      const mt = overrides[name].mutationTools as string[] | undefined;
+      if (mt) assert.ok(!mt.includes("ledger_release_claim"), `${name}: subagent mutationTools must not include ledger_release_claim`);
+    }
     // Each required phrase is asserted on its own, so order inside a line does not matter, and no full body is asserted.
     // Every message names the referenced file the phrase comes from, so the run shows which part contributed what.
     const prompt = overrides.reviewer.systemPrompt;
