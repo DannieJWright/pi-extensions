@@ -326,10 +326,12 @@ ledger:
           - e14120bee1d7d2121951977a532089337d6127a2
           - d931c47b72c3aa55d207ef059cd85f1dec62f91a
     - id: read-views-verify-state
-      status: todo
+      status: done
       goal: "Show whether a verify pass exists, and its HEAD, in the read views, and hide the fingerprint. Plan section 3.4 item 5 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Read views show the verify pass and HEAD but never the fingerprint.
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - ">- ledger_get_feature, ledger_orchestrate list and next, and the ledger_work and ledger_review start results show assignment.verified.head when a pass exists, and show no verified field when it does not."
         - None of these outputs contains the fingerprint value.
@@ -341,12 +343,19 @@ ledger:
           - extensions/feature-ledger/index.ts
           - extensions/feature-ledger/lifecycle.ts
           - extensions/feature-ledger/orchestration.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/index.ts
+          - extensions/feature-ledger/lifecycle.ts
+          - extensions/feature-ledger/orchestration.test.ts
       tests:
         - extensions/feature-ledger/orchestration.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Read views (ledger_get_feature, ledger_orchestrate list+next, and start results) now show assignment.verified.head when a pass exists and never the fingerprint. Tests cover item with pass and without."
+      commits:
+        start: 045d4c69957c215958d77b5a2a51212a686d4693
+        end: 74a5a1f173b0809f5cff7f057ae3018d96a0efc0
+        submissions:
+          - 74a5a1f173b0809f5cff7f057ae3018d96a0efc0
     - id: permission-example-release
       status: todo
       goal: Stop giving ledger_release_claim to subagents in the permission example and its generator samples. Plan section 3.5 of plan/2026-12-24_ledger-session-claims-and-verify.md.
