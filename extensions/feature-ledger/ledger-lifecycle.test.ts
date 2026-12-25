@@ -671,7 +671,7 @@ test("worker submit refuses stale verify pass: deleted file", async () => {
 	} finally { await cleanup(); }
 });
 
-test("worker submit refuses stale verify pass: new untracked file", async () => {
+test("worker submit refuses stale verify pass: new untracked file (later.txt)", async () => {
 	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
 	try {
 		await ensureParent(join(dir, "src.txt"));
@@ -696,21 +696,21 @@ test("worker submit commits without running scripts after fresh verify", async (
 	const { dir, branch, path, cleanup } = await setupRepo(fixture);
 	try {
 		// Set the SCRIPT_MARKER_FILE environment variable for this test
-		process.env.SCRIPT_MARKER_FILE = join(dir, "script-marker.txt");
+		process.env.SCRIPT_MARKER_FILE = join(dir, "plan", "script-marker.txt");
 		await ensureParent(join(dir, "src.txt"));
 		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "src.txt"), "initial work\n");
 		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
 		// Verify should have run the script and created the marker file
-		const markerAfterVerify = await readFile(join(dir, "script-marker.txt"), "utf8");
+		const markerAfterVerify = await readFile(join(dir, "plan", "script-marker.txt"), "utf8");
 		assert.match(markerAfterVerify, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
 		// Submit should NOT run the script again
 		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir }));
 		// Submit no longer returns rejected; check the result is not an error
 		assert.ok(result.commit, "submit did not produce a commit");
 		// The marker file should have the same timestamp (script did not run again)
-		const markerAfterSubmit = await readFile(join(dir, "script-marker.txt"), "utf8");
+		const markerAfterSubmit = await readFile(join(dir, "plan", "script-marker.txt"), "utf8");
 		assert.equal(markerAfterSubmit, markerAfterVerify);
 	} finally { 
 		delete process.env.SCRIPT_MARKER_FILE;

@@ -636,8 +636,6 @@ test("ledger_work submit refuses stale verify pass after file edit, untracked fi
 		const staleUntracked = await call(api, dir, submitArgs);
 		assert.ok(staleUntracked.isError);
 		assert.match(staleUntracked.content[0].text, /stale verify pass; run ledger_work verify again/);
-		// Remove the untracked file.
-		await exec("git", ["rm", "-f", "src/c.ts"], dir);
 		
 		// 3. Deleted file: delete a tracked file after verify.
 		await writeFile(join(dir, "src/a.ts"), "implementation\n");
