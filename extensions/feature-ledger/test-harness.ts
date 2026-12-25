@@ -48,8 +48,18 @@ export interface FakeApi {
 	tools: Record<string, ToolDefinition>;
 }
 
+// Fixed and non-empty: the harness never reads a real session, so session-scoped claim tests
+// use this constant and the explicit IDs passed to createFakeContext.
+export const TEST_SESSION_ID = "test-session";
+
+// Same method name Pi exposes on the real tool context: ctx.sessionManager.getSessionId().
+export interface FakeSessionManager {
+	getSessionId(): string;
+}
+
 export interface FakeContext {
 	cwd: string;
+	sessionManager: FakeSessionManager;
 }
 
 export async function exec(command: string, args: string[], cwdOrOptions: string | { cwd?: string }): Promise<ExecResult> {
@@ -98,8 +108,8 @@ export function createFakeApi(): FakeApi {
 	return api;
 }
 
-export function createFakeContext(cwd: string): FakeContext {
-	return { cwd };
+export function createFakeContext(cwd: string, sessionId: string = TEST_SESSION_ID): FakeContext {
+	return { cwd, sessionManager: { getSessionId: () => sessionId } };
 }
 
 // A temporary git repository with a ledger at the resolved default path, mirroring the

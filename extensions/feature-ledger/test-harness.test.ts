@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveRepoRoot } from "./git.ts";
-import { createFakeContext, exec, invoke, setupRepo, type ToolDefinition } from "./test-harness.ts";
+import { createFakeContext, exec, invoke, setupRepo, TEST_SESSION_ID, type ToolDefinition } from "./test-harness.ts";
 
 const fixture = `ledger:
   branch: {BRANCH}
@@ -249,6 +249,18 @@ test("invoke validates the original arguments when prepareArguments returns its 
 	};
 	await invoke(tool, { names: ["a", "b"] }, createFakeContext("/unused"));
 	assert.deepEqual(received, [{ names: ["a", "b"] }]);
+});
+
+test("fake context provides a fixed session ID by default and per-call overrides", () => {
+	const defaultCtx = createFakeContext("/unused");
+	assert.equal(defaultCtx.sessionManager.getSessionId(), TEST_SESSION_ID);
+	assert.notEqual(defaultCtx.sessionManager.getSessionId(), "");
+
+	const customCtx = createFakeContext("/unused", "other-session");
+	assert.equal(customCtx.sessionManager.getSessionId(), "other-session");
+
+	const blankCtx = createFakeContext("/unused", "");
+	assert.equal(blankCtx.sessionManager.getSessionId(), "");
 });
 
 test("invoke rejects with Pi's validation error and never reaches execute", async () => {
