@@ -20,6 +20,17 @@ import { ensureParent, isInside, prefixFromRoot } from "./paths.ts";
 // The tool-owned states are the model statuses without review; see STATUSES in model.ts.
 export type LedgerState = Exclude<ItemStatus, "review">;
 
+// The read views show whether a verify pass exists and the HEAD it is for, never the fingerprint: the
+// fingerprint is what submit compares against and a reader has no use for it. Assignment is the only
+// field a read view returns that can carry verified, so the view narrows it to head only.
+export type AssignmentView = Omit<Assignment, "verified"> & { verified?: { head: string } };
+
+export function readAssignment(assignment: Assignment | undefined): AssignmentView | undefined {
+	if (!assignment) return undefined;
+	const { verified, ...rest } = assignment;
+	return verified ? { ...rest, verified: { head: verified.head } } : rest;
+}
+
 // Orchestration reads are read-only. Order is file order; nothing here writes the ledger.
 // branch is only present when the file has it. It is an author-written label, not a git read.
 // An item with no short_goal value is an error here: parseLedger reports it as a problem but
@@ -42,7 +53,7 @@ export function orchestrateList(ledger: Ledger) {
 			id: item.id, status: item.status, short_goal: requireShortGoal(item),
 			workspace: itemWorkspace(ledger, item), commits: item.commits,
 			...(item.route ? { route: item.route } : {}),
-			assignment: item.assignment ?? null,
+			assignment: readAssignment(item.assignment) ?? null,
 			failed_reviews: item.failed_reviews ?? 0,
 			config: effectiveReviewConfig(ledger, item),
 			capped: isReviewCapped(ledger, item),
@@ -129,8 +140,9 @@ export interface ItemContext extends GitContext {
 export type SubmitResult = { commit: string; filesOut: string[]; outOfRepo: string[] };
 
 // What startWork and startReview return: the claimed item and everything the delegate needs to start.
+// item.assignment is the read view (head only, no fingerprint), the same narrowing every read view applies.
 export interface StartResult {
-	item: LedgerItem;
+	item: Omit<LedgerItem, "assignment"> & { assignment?: AssignmentView };
 	config: { enabled: boolean; max_failed_reviews: number; validation_scripts: string[] };
 	pending_findings: Finding[];
 	workspace: string;
@@ -181,7 +193,7 @@ async function claimStart(opts: StartOptions, item: LedgerItem, role: Assignment
 	}
 	item.assignment = { id: `${item.id}-${item.failed_reviews ?? 0}-${role}`, role, agent_id: opts.agentId };
 	await writeLedger(opts.ledgerPath, opts.ledger, `${role} start could not write the claim; ledger write may be partial, inspect ${opts.ledgerPath} before retrying`);
-	return { item, config: reviewConfigFor(opts.ledger, item), pending_findings: (item.findings ?? []).filter((finding) => finding.status === "open"), workspace: opts.workspace, cumulative_diff, latest_diff };
+	return { item: { ...item, assignment: readAssignment(item.assignment) }, config: reviewConfigFor(opts.ledger, item), pending_findings: (item.findings ?? []).filter((finding) => finding.status === "open"), workspace: opts.workspace, cumulative_diff, latest_diff };
 }
 
 export async function startWork(opts: StartOptions): Promise<StartResult> {

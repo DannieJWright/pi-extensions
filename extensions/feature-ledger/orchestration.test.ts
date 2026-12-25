@@ -133,6 +133,52 @@ test("ledger_get_feature exposes full item and release fences a stale session ac
   } finally { await cleanup(); }
 });
 
+test("read views show the verify head but never the fingerprint", async () => {
+  const { dir, path, cleanup } = await setupRepo(fixture);
+  try {
+    const api = createFakeApi(); featureLedger(api);
+    // Start and verify todo to create a pass, leaving retry and review unassigned. The ledger file keeps
+    // the fingerprint (that write is unchanged); the read views must not.
+    const start = json(await call(api, dir, "ledger_work", { action: "start", id: "todo", path }, "pass-session"));
+    assert.equal(start.item.assignment.verified, undefined, "a fresh start has no verify pass");
+    await writeFile(join(dir, "work.txt"), "work\n");
+    const verified = await call(api, dir, "ledger_work", { action: "verify", id: "todo", path }, "pass-session");
+    assert.ok(!verified.isError, verified.content[0].text);
+    const ledger = parseLedger(await readFile(path, "utf8")).ledger!;
+    const pass = ledger.features.find((f) => f.id === "todo")!.assignment!.verified!;
+    assert.ok(pass.head && pass.fingerprint);
+    // Every read view must show the head and never the fingerprint, in the text and in details.
+    const assertClean = (result: { content: [{ text: string }]; details?: Record<string, unknown> }, label: string) => {
+      assert.ok(!result.content[0].text.includes(pass.fingerprint), `${label} leaked the fingerprint`);
+      assert.ok(!JSON.stringify(result.details ?? {}).includes(pass.fingerprint), `${label} details leaked the fingerprint`);
+    };
+    const read = async (name: string, params: Record<string, unknown>, sessionId?: string) => {
+      const result = await call(api, dir, name, params, sessionId);
+      assertClean(result, `${name} ${JSON.stringify(params)}`);
+      return json(result);
+    };
+    // ledger_get_feature: the item with a pass shows the head and nothing else under verified.
+    const todoFeature = await read("ledger_get_feature", { id: "todo", path });
+    assert.equal(todoFeature.item.assignment.verified.head, pass.head);
+    assert.deepEqual(Object.keys(todoFeature.item.assignment.verified), ["head"]);
+    // ledger_get_feature: items without a pass carry no assignment.
+    assert.equal((await read("ledger_get_feature", { id: "retry", path })).item.assignment, undefined);
+    assert.equal((await read("ledger_get_feature", { id: "review", path })).item.assignment, undefined);
+    // orchestrate list: the head on the passed item (verified narrowed to head only), null elsewhere.
+    const list = await read("ledger_orchestrate", { action: "list", path });
+    const listedTodo = list.items.find((i: { id: string }) => i.id === "todo");
+    assert.equal(listedTodo.assignment.verified.head, pass.head);
+    assert.deepEqual(Object.keys(listedTodo.assignment.verified), ["head"]);
+    for (const id of ["retry", "review"]) assert.equal(list.items.find((i: { id: string }) => i.id === id).assignment, null);
+    // orchestrate next: the selected item has no pass; the assigned list carries the head only.
+    const next = await read("ledger_orchestrate", { action: "next", path });
+    assert.equal(next.next.id, "review");
+    assert.equal(next.next.assignment, null);
+    assert.equal(next.assigned[0].assignment.verified.head, pass.head);
+    assert.deepEqual(Object.keys(next.assigned[0].assignment.verified), ["head"]);
+  } finally { await cleanup(); }
+});
+
 test("release refuses an invalid file through the shared gate and leaves the file unchanged", async () => {
   const single = fixture.slice(0, fixture.indexOf("    - id: retry"));
   const { dir, path, cleanup } = await setupRepo(single);

@@ -14,7 +14,7 @@ import { allowedValues, badShapeProblem, blankValue, checkParsed, FINDING_SEVERI
 import { resolveLedgerPath, resolveWorkspace } from "./paths.ts";
 import { checkFilesystem } from "./filesystem-check.ts";
 import { resolveRepoRoot, type Exec, type ExecResult } from "./git.ts";
-import { orchestrateList, orchestrateNext, releaseClaim, reviewConfigFor, startWork, submitWork, startReview, submitReview, verifyWork, type ItemContext, type NewFinding } from "./lifecycle.ts";
+import { orchestrateList, orchestrateNext, readAssignment, releaseClaim, reviewConfigFor, startWork, submitWork, startReview, submitReview, verifyWork, type ItemContext, type NewFinding } from "./lifecycle.ts";
 import { toolError, toolReply, type ToolReply } from "../../lib/tool-reply.ts";
 
 // The same path argument on every tool. It is never required: without it the path comes
@@ -250,7 +250,8 @@ export default function featureLedger(pi: LedgerHost): void {
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			return runLedgerTool("ledger_get_feature", GET_PARAMS, undefined, ctx, params, async (gate, ledger) => {
 				const item = findItem(ledger, params.id, gate.path);
-				return jsonReply({ item, config: reviewConfigFor(ledger, item), workspace: resolveWorkspace(ctx.cwd, item, ledger.workspace) });
+				// The read view narrows the assignment so a stored verify fingerprint never reaches a reader.
+				return jsonReply({ item: { ...item, assignment: readAssignment(item.assignment) }, config: reviewConfigFor(ledger, item), workspace: resolveWorkspace(ctx.cwd, item, ledger.workspace) });
 			});
 		},
 	});
