@@ -628,3 +628,48 @@ test("the gate accepts a claim made of id, role, and agent_id, with no claim tok
 		assert.match(checkLedger(itemLedger(without).replace("status: todo", "status: in-progress")).join("\n"), new RegExp(`assignment.${key}`), key);
 	}
 });
+
+test("the gate accepts a worker verified pass and refuses it on a reviewer, in a bad shape, or with blank fields", () => {
+	const workerClaim = ["      assignment:", "        id: alpha-0-worker", "        role: worker", "        agent_id: session-1"];
+	const inProgress = (fields: string[]) => itemLedger([...workerClaim, ...fields]).replace("status: todo", "status: in-progress");
+	// A worker claim with a valid pass.
+	assert.deepEqual(checkLedger(inProgress(["        verified:", "          head: abc123", "          fingerprint: def456"])), []);
+	// A reviewer claim never carries the pass.
+	const reviewerClaim = ["      review: true", "      assignment:", "        id: alpha-0-reviewer", "        role: reviewer", "        agent_id: session-1"];
+	assert.deepEqual(checkLedger(itemLedger([...reviewerClaim, "        verified:", "          head: abc123", "          fingerprint: def456"]).replace("status: todo", "status: review")), [
+		"features[0] (alpha): assignment.verified is only allowed on a worker assignment",
+	]);
+	// The pass must be a mapping.
+	for (const lines of [["        verified: abc123"], ["        verified: [abc123, def456]"], ["        verified: 42"], ["        verified: true"], ["        verified:"]]) {
+		assert.deepEqual(checkLedger(inProgress(lines)), ["features[0] (alpha): assignment.verified must be a mapping"], JSON.stringify(lines));
+	}
+	// Both fields must be present and non-blank.
+	for (const [lines, expected] of [
+		[["        verified:", "          fingerprint: def456"], ["features[0] (alpha): assignment.verified.head must be a non-empty string"]],
+		[["        verified:", "          head: ''", "          fingerprint: def456"], ["features[0] (alpha): assignment.verified.head must be a non-empty string"]],
+		[["        verified:", "          head: abc123"], ["features[0] (alpha): assignment.verified.fingerprint must be a non-empty string"]],
+		[["        verified:", "          head: abc123", "          fingerprint: ''"], ["features[0] (alpha): assignment.verified.fingerprint must be a non-empty string"]],
+		[["        verified:", "          head: ''", "          fingerprint: ''"], ["features[0] (alpha): assignment.verified.head must be a non-empty string", "features[0] (alpha): assignment.verified.fingerprint must be a non-empty string"]],
+	]) {
+		assert.deepEqual(checkLedger(inProgress(lines)), expected, JSON.stringify(lines));
+	}
+});
+
+test("a worker verified pass round-trips through serialize and parse", () => {
+	const text = itemLedger([
+		"      assignment:",
+		"        id: alpha-0-worker",
+		"        role: worker",
+		"        agent_id: session-1",
+		"        verified:",
+		"          head: abc123",
+		"          fingerprint: def456",
+	]).replace("status: todo", "status: in-progress");
+	const parsed = parseLedger(text);
+	assert.deepEqual(parsed.problems, []);
+	const written = serializeLedger(parsed.ledger!);
+	assert.ok(written.includes("verified:"), written);
+	assert.ok(written.includes("head: abc123"), written);
+	assert.ok(written.includes("fingerprint: def456"), written);
+	assert.deepEqual(parseLedger(written).ledger, parsed.ledger);
+});

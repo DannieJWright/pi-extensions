@@ -42,6 +42,9 @@ export interface Assignment {
 	id: string;
 	role: (typeof ASSIGNMENT_ROLES)[number];
 	agent_id: string;
+	// The verify pass a worker's verify step saved: the HEAD it ran for and a fingerprint of the
+	// working tree it covered. Cleared with the assignment.
+	verified?: { head: string; fingerprint: string };
 }
 
 export interface LedgerItem {
@@ -153,6 +156,14 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 				else {
 					if (assignment.id !== `${raw.id}-${iteration}-${assignment.role}`) problems.push(`${at("assignment.id")} does not match the feature, iteration, and role`);
 					if ((assignment.role === "worker" && raw.status !== "in-progress") || (assignment.role === "reviewer" && raw.status !== "review")) problems.push(`${at("assignment.role")} is incompatible with status ${String(raw.status)}`);
+					// The verify pass is worker-only: a reviewer assignment never carries it.
+					if ("verified" in assignment) {
+						if (assignment.role === "reviewer") problems.push(`${at("assignment.verified")} is only allowed on a worker assignment`);
+						else if (!isObject(assignment.verified)) problems.push(`${at("assignment.verified")} must be a mapping`);
+						else for (const key of ["head", "fingerprint"]) {
+							if (blankValue(assignment.verified[key])) problems.push(`${at(`assignment.verified.${key}`)} must be a non-empty string`);
+						}
+					}
 				}
 			}
 		}
