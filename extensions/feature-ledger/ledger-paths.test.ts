@@ -168,14 +168,14 @@ test("every tool takes an optional path and uses it when given", async () => {
 		assert.equal(JSON.parse(await call("ledger_orchestrate", { action: "list", path: other })).items[0].id, "alpha");
 		assert.equal(JSON.parse(await call("ledger_orchestrate", { action: "next", path: other })).next.id, "alpha");
 
-		const started = JSON.parse(await call("ledger_work", { action: "start", id: "alpha", agent_id: "worker", path: other }));
+		await call("ledger_work", { action: "start", id: "alpha", path: other });
 		assert.match(await readFile(other, "utf8"), /status: in-progress/);
 		// The default file is untouched: only the file named by the argument changed.
 		assert.match(await readFile(path, "utf8"), /status: todo/);
 
 		// A submit through the argument writes the item in that file.
 		await writeFile(join(dir, "tracked.txt"), "x\n");
-		const submitted = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", agent_id: "worker", claim_token: started.item.assignment.claim_token, commit_message: "test: submit through a path argument", summary: "Recorded the path argument.", path: other }, ctx);
+		const submitted = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", commit_message: "test: submit through a path argument", summary: "Recorded the path argument.", path: other }, ctx);
 		assert.ok(!submitted.isError, submitted.content[0].text);
 		assert.match(submitted.content[0].text, /is done \(commit [0-9a-f]{40}\)/);
 		assert.match(await readFile(other, "utf8"), /status: done/);

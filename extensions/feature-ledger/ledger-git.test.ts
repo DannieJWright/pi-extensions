@@ -120,7 +120,7 @@ test("a device entry is skipped and a deletion next to it is staged", async () =
 			if (command === "git" && args[0] === "add") addArgs.push(args);
 			return exec(command, args, cwd);
 		};
-		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", claimToken: started.item.assignment!.claim_token, commitMessage: "feat: alpha", summary: "Did the thing.", limitations: [], exec: recordingExec, logDir: dir, stat: fakeStat }));
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Did the thing.", limitations: [], exec: recordingExec, logDir: dir, stat: fakeStat }));
 		assert.ok(!result.rejected);
 		// Both surviving paths are staged with literal pathspecs, in status order.
 		assert.deepEqual(addArgs[0], ["add", "-A", "--", ":(literal)README.md", ":(literal)src/a.ts"]);
@@ -140,7 +140,7 @@ test("a tree with only a device entry reports no changes", async () => {
 			if (command === "git" && args[0] === "status") return { code: 0, stdout: "?? .pi-dotfile", stderr: "" };
 			return exec(command, args, cwd);
 		};
-		const error = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", claimToken: started.item.assignment!.claim_token, commitMessage: "x", summary: "y", limitations: [], exec: noiseOnly, logDir: dir, stat: fakeStat })).then(resolvedUnexpectedly, rejected);
+		const error = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "x", summary: "y", limitations: [], exec: noiseOnly, logDir: dir, stat: fakeStat })).then(resolvedUnexpectedly, rejected);
 		assert.match(error.message, /no implementation changes/);
 	} finally {
 		await cleanup();

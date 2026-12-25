@@ -1,7 +1,7 @@
 // Feature ledger lifecycle: the orchestration reads and the write steps (start, submit, release).
 // The tools in index.ts call these; the logic is kept here so it is testable without a Pi session.
 
-import { randomInt, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { lstat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,13 +75,13 @@ export function orchestrateNext(ledger: Ledger) {
 
 
 // The caller has already run the shared gate on the file, so an invalid model never reaches here.
-// The item is matched on exact agent_id and claim_token. role is checked when given.
-function assertClaim(item: LedgerItem, claim: { agentId: string; claimToken: string; role?: Assignment["role"] }): void {
+// The item is matched on exact agent_id, which holds the claiming session ID. role is checked when given.
+function assertClaim(item: LedgerItem, claim: { agentId: string; role?: Assignment["role"] }): void {
 	const { assignment } = item;
-	if (blankValue(claim.agentId) || blankValue(claim.claimToken) || !assignment
+	if (blankValue(claim.agentId) || !assignment
 		|| (claim.role !== undefined && assignment.role !== claim.role)
-		|| assignment.agent_id !== claim.agentId || assignment.claim_token !== claim.claimToken) {
-		throw new Error(`item ${item.id} has no matching ${claim.role ? `${claim.role} claim` : "claim"} (agent_id and claim_token required)`);
+		|| assignment.agent_id !== claim.agentId) {
+		throw new Error(`item ${item.id} has no matching ${claim.role ? `${claim.role} claim` : "claim"} for this session`);
 	}
 }
 
@@ -153,15 +153,10 @@ function requireWorkerStartEligibility(ledger: Ledger, item: LedgerItem): void {
 	}
 }
 
-export function generateClaimToken(): string {
-	return `claim-${randomInt(36 ** 6).toString(36).padStart(6, "0")}`;
-}
-
 // What the claim-start steps and the tool entry points take besides the item context.
 export interface StartOptions extends ItemContext {
 	agentId: string;
 	artifactDir?: string;
-	newClaimToken?: () => string;
 }
 
 // The review settings a delegate sees, with the validation scripts the item or the ledger names.
@@ -184,14 +179,14 @@ async function claimStart(opts: StartOptions, item: LedgerItem, role: Assignment
 		item.status = "in-progress";
 		item.commits = { ...item.commits, start: base, expected: head };
 	}
-	item.assignment = { id: `${item.id}-${item.failed_reviews ?? 0}-${role}`, role, agent_id: opts.agentId, claim_token: (opts.newClaimToken ?? generateClaimToken)() };
+	item.assignment = { id: `${item.id}-${item.failed_reviews ?? 0}-${role}`, role, agent_id: opts.agentId };
 	await writeLedger(opts.ledgerPath, opts.ledger, `${role} start could not write the claim; ledger write may be partial, inspect ${opts.ledgerPath} before retrying`);
 	return { item, config: reviewConfigFor(opts.ledger, item), pending_findings: (item.findings ?? []).filter((finding) => finding.status === "open"), workspace: opts.workspace, cumulative_diff, latest_diff };
 }
 
 export async function startWork(opts: StartOptions): Promise<StartResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("session ID must be a non-empty string");
 	if (item.status !== "todo" && item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker start requires todo or in-progress`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerStartEligibility(opts.ledger, item);
@@ -207,7 +202,6 @@ export async function startWork(opts: StartOptions): Promise<StartResult> {
 
 export interface WorkSubmission extends ItemContext {
 	agentId: string;
-	claimToken: string;
 	commitMessage: string;
 	summary: string;
 	limitations: string[];
@@ -221,7 +215,7 @@ type RejectedSubmit = Extract<SubmitResult, { rejected: true }>;
 // The claim, message and recorded commits a submission needs; returns the base and expected HEAD.
 function requireWorkSubmission(opts: WorkSubmission, item: LedgerItem): { start: string; expected: string } {
 	if (item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker submit requires in-progress`);
-	assertClaim(item, { agentId: opts.agentId, claimToken: opts.claimToken, role: "worker" });
+	assertClaim(item, { agentId: opts.agentId, role: "worker" });
 	if (blankValue(opts.commitMessage) || blankValue(opts.summary)) throw new Error("commit_message and summary must be non-empty strings");
 	if (opts.emptyCommit && (item.failed_reviews ?? 0) === 0) throw new Error("an empty commit is allowed only for a review-fix iteration");
 	requireWorkerBranch(opts, item);
@@ -338,7 +332,7 @@ export type NewFinding = Pick<Finding, (typeof NEW_FINDING_FIELDS)[number]>;
 // A review claim uses the same workspace and diff context as a worker claim.
 export async function startReview(opts: StartOptions): Promise<StartResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("session ID must be a non-empty string");
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer start requires review`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerBranch(opts, item);
@@ -370,14 +364,13 @@ function requireReviewFindings(findings: Finding[], closeFindings: string[], new
 
 export async function submitReview(opts: ItemContext & {
 	agentId: string;
-	claimToken: string;
 	commitMessage: string;
 	closeFindings: string[];
 	newFindings: NewFinding[];
 }): Promise<{ status: ItemStatus; failed_reviews: number; open_findings: Finding[]; ledger_commit: string | null; ledger_commit_note: string }> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer submit requires review`);
-	assertClaim(item, { agentId: opts.agentId, claimToken: opts.claimToken, role: "reviewer" });
+	assertClaim(item, { agentId: opts.agentId, role: "reviewer" });
 	// The supplied message is used unchanged so the project's commit conventions apply. Checked here,
 	// before the first Git call, so a rejected submission does not inspect or write the repository.
 	if (blankValue(opts.commitMessage)) throw new Error("commit_message must be a non-empty string");

@@ -42,8 +42,8 @@ type GetParams = PathArgument & { id: string };
 type CheckParams = PathArgument;
 type OrchestrateParams = PathArgument & { action: typeof ORCHESTRATE_LIST | typeof ORCHESTRATE_NEXT };
 type ReleaseClaimParams = PathArgument & { id: string };
-type WorkParams = PathArgument & ({ action: typeof WORK_START; id: string; agent_id: string } | { action: typeof WORK_SUBMIT; id: string; agent_id: string; claim_token: string; commit_message: string; summary: string; limitations?: string[]; empty_commit?: boolean });
-type ReviewParams = PathArgument & ({ action: typeof REVIEW_START; id: string; agent_id: string } | { action: typeof REVIEW_SUBMIT; id: string; agent_id: string; claim_token: string; commit_message: string; close_findings?: string[]; new_findings?: NewFinding[] });
+type WorkParams = PathArgument & ({ action: typeof WORK_START; id: string } | { action: typeof WORK_SUBMIT; id: string; commit_message: string; summary: string; limitations?: string[]; empty_commit?: boolean });
+type ReviewParams = PathArgument & ({ action: typeof REVIEW_START; id: string } | { action: typeof REVIEW_SUBMIT; id: string; commit_message: string; close_findings?: string[]; new_findings?: NewFinding[] });
 
 const GET_PARAMS = toolSchema<GetParams>({
 	type: "object", properties: { id: nonEmptyString(), path: PATH_PROPERTY },
@@ -72,13 +72,13 @@ const WORK_PARAMS = toolSchema<WorkParams>({
 	anyOf: [
 		{
 			type: "object",
-			properties: { action: { const: WORK_START }, id: nonEmptyString(), agent_id: nonEmptyString(), path: PATH_PROPERTY },
-			required: ["action", "id", "agent_id"], additionalProperties: false,
+			properties: { action: { const: WORK_START }, id: nonEmptyString(), path: PATH_PROPERTY },
+			required: ["action", "id"], additionalProperties: false,
 		},
 		{
 			type: "object",
-			properties: { action: { const: WORK_SUBMIT }, id: nonEmptyString(), agent_id: nonEmptyString(), claim_token: nonEmptyString(), commit_message: nonEmptyString(), summary: nonEmptyString(), limitations: { type: "array", items: nonEmptyString() }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
-			required: ["action", "id", "agent_id", "claim_token", "commit_message", "summary"], additionalProperties: false,
+			properties: { action: { const: WORK_SUBMIT }, id: nonEmptyString(), commit_message: nonEmptyString(), summary: nonEmptyString(), limitations: { type: "array", items: nonEmptyString() }, empty_commit: { type: "boolean" }, path: PATH_PROPERTY },
+			required: ["action", "id", "commit_message", "summary"], additionalProperties: false,
 		},
 	],
 });
@@ -87,19 +87,19 @@ const REVIEW_PARAMS = toolSchema<ReviewParams>({
 	anyOf: [
 		{
 			type: "object",
-			properties: { action: { const: REVIEW_START }, id: nonEmptyString(), agent_id: nonEmptyString(), path: PATH_PROPERTY },
-			required: ["action", "id", "agent_id"], additionalProperties: false,
+			properties: { action: { const: REVIEW_START }, id: nonEmptyString(), path: PATH_PROPERTY },
+			required: ["action", "id"], additionalProperties: false,
 		},
 		{
 			type: "object",
 			properties: {
-				action: { const: REVIEW_SUBMIT }, id: nonEmptyString(), agent_id: nonEmptyString(), claim_token: nonEmptyString(), commit_message: nonEmptyString(), path: PATH_PROPERTY,
+				action: { const: REVIEW_SUBMIT }, id: nonEmptyString(), commit_message: nonEmptyString(), path: PATH_PROPERTY,
 				close_findings: { type: "array", items: nonEmptyString() },
 				// The allowed severities are the model's list, so a schema cannot accept a value the shared gate
 				// would reject, and the two lists cannot drift apart.
 				new_findings: { type: "array", items: { type: "object", properties: { details: nonEmptyString(), rationale: nonEmptyString(), severity: { enum: [...FINDING_SEVERITIES] }, required_checks: { type: "array", items: nonEmptyString() } }, required: [...NEW_FINDING_FIELDS], additionalProperties: false } },
 			},
-			required: ["action", "id", "agent_id", "claim_token", "commit_message"], additionalProperties: false,
+			required: ["action", "id", "commit_message"], additionalProperties: false,
 		},
 	],
 });
@@ -200,6 +200,15 @@ async function runLedgerTool(name: string, schema: object, actions: readonly str
 	});
 }
 
+// A claim is tied to the session that makes the call. The session ID comes from the tool context, not from
+// an argument or an environment variable: a foreground subagent runs inside its parent's process, so the
+// environment cannot tell the two apart. A missing or blank ID is refused before anything is written.
+function callerSessionId(ctx: ExtensionContext): string {
+	const sessionId: unknown = ctx.sessionManager.getSessionId();
+	if (typeof sessionId !== "string" || blankValue(sessionId)) throw new Error("the calling session has no session ID; a claim cannot be tied to it");
+	return sessionId;
+}
+
 /** The part of the Pi API this extension uses, so a test can supply a small fake. */
 export type LedgerHost = { exec(command: string, args: string[], options: { cwd: string }): Promise<ExecResult>; registerTool: ExtensionAPI["registerTool"] };
 
@@ -287,15 +296,16 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_work",
 		label: "Ledger work",
-		description: `Start or submit worker work. Start claims a todo or eligible in-progress item for agent_id and returns a fresh claim token, full item, effective config, pending findings and implementation/ledger diff views; the failed-review limit blocks start only. Submit requires the same agent_id and claim_token, runs validations and commits work, so a held claim still completes at the cap. empty_commit is only for an explained review fix. Claims fence stale sequential runs, not concurrent writers. The four patch previews share one 4 KiB budget per response; each oversized view writes its full patch to an artifact, and once the allowance is used up the result gives files and stat with a note pointing at the artifacts. ${PATH_DESCRIPTION}`,
+		description: `Start or submit worker work. Start claims a todo or eligible in-progress item for the calling session and returns full item, effective config, pending findings and implementation/ledger diff views; the failed-review limit blocks start only. Submit requires the same session ID, runs validations and commits work, so a held claim still completes at the cap. empty_commit is only for an explained review fix. Claims fence stale sequential runs, not concurrent writers. The four patch previews share one 4 KiB budget per response; each oversized view writes its full patch to an artifact, and once the allowance is used up the result gives files and stat with a note pointing at the artifacts. ${PATH_DESCRIPTION}`,
 		parameters: WORK_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(WORK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			return runLedgerTool("ledger_work", WORK_PARAMS, WORK_ACTIONS, ctx, params, async (gate, ledger) => {
+				const sessionId = callerSessionId(ctx);
 				const item = findItem(ledger, params.id, gate.path);
 				const opts = await itemContext(ctx, gate.path, ledger, item);
-				if (params.action === WORK_START) return jsonReply(await startWork({ ...opts, agentId: params.agent_id, artifactDir: process.env.TMPDIR || undefined }));
-				const result = await submitWork({ ...opts, agentId: params.agent_id, claimToken: params.claim_token, commitMessage: params.commit_message, summary: params.summary, limitations: params.limitations ?? [], emptyCommit: params.empty_commit, logDir: process.env.TMPDIR || undefined });
+				if (params.action === WORK_START) return jsonReply(await startWork({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined }));
+				const result = await submitWork({ ...opts, agentId: sessionId, commitMessage: params.commit_message, summary: params.summary, limitations: params.limitations ?? [], emptyCommit: params.empty_commit, logDir: process.env.TMPDIR || undefined });
 				if (result.rejected) return toolError("ledger_work", `rejected by ${result.script} (exit ${result.exit}); claim retained\nFull output: ${result.logPath}\nLast output:\n${result.lastOutput}`);
 				const warning = result.outOfRepo.length ? `\nwarning: changes outside ${opts.workspace} are not committed:\n${result.outOfRepo.map((file) => `- ${file}`).join("\n")}` : "";
 				return { content: [{ type: "text", text: `ledger_work: ${params.id} is ${item.status} (commit ${result.commit})\nfiles.out:\n${result.filesOut.map((file) => `- ${file}`).join("\n")}${warning}` }], details: {} };
@@ -306,16 +316,17 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_review",
 		label: "Ledger review",
-		description: `Start or submit a reviewer claim. Submit requires the same ID, path, agent ID and token plus a non-empty commit_message, which is used verbatim for the ledger commit. Submit closes finding IDs and adds findings; any open finding fails review. A tracked ledger is committed in its own repository in full, including pre-existing ledger edits, without other staged files. Untracked, ignored, or outside-repository ledgers are written without a commit. Claims fence stale sequential runs, not concurrent writers. ${PATH_DESCRIPTION}`,
+		description: `Start or submit a reviewer claim. Start claims a review item for the calling session. Submit requires the same ID, path, and session ID plus a non-empty commit_message, which is used verbatim for the ledger commit. Submit closes finding IDs and adds findings; any open finding fails review. A tracked ledger is committed in its own repository in full, including pre-existing ledger edits, without other staged files. Untracked, ignored, or outside-repository ledgers are written without a commit. Claims fence stale sequential runs, not concurrent writers. ${PATH_DESCRIPTION}`,
 		parameters: REVIEW_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(REVIEW_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			return runLedgerTool("ledger_review", REVIEW_PARAMS, REVIEW_ACTIONS, ctx, params, async (gate, ledger) => {
+				const sessionId = callerSessionId(ctx);
 				const item = findItem(ledger, params.id, gate.path);
 				const opts = await itemContext(ctx, gate.path, ledger, item);
 				return jsonReply(params.action === REVIEW_START
-					? await startReview({ ...opts, agentId: params.agent_id, artifactDir: process.env.TMPDIR || undefined })
-					: await submitReview({ ...opts, agentId: params.agent_id, claimToken: params.claim_token, commitMessage: params.commit_message, closeFindings: params.close_findings === undefined ? [] : params.close_findings, newFindings: params.new_findings === undefined ? [] : params.new_findings }));
+					? await startReview({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined })
+					: await submitReview({ ...opts, agentId: sessionId, commitMessage: params.commit_message, closeFindings: params.close_findings === undefined ? [] : params.close_findings, newFindings: params.new_findings === undefined ? [] : params.new_findings }));
 			});
 		},
 	});

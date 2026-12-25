@@ -45,18 +45,16 @@ const contextFor = <Extra extends object>(cwd: string, ledgerPath: string, branc
 type Repo = Awaited<ReturnType<typeof setupRepo>>;
 
 async function workerStarted(repo: Repo) {
-	const started = await startWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" }));
+	await startWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" }));
 	await writeFile(join(repo.dir, "work.txt"), "work\n");
-	return started.item.assignment!.claim_token;
 }
 
-const workerSubmitArgs = (repo: Repo, claimToken: string) => ({ agentId: "worker", claimToken, commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: repo.dir });
+const workerSubmitArgs = (repo: Repo) => ({ agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: repo.dir });
 
 async function reviewerStarted(repo: Repo) {
-	const claimToken = await workerStarted(repo);
-	await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, claimToken)));
-	const started = await startReview(contextFor(repo.dir, repo.path, repo.branch, { agentId: "reviewer" }));
-	return started.item.assignment!.claim_token;
+	await workerStarted(repo);
+	await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)));
+	await startReview(contextFor(repo.dir, repo.path, repo.branch, { agentId: "reviewer" }));
 }
 
 // A directory at the ledger path makes writeFile fail with EISDIR after every earlier step has succeeded.
@@ -127,7 +125,7 @@ test("checkLedger problem lines for review, assignment, finding and submission f
 		"      review: yes",
 		"      failed_reviews: -1",
 		"      max_failed_reviews: 1.5",
-		"      assignment: { id: x, role: boss, agent_id: '', claim_token: t }",
+		"      assignment: { id: x, role: boss, agent_id: '' }",
 		"      findings:",
 		"        - id: f1",
 		"          status: maybe",
@@ -143,7 +141,7 @@ test("checkLedger problem lines for review, assignment, finding and submission f
 		"      status: done",
 		"      short_goal: g",
 		"      review: true",
-		"      assignment: { id: beta-0-reviewer, role: reviewer, agent_id: r, claim_token: t }",
+		"      assignment: { id: beta-0-reviewer, role: reviewer, agent_id: r }",
 		"      findings: [ { id: f, status: open, severity: nit, details: d, rationale: r, first_found_iteration: 3, required_checks: [ '' ] } ]",
 		"      commits: { submissions: [ a, '' ] }",
 		"    - id: gamma",
@@ -205,35 +203,35 @@ test("claim-fence refusals keep their exact wording for the worker, the reviewer
 	const repo = await setupRepo(REVIEW_LEDGER);
 	try {
 		const blank = await startWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "   " })).then(resolvedUnexpectedly, rejected);
-		assert.equal(blank.message, "agent_id: must be a non-empty string");
-		const token = await workerStarted(repo);
+		assert.equal(blank.message, "session ID must be a non-empty string");
+		await workerStarted(repo);
 		const assigned = await startWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "other" })).then(resolvedUnexpectedly, rejected);
 		assert.equal(assigned.message, "item alpha is already assigned to worker");
-		const workerClaim = "item alpha has no matching worker claim (agent_id and claim_token required)";
-		for (const [agentId, claimToken] of [["other", token], ["worker", "claim-old"], ["", token], ["worker", " "]]) {
-			const refused = await submitWork(contextFor(repo.dir, repo.path, repo.branch, { ...workerSubmitArgs(repo, claimToken), agentId })).then(resolvedUnexpectedly, rejected);
-			assert.equal(refused.message, workerClaim, `${agentId}/${claimToken}`);
+		const workerClaim = "item alpha has no matching worker claim for this session";
+		for (const agentId of ["other", "", "worker "]) {
+			const refused = await submitWork(contextFor(repo.dir, repo.path, repo.branch, { ...workerSubmitArgs(repo), agentId })).then(resolvedUnexpectedly, rejected);
+			assert.equal(refused.message, workerClaim, `${agentId}`);
 		}
 		// The claim check reads the role: a reviewer claim on an in-progress item is not a worker claim.
 		const ledger = parseLedger(await readFile(repo.path, "utf8")).ledger!;
 		ledger.features[0].assignment = { ...ledger.features[0].assignment!, role: "reviewer" };
-		const wrongRole = await submitWork({ ...contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, token)), ledger }).then(resolvedUnexpectedly, rejected);
+		const wrongRole = await submitWork({ ...contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)), ledger }).then(resolvedUnexpectedly, rejected);
 		assert.equal(wrongRole.message, workerClaim);
 		const fresh = parseLedger(await readFile(repo.path, "utf8")).ledger!;
 		const missing = await releaseClaim({ ledger: fresh, ledgerPath: repo.path, id: "ghost" }).then(resolvedUnexpectedly, rejected);
 		assert.equal(missing.message, `no item ghost in ${repo.path}`);
-		await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, token)));
+		await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)));
 		const notTodo = await startWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" })).then(resolvedUnexpectedly, rejected);
 		assert.equal(notTodo.message, "item alpha is review; worker start requires todo or in-progress");
-		const notInProgress = await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, token))).then(resolvedUnexpectedly, rejected);
+		const notInProgress = await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo))).then(resolvedUnexpectedly, rejected);
 		assert.equal(notInProgress.message, "item alpha is review; worker submit requires in-progress");
-		const started = await startReview(contextFor(repo.dir, repo.path, repo.branch, { agentId: "reviewer" }));
+		await startReview(contextFor(repo.dir, repo.path, repo.branch, { agentId: "reviewer" }));
 		const reviewAssigned = await startReview(contextFor(repo.dir, repo.path, repo.branch, { agentId: "other" })).then(resolvedUnexpectedly, rejected);
 		assert.equal(reviewAssigned.message, "item alpha is already assigned to reviewer");
-		const reviewSubmit = (agentId: string, claimToken: string) => submitReview(contextFor(repo.dir, repo.path, repo.branch, { agentId, claimToken, commitMessage: "Review alpha", closeFindings: [], newFindings: [] }));
-		for (const [agentId, claimToken] of [["other", started.item.assignment!.claim_token], ["reviewer", "claim-old"], ["", started.item.assignment!.claim_token]]) {
-			const refused = await reviewSubmit(agentId, claimToken).then(resolvedUnexpectedly, rejected);
-			assert.equal(refused.message, "item alpha has no matching reviewer claim (agent_id and claim_token required)", `${agentId}/${claimToken}`);
+		const reviewSubmit = (agentId: string) => submitReview(contextFor(repo.dir, repo.path, repo.branch, { agentId, commitMessage: "Review alpha", closeFindings: [], newFindings: [] }));
+		for (const agentId of ["other", "worker", "", "reviewer "]) {
+			const refused = await reviewSubmit(agentId).then(resolvedUnexpectedly, rejected);
+			assert.equal(refused.message, "item alpha has no matching reviewer claim for this session", `${agentId}`);
 		}
 	} finally { await repo.cleanup(); }
 });
@@ -254,7 +252,7 @@ test("a failed ledger write wraps the cause text after a fixed prefix and keeps 
 	} finally { await repo.cleanup(); }
 	repo = await setupRepo(REVIEW_LEDGER);
 	try {
-		const token = await workerStarted(repo);
+		await workerStarted(repo);
 		const unwritable = await unwritableLedgerPath(repo);
 		const ledger = parseLedger(await readFile(repo.path, "utf8")).ledger!;
 		const error = await releaseClaim({ ledger, ledgerPath: unwritable, id: "alpha" }).then(resolvedUnexpectedly, rejected);
@@ -262,24 +260,24 @@ test("a failed ledger write wraps the cause text after a fixed prefix and keeps 
 	} finally { await repo.cleanup(); }
 	repo = await setupRepo(REVIEW_LEDGER);
 	try {
-		const token = await workerStarted(repo);
+		await workerStarted(repo);
 		const unwritable = await unwritableLedgerPath(repo);
-		const error = await submitWork({ ...contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, token)), ledgerPath: unwritable }).then(resolvedUnexpectedly, rejected);
+		const error = await submitWork({ ...contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)), ledgerPath: unwritable }).then(resolvedUnexpectedly, rejected);
 		prefixed(error, new RegExp(`^worker submission created commit [0-9a-f]{7,40}; ledger update may be incomplete\\. Do not retry blindly; inspect HEAD, index, and ${unwritable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} and reconcile the claim and history: E`));
 	} finally { await repo.cleanup(); }
 	repo = await setupRepo(REVIEW_LEDGER);
 	try {
-		const token = await workerStarted(repo);
-		await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, token)));
+		await workerStarted(repo);
+		await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)));
 		const unwritable = await unwritableLedgerPath(repo);
 		const error = await startReview({ ...contextFor(repo.dir, repo.path, repo.branch, { agentId: "reviewer" }), ledgerPath: unwritable }).then(resolvedUnexpectedly, rejected);
 		prefixed(error, `reviewer start could not write the claim; ledger write may be partial, inspect ${unwritable} before retrying`);
 	} finally { await repo.cleanup(); }
 	repo = await setupRepo(REVIEW_LEDGER);
 	try {
-		const token = await reviewerStarted(repo);
+		await reviewerStarted(repo);
 		const unwritable = await unwritableLedgerPath(repo);
-		const submit = { agentId: "reviewer", claimToken: token, commitMessage: "Review alpha", closeFindings: [], newFindings: [] };
+		const submit = { agentId: "reviewer", commitMessage: "Review alpha", closeFindings: [], newFindings: [] };
 		const error = await submitReview({ ...contextFor(repo.dir, repo.path, repo.branch, submit), ledgerPath: unwritable }).then(resolvedUnexpectedly, rejected);
 		prefixed(error, `review ledger write failed; ${unwritable} may be partially written, no commit attempted. Inspect and reconcile before retrying`);
 	} finally { await repo.cleanup(); }
@@ -288,12 +286,12 @@ test("a failed ledger write wraps the cause text after a fixed prefix and keeps 
 test("a failed git add wraps the cause text after a fixed prefix", async () => {
 	const repo = await setupRepo(REVIEW_LEDGER);
 	try {
-		const token = await workerStarted(repo);
+		await workerStarted(repo);
 		const failingAdd = async (command: string, args: string[], cwd: string) => {
 			if (command === "git" && args[0] === "add") return { code: 1, stdout: "", stderr: "injected add failure" };
 			return exec(command, args, cwd);
 		};
-		const error = await submitWork(contextFor(repo.dir, repo.path, repo.branch, { ...workerSubmitArgs(repo, token), exec: failingAdd })).then(resolvedUnexpectedly, rejected);
+		const error = await submitWork(contextFor(repo.dir, repo.path, repo.branch, { ...workerSubmitArgs(repo), exec: failingAdd })).then(resolvedUnexpectedly, rejected);
 		assert.equal(error.message, "git add failed; inspect the index before retrying: injected add failure");
 		assert.equal((error.cause as Error).message, "injected add failure");
 	} finally { await repo.cleanup(); }
@@ -304,13 +302,13 @@ test("a failed review commit wraps the cause text after a fixed prefix", async (
 	try {
 		assert.equal((await exec("git", ["add", "-f", "plan/ledger.yaml"], repo.dir)).code, 0);
 		assert.equal((await exec("git", ["-c", "user.email=ledger-test@localhost", "-c", "user.name=Ledger Test", "commit", "-q", "-m", "Track"], repo.dir)).code, 0);
-		const token = await reviewerStarted(repo);
+		await reviewerStarted(repo);
 		const head = (await exec("git", ["rev-parse", "HEAD"], repo.dir)).stdout.trim();
 		const failingCommit = async (command: string, args: string[], cwd: string) => {
 			if (command === "git" && args[0] === "commit") return { code: 1, stdout: "", stderr: "injected commit failure" };
 			return exec(command, args, cwd);
 		};
-		const submit = { agentId: "reviewer", claimToken: token, commitMessage: "Review alpha", closeFindings: [], newFindings: [], exec: failingCommit };
+		const submit = { agentId: "reviewer", commitMessage: "Review alpha", closeFindings: [], newFindings: [], exec: failingCommit };
 		const error = await submitReview(contextFor(repo.dir, repo.path, repo.branch, submit)).then(resolvedUnexpectedly, rejected);
 		assert.equal(error.message, `review ledger was written at ${repo.path}; a commit may have been created (result or HEAD uncertain). Prior ledger HEAD ${head}. Do not retry blindly; inspect ledger, HEAD, and index and reconcile: git commit failed: injected commit failure`);
 		assert.equal((error.cause as Error).message, "git commit failed: injected commit failure");
@@ -329,9 +327,9 @@ test("the tools report a thrown core error behind the tool name prefix", async (
 		assert.equal(check.content[0].text, `ledger_check: ENOENT: no such file or directory, open '${missing}'`);
 		const release = await invoke(api.tools.ledger_release_claim, { id: "alpha", path: repo.path }, ctx);
 		assert.equal(release.content[0].text, "ledger_release_claim: item alpha has no assignment to release");
-		const work = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", agent_id: "worker", claim_token: "claim-old", commit_message: "x", summary: "y", path: repo.path }, ctx);
+		const work = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", commit_message: "x", summary: "y", path: repo.path }, ctx);
 		assert.equal(work.content[0].text, "ledger_work: item alpha is todo; worker submit requires in-progress");
-		const unknown = await invoke(api.tools.ledger_work, { action: "start", id: "ghost", agent_id: "worker", path: repo.path }, ctx);
+		const unknown = await invoke(api.tools.ledger_work, { action: "start", id: "ghost", path: repo.path }, ctx);
 		assert.equal(unknown.content[0].text, `ledger_work: no item ghost in ${repo.path}`);
 	} finally { await repo.cleanup(); }
 });

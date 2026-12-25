@@ -38,8 +38,8 @@ const fixture = `ledger:
 // Skips Pi's argument validation, to prove the tool refuses an argument its own schema also rejects.
 const callUnvalidated = (api: ReturnType<typeof createFakeApi>, dir: string, name: string, params: Record<string, unknown>) =>
   api.tools[name].execute(null, params, null, null, createFakeContext(dir));
-const call = (api: ReturnType<typeof createFakeApi>, dir: string, name: string, params: Record<string, unknown>) =>
-  invoke(api.tools[name], params, createFakeContext(dir));
+const call = (api: ReturnType<typeof createFakeApi>, dir: string, name: string, params: Record<string, unknown>, sessionId?: string) =>
+  invoke(api.tools[name], params, createFakeContext(dir, sessionId));
 const json = (result: { content: [{ text: string }]; isError?: boolean }) => {
   assert.ok(!result.isError, result.content[0].text);
   return JSON.parse(result.content[0].text);
@@ -58,7 +58,7 @@ test("ledger_orchestrate prioritizes review and eligible retries, reports in-fli
     const list = json(await call(api, dir, "ledger_orchestrate", { action: "list", path }));
     assert.deepEqual(list.items.map((item: { id: string }) => item.id), ["todo", "retry", "review"]);
     assert.equal((await next()).next.id, "review");
-    await set(ledger => { ledger.features[2].assignment = { id: "review-0-reviewer", role: "reviewer", agent_id: "assigned", claim_token: "token" }; });
+    await set(ledger => { ledger.features[2].assignment = { id: "review-0-reviewer", role: "reviewer", agent_id: "assigned" }; });
     let result = await next();
     assert.equal(result.next.id, "retry");
     assert.equal(result.assigned[0].assignment.agent_id, "assigned");
@@ -91,19 +91,18 @@ test("orchestration fixture wins over an inherited ledger path", async () => {
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
-test("ledger_get_feature exposes full item and release fences stale identity and token across claims", async () => {
+test("ledger_get_feature exposes full item and release fences a stale session across claims", async () => {
   const single = fixture.slice(0, fixture.indexOf("    - id: retry"));
   const { dir, path, cleanup } = await setupRepo(single);
   try {
     const api = createFakeApi(); featureLedger(api);
-    const start = () => call(api, dir, "ledger_work", { action: "start", id: "todo", agent_id: "external-agent", path });
-    const first = json(await start());
+    const start = (sessionId: string) => call(api, dir, "ledger_work", { action: "start", id: "todo", path }, sessionId);
+    const first = json(await start("first-session"));
     const assignment = first.item.assignment;
-    assert.equal(assignment.id, "todo-0-worker");
-    assert.equal(assignment.agent_id, "external-agent");
+    assert.deepEqual(assignment, { id: "todo-0-worker", role: "worker", agent_id: "first-session" });
     const full = json(await call(api, dir, "ledger_get_feature", { id: "todo", path }));
     assert.equal(full.item.goal, "Todo goal");
-    assert.equal(full.item.assignment.claim_token, assignment.claim_token);
+    assert.deepEqual(full.item.assignment, assignment);
     assert.equal(full.config.max_failed_reviews, 2);
     assert.equal(full.config.enabled, false);
     assert.deepEqual(full.config.validation_scripts, []);
@@ -111,22 +110,21 @@ test("ledger_get_feature exposes full item and release fences stale identity and
     // Assignment is read through the list action. next filters assigned items out of next and reports
     // them in assigned, so it cannot show which holder a refused claim still belongs to.
     const listed = async () => json(await call(api, dir, "ledger_orchestrate", { action: "list", path })).items.find((item: { id: string }) => item.id === "todo");
-    const before = await readFile(path, "utf8");
     // Release by id alone clears the assignment regardless of the previous holder.
     const released = json(await release());
     assert.equal(released.item.status, "in-progress");
     assert.equal(released.item.assignment, undefined);
-    const second = json(await start());
+    const second = json(await start("second-session"));
     assert.equal(second.item.assignment.id, assignment.id);
-    assert.notEqual(second.item.assignment.claim_token, assignment.claim_token);
-    const stale = await call(api, dir, "ledger_work", { action: "submit", id: "todo", agent_id: "external-agent", claim_token: assignment.claim_token, commit_message: "stale", summary: "stale", path });
+    assert.equal(second.item.assignment.agent_id, "second-session");
+    assert.equal("claim_token" in second.item.assignment, false);
+    const stale = await call(api, dir, "ledger_work", { action: "submit", id: "todo", commit_message: "stale", summary: "stale", path }, "first-session");
     assert.ok(stale.isError);
     assert.match(stale.content[0].text, /no matching worker claim/);
-    // Fencing refuses the stale token only; the live claim from the second start still holds.
-    assert.equal((await listed())?.assignment?.agent_id, "external-agent");
-    assert.equal((await listed())?.assignment?.claim_token, second.item.assignment.claim_token);
+    // Fencing refuses the stale session only; the live claim from the second start still holds.
+    assert.equal((await listed())?.assignment?.agent_id, "second-session");
     await writeFile(join(dir, "work.txt"), "work\n");
-    const submitted = await call(api, dir, "ledger_work", { action: "submit", id: "todo", agent_id: "external-agent", claim_token: second.item.assignment.claim_token, commit_message: "work", summary: "worked", path });
+    const submitted = await call(api, dir, "ledger_work", { action: "submit", id: "todo", commit_message: "work", summary: "worked", path }, "second-session");
     assert.ok(!submitted.isError, submitted.content[0].text);
     assert.equal(json(await call(api, dir, "ledger_get_feature", { id: "todo", path })).item.status, "done");
   } finally { await cleanup(); }
@@ -142,8 +140,8 @@ test("release refuses an invalid file through the shared gate and leaves the fil
       updater(ledger);
       await writeFile(path, serializeLedger(ledger));
     }
-    const started = json(await call(api, dir, "ledger_work", { action: "start", id: "todo", agent_id: "external-agent", path }));
-    const claimToken = started.item.assignment.claim_token;
+    const started = json(await call(api, dir, "ledger_work", { action: "start", id: "todo", path }, "external-agent"));
+    const claimedBy = started.item.assignment.agent_id;
     // The identity matches exactly; only the model is wrong. The gate runs first, so nothing is matched or written.
     await set((ledger) => { ledger.features[0].max_failed_reviews = -1; });
     const invalid = await readFile(path, "utf8");
@@ -153,7 +151,7 @@ test("release refuses an invalid file through the shared gate and leaves the fil
     assert.ok(refused.isError);
     assert.equal(refused.content[0].text, `ledger_release_claim: invalid ledger: ${expected.join("; ")}`);
     assert.equal(await readFile(path, "utf8"), invalid, "a refusal wrote the ledger");
-    assert.equal(parseLedger(invalid).ledger!.features[0].assignment?.claim_token, claimToken, "a refusal cleared the claim");
+    assert.equal(parseLedger(invalid).ledger!.features[0].assignment?.agent_id, claimedBy, "a refusal cleared the claim");
     // The same identity against a valid file releases the claim and leaves status as the file recorded it.
     await set((ledger) => { delete ledger.features[0].max_failed_reviews; });
     const released = json(await call(api, dir, "ledger_release_claim", { id: "todo", path }));
@@ -167,46 +165,53 @@ test("complete review loop crosses orchestration and role tools through selectiv
   const { dir, path, cleanup } = await setupRepo(single);
   try {
     const api = createFakeApi(); featureLedger(api);
-    const invoke = async (name: string, params: Record<string, unknown>) => json(await call(api, dir, name, { ...params, path }));
+    const invoke = async (name: string, params: Record<string, unknown>, sessionId?: string) => json(await call(api, dir, name, { ...params, path }, sessionId));
     const selected = () => invoke("ledger_orchestrate", { action: "next" });
-    const workStart = (agent_id: string) => invoke("ledger_work", { action: "start", id: "todo", agent_id });
-    const workSubmit = (agent_id: string, claim_token: string) => call(api, dir, "ledger_work", { action: "submit", id: "todo", agent_id, claim_token, commit_message: "Implementation", summary: "Implemented or fixed the feature", path });
-    const reviewStart = (agent_id: string) => invoke("ledger_review", { action: "start", id: "todo", agent_id });
-    const reviewSubmit = (agent_id: string, claim_token: string, updates: Record<string, unknown>, commit_message: string) => invoke("ledger_review", { action: "submit", id: "todo", agent_id, claim_token, commit_message, ...updates });
+    // Each role step runs in its own session: a reviewer never shares the session of the worker it reviews.
+    const workStart = (session: string) => invoke("ledger_work", { action: "start", id: "todo" }, session);
+    const workSubmit = (session: string) => call(api, dir, "ledger_work", { action: "submit", id: "todo", commit_message: "Implementation", summary: "Implemented or fixed the feature", path }, session);
+    const reviewStart = (session: string) => invoke("ledger_review", { action: "start", id: "todo" }, session);
+    const reviewSubmit = (session: string, updates: Record<string, unknown>, commit_message: string) => invoke("ledger_review", { action: "submit", id: "todo", commit_message, ...updates }, session);
     assert.equal((await selected()).next.status, "todo");
-    const worker = await workStart("todo-0-worker");
+    const worker = await workStart("worker-session-0");
+    assert.equal(worker.item.assignment.agent_id, "worker-session-0");
     await writeFile(join(dir, "work.txt"), "first\n");
-    const initial = await workSubmit("todo-0-worker", worker.item.assignment.claim_token);
+    const initial = await workSubmit("worker-session-0");
     assert.ok(!initial.isError, initial.content[0].text);
     assert.equal((await selected()).next.status, "review");
-    const reviewer = await reviewStart("todo-0-reviewer");
+    const reviewer = await reviewStart("reviewer-session-0");
+    assert.equal(reviewer.item.assignment.agent_id, "reviewer-session-0");
     assert.deepEqual(reviewer.latest_diff.implementation.files, ["work.txt"]);
     const finding = (details: string) => ({ details, rationale: "Must fix", severity: "minor", required_checks: ["inspect fix"] });
-    const failed = await reviewSubmit("todo-0-reviewer", reviewer.item.assignment.claim_token, { new_findings: [finding("first issue"), finding("second issue")] }, "Review todo round 0: two findings");
+    // The worker's session holds no reviewer claim, so it cannot submit the review.
+    const workerReview = await call(api, dir, "ledger_review", { action: "submit", id: "todo", commit_message: "Not the reviewer", path }, "worker-session-0");
+    assert.ok(workerReview.isError);
+    assert.match(workerReview.content[0].text, /no matching reviewer claim/);
+    const failed = await reviewSubmit("reviewer-session-0", { new_findings: [finding("first issue"), finding("second issue")] }, "Review todo round 0: two findings");
     assert.equal(failed.status, "in-progress");
     assert.equal(failed.failed_reviews, 1);
     assert.equal((await selected()).next.status, "in-progress");
-    const fixer = await workStart("todo-1-worker");
+    const fixer = await workStart("worker-session-1");
     assert.equal(fixer.pending_findings.length, 2);
     await writeFile(join(dir, "work.txt"), "first fix\n");
-    const fixed = await workSubmit("todo-1-worker", fixer.item.assignment.claim_token);
+    const fixed = await workSubmit("worker-session-1");
     assert.ok(!fixed.isError, fixed.content[0].text);
-    const second = await reviewStart("todo-1-reviewer");
+    const second = await reviewStart("reviewer-session-1");
     assert.match(second.cumulative_diff.implementation.patch, /first fix/);
     assert.match(second.latest_diff.implementation.patch, /first fix/);
-    const partial = await reviewSubmit("todo-1-reviewer", second.item.assignment.claim_token, { close_findings: [failed.open_findings[0].id] }, "Review todo round 1: one finding still open");
+    const partial = await reviewSubmit("reviewer-session-1", { close_findings: [failed.open_findings[0].id] }, "Review todo round 1: one finding still open");
     assert.equal(partial.failed_reviews, 2);
     assert.equal(partial.open_findings[0].id, failed.open_findings[1].id);
     assert.equal((await selected()).next, null);
     const ledger = parseLedger(await readFile(path, "utf8")).ledger!;
     ledger.features[0].max_failed_reviews = 3;
     await writeFile(path, serializeLedger(ledger));
-    const thirdWorker = await workStart("todo-2-worker");
+    const thirdWorker = await workStart("worker-session-2");
     await writeFile(join(dir, "work.txt"), "all fixes\n");
-    const secondFix = await workSubmit("todo-2-worker", thirdWorker.item.assignment.claim_token);
+    const secondFix = await workSubmit("worker-session-2");
     assert.ok(!secondFix.isError, secondFix.content[0].text);
-    const thirdReviewer = await reviewStart("todo-2-reviewer");
-    const passed = await reviewSubmit("todo-2-reviewer", thirdReviewer.item.assignment.claim_token, { close_findings: [failed.open_findings[1].id] }, "Review todo round 2: no findings remain");
+    await reviewStart("reviewer-session-2");
+    const passed = await reviewSubmit("reviewer-session-2", { close_findings: [failed.open_findings[1].id] }, "Review todo round 2: no findings remain");
     assert.equal(passed.status, "done");
     const final = await invoke("ledger_get_feature", { id: "todo" });
     assert.equal(final.item.commits.submissions.length, 3);
@@ -218,8 +223,8 @@ test("complete review loop crosses orchestration and role tools through selectiv
 // One minimal valid argument set per action, for the positive half of the same check.
 const VALID_ACTION_ARGS = {
   ledger_orchestrate: [{ action: "list" }, { action: "next" }],
-  ledger_work: [{ action: "start", id: "x", agent_id: "a" }, { action: "submit", id: "x", agent_id: "a", claim_token: "t", commit_message: "Work x", summary: "s" }],
-  ledger_review: [{ action: "start", id: "x", agent_id: "a" }, { action: "submit", id: "x", agent_id: "a", claim_token: "t", commit_message: "Review x round 0" }],
+  ledger_work: [{ action: "start", id: "x" }, { action: "submit", id: "x", commit_message: "Work x", summary: "s" }],
+  ledger_review: [{ action: "start", id: "x" }, { action: "submit", id: "x", commit_message: "Review x round 0" }],
 } as const;
 
 test("action schemas and tool calls reject missing, wrong-action, and malformed arguments", async () => {
@@ -233,6 +238,17 @@ test("action schemas and tool calls reject missing, wrong-action, and malformed 
       assert.equal(schema.check({ action: "wrong" }), false, name);
       assert.equal(schema.check({ action: name === "ledger_orchestrate" ? "release" : "submit", id: "x", agent_id: "agent", claim_token: "t" }), false, name);
     }
+    // Neither claim tool accepts agent_id or claim_token: the claim belongs to the calling session.
+    for (const name of ["ledger_work", "ledger_review"]) {
+      const schema = compile(api.tools[name].parameters);
+      const submit = name === "ledger_work" ? { action: "submit", id: "x", commit_message: "m", summary: "s" } : { action: "submit", id: "x", commit_message: "m" };
+      for (const extra of [{ agent_id: "a" }, { claim_token: "t" }]) {
+        assert.equal(schema.check({ action: "start", id: "x", ...extra }), false, `${name} start ${JSON.stringify(extra)}`);
+        assert.equal(schema.check({ ...submit, ...extra }), false, `${name} submit ${JSON.stringify(extra)}`);
+      }
+      assert.doesNotMatch(api.tools[name].description, /agent_id|claim token|claim_token/, name);
+      assert.match(api.tools[name].description, /calling session/, name);
+    }
     // Each action a tool declares is accepted with its own arguments; nothing outside that list is.
     for (const [name, actions] of Object.entries(VALID_ACTION_ARGS)) {
       const schema = compile(api.tools[name].parameters);
@@ -241,7 +257,7 @@ test("action schemas and tool calls reject missing, wrong-action, and malformed 
     // The review schema takes its severities from FINDING_SEVERITIES, so every value the model defines is
     // accepted and nothing outside it is.
     const reviewSchema = compile(api.tools.ledger_review.parameters);
-    const findingArgs = (severity: string) => ({ action: "submit", id: "x", agent_id: "a", claim_token: "t", commit_message: "Review x round 0", new_findings: [{ details: "issue", rationale: "why", severity, required_checks: ["check"] }] });
+    const findingArgs = (severity: string) => ({ action: "submit", id: "x", commit_message: "Review x round 0", new_findings: [{ details: "issue", rationale: "why", severity, required_checks: ["check"] }] });
     for (const severity of FINDING_SEVERITIES) assert.ok(reviewSchema.check(findingArgs(severity)), severity);
     assert.ok(!reviewSchema.check(findingArgs("critical")), "a severity outside the model list is rejected");
     // A direct call that skips schema validation is still refused by the tool itself, and the ledger file is untouched.
@@ -259,9 +275,9 @@ test("action schemas and tool calls reject missing, wrong-action, and malformed 
     for (const params of [{}, { id: "x", agent_id: "a" }, { id: "x", claim_token: "t" }, { id: "x", agent_id: "a", claim_token: "t" }]) assert.equal(releaseSchema.check(params), false, JSON.stringify(params));
     for (const [name, params] of [
       ["ledger_get_feature", {}], ["ledger_orchestrate", { action: "release", id: "x", agent_id: "a", claim_token: "t" }], ["ledger_release_claim", { id: "x", agent_id: "a" }],
-      ["ledger_work", { action: "start", id: "x", agent_id: "  " }],
-      ["ledger_work", { action: "start", id: "x", agent_id: "a", claim_token: "not-allowed" }],
-      ["ledger_review", { action: "submit", id: "x", agent_id: "a" }],
+      ["ledger_work", { action: "start", id: "x", agent_id: "a" }],
+      ["ledger_work", { action: "start", id: "x", claim_token: "not-allowed" }],
+      ["ledger_review", { action: "submit", id: "x" }],
     ] as const) assert.ok((await callUnvalidated(api, dir, name, { ...params, path })).isError, name);
   } finally { await cleanup(); }
 });
@@ -293,4 +309,24 @@ test("problem lines list the allowed values from the model constants", () => {
     `features[0] (alpha): findings[0].status must be ${allowedValues(FINDING_STATUSES)}`,
     `features[0] (alpha): findings[0].severity must be ${allowedValues(FINDING_SEVERITIES)}`,
   ]) assert.ok(problems.includes(expected), expected);
+});
+
+test("a call from a session with no session ID is refused before any ledger write", async () => {
+  const single = fixture.slice(0, fixture.indexOf("    - id: retry"));
+  const { dir, path, cleanup } = await setupRepo(single);
+  try {
+    const api = createFakeApi(); featureLedger(api);
+    const before = await readFile(path, "utf8");
+    for (const sessionId of ["", "   "]) {
+      for (const [name, params] of [
+        ["ledger_work", { action: "start", id: "todo", path }],
+        ["ledger_review", { action: "start", id: "todo", path }],
+      ] as const) {
+        const result = await call(api, dir, name, params, sessionId);
+        assert.ok(result.isError, `${name} with session ID ${JSON.stringify(sessionId)}`);
+        assert.match(result.content[0].text, /no session ID/, name);
+        assert.equal(await readFile(path, "utf8"), before, `${name} wrote the ledger`);
+      }
+    }
+  } finally { await cleanup(); }
 });

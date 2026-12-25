@@ -42,7 +42,6 @@ export interface Assignment {
 	id: string;
 	role: (typeof ASSIGNMENT_ROLES)[number];
 	agent_id: string;
-	claim_token: string;
 }
 
 export interface LedgerItem {
@@ -147,7 +146,7 @@ function validateReviewFields(ledger: Record<string, unknown>, problems: string[
 			if (!isObject(raw.assignment)) problems.push(`${at("assignment")} must be a mapping`);
 			else {
 				const assignment = raw.assignment;
-				for (const key of ["id", "agent_id", "claim_token"]) {
+				for (const key of ["id", "agent_id"]) {
 					if (blankValue(assignment[key])) problems.push(`${at(`assignment.${key}`)} must be a non-empty string`);
 				}
 				if (!ASSIGNMENT_ROLES.includes(assignment.role as Assignment["role"])) problems.push(`${at("assignment.role")} must be ${allowedValues(ASSIGNMENT_ROLES)}`);
