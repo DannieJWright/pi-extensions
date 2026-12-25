@@ -137,10 +137,12 @@ ledger:
         submissions:
           - ac63f980af0265423bf69e44a2bb8dd0c1e4f4c2
     - id: assignment-verified-model
-      status: todo
+      status: done
       goal: "Add the optional verified record (head and fingerprint) to a worker assignment in the ledger model and its validation gate. Plan section 3.4, items 1 and 4, of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: The model and gate accept assignment.verified with head and fingerprint on a worker claim.
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - ">- The Assignment type in extensions/feature-ledger/model.ts has an optional verified field with two string fields, head and fingerprint."
         - ">- The gate accepts a worker assignment with verified, where head and fingerprint are both non-empty strings."
@@ -154,12 +156,18 @@ ledger:
         in:
           - extensions/feature-ledger/model.ts
           - extensions/feature-ledger/ledger-model.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/ledger-model.test.ts
+          - extensions/feature-ledger/model.ts
       tests:
         - extensions/feature-ledger/ledger-model.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Added optional verified (head + fingerprint) to worker Assignment type and gate checks in model.ts; added ledger-model.test.ts coverage for acceptance, rejection, and round-trip cases."
+      commits:
+        start: e5496a81bc80d264fe21dafc8364d489c9134bc0
+        end: b98388452afc1d901df57ca5510e15fe91badac9
+        submissions:
+          - b98388452afc1d901df57ca5510e15fe91badac9
     - id: work-tree-fingerprint
       status: todo
       goal: "Add a function that computes a fingerprint of HEAD plus every working-tree change a submit could commit, with the ledger file excluded. Plan section 3.4, items 2 and 3, of plan/2026-12-24_ledger-session-claims-and-verify.md."
