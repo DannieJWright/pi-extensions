@@ -77,6 +77,12 @@ entries below are marked **Breaking**.
   Plan denies `ledger_work` and `ledger_review` while keeping the read-only tools allowed, and Build
   allows both. The subagents fragments list those five names plus `ledger_release_claim`, so `tools+`
   and `mutationTools+` no longer carry `ledger_list` or `ledger_next`.
+- **The `ledger_work` submit action requires a fresh verify pass and does not run validation scripts.**
+  Submit now checks that the assignment holds a verified pass whose HEAD and working-tree fingerprint
+  match the current state. If the verify pass is missing or stale (HEAD or fingerprint mismatch), submit
+  refuses with a message telling the worker to run verify again. The submit action no longer runs the
+  item's validation scripts; those run only during verify. This separates the validation step from the
+  commit step and makes the worker flow explicit: start, verify, submit.
 - **A no-signal `agent-orchestration` query reports the effective threshold as its score.** A query
   with no tags and no name answers through the default chain, and its reported score now equals the
   effective threshold instead of 0, so the result never reads as below the threshold. Scored rows are

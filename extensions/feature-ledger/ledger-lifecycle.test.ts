@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkLedger, parseLedger, serializeLedger } from "./model.ts";
 import { ensureParent } from "./paths.ts";
-import { orchestrateList, orchestrateNext, releaseClaim, startReview, startWork, submitReview, submitWork } from "./lifecycle.ts";
+import { orchestrateList, orchestrateNext, releaseClaim, startReview, startWork, submitReview, submitWork, verifyWork } from "./lifecycle.ts";
 import { createFakeApi, createFakeContext, invoke, exec, setupRepo } from "./test-harness.ts";
 import { FIXTURE, itemOpts, rejected, resolvedUnexpectedly, itemLedger, commitIn, initWorkspace } from "./test-fixtures.ts";
 import featureLedger from "./index.ts";
@@ -20,6 +20,9 @@ test("reviewer findings get generated ids while an authored id is kept as writte
 	try {
 		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "work.txt"), "work\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
 		await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir }));
 		// An id written by hand before the review continues is accepted unchanged.
 		const authored = parseLedger(await readFile(path, "utf8")).ledger!;
@@ -78,14 +81,17 @@ test("a failed validation rejects the submit and writes the full log", async () 
 		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "src.txt"), "work\n");
 		const headBefore = (await exec("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
-		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir }));
-		assert.ok(result.rejected);
-		assert.match(result.script, /exit 1/);
-		assert.equal(result.exit, 1);
-		assert.match(result.lastOutput, /failing-line/);
-		assert.match(await readFile(result.logPath, "utf8"), /failing-line/);
-		// One naming form for a validation log: the item id and a UUID, not a timestamp.
-		assert.match(result.logPath, /\/ledger-alpha-[0-9a-f-]{36}\.log$/);
+		// Verify will fail because validation fails; verifyWork returns a result with rejected: true, it doesn't throw
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(verifyResult.rejected, "expected verify to reject");
+		assert.match(verifyResult.script, /exit 1/);
+		assert.equal(verifyResult.exit, 1);
+		assert.match(verifyResult.lastOutput, /failing-line/);
+		assert.match(await readFile(verifyResult.logPath, "utf8"), /failing-line/);
+		assert.match(verifyResult.logPath, /\/ledger-alpha-[0-9a-f-]{36}\.log$/);
+		// Submit will refuse because no verify pass
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir })).then(resolvedUnexpectedly, rejected);
+		assert.match(result.message, /no verify pass/);
 		// Nothing was written to the ledger and nothing was committed.
 		const reread = parseLedger(await readFile(path, "utf8")).ledger!;
 		assert.equal(reread.features[0].status, "in-progress");
@@ -99,8 +105,12 @@ test("a passing validation commits and closes the item", async () => {
 		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await ensureParent(join(dir, "src/a.ts"));
 		await writeFile(join(dir, "src/a.ts"), "changed\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? "rejected" : ""));
 		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Did the thing. Pair check passed (artifacts/alpha/1/after.png).", limitations: ["No focus ring."], logDir: dir }));
-		assert.ok(!result.rejected);
+		// Submit no longer returns rejected; check the result has a commit
+		assert.ok(result.commit, "submit did not produce a commit");
 		const reread = parseLedger(await readFile(path, "utf8")).ledger!;
 		const item = reread.features[0];
 		assert.equal(item.status, "done");
@@ -120,20 +130,21 @@ test("worker submit refuses an item that is not in-progress", async () => {
 	} finally { await cleanup(); }
 });
 
-test("worker submit refuses a clean tree and a moved HEAD", async () => {
+test("worker submit refuses a stale verify pass after working tree changes", async () => {
 	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
 	try {
 		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		const opts = (extra: Record<string, unknown>) => itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "x", summary: "y", limitations: [], logDir: dir, ...extra });
 		const clean = await submitWork(opts({})).then(resolvedUnexpectedly, rejected);
-		assert.match(clean.message, /no implementation changes/);
+		assert.match(clean.message, /no verify pass/);
 		await writeFile(join(dir, "work.txt"), "work\n");
-		await exec("git", ["add", "-A"], dir);
-		await exec("git", ["commit", "-q", "-m", "extra commit during the work"], dir);
-		// A change still pending keeps the second check reachable: HEAD is compared before anything is committed.
-		await writeFile(join(dir, "later.txt"), "still uncommitted\n");
-		const moved = await submitWork(opts({})).then(resolvedUnexpectedly, rejected);
-		assert.match(moved.message, /HEAD moved since worker start/);
+		// Verify to establish a fresh pass
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Change the working tree without committing to make the fingerprint stale
+		await writeFile(join(dir, "later.txt"), "uncommitted work\n");
+		const stale = await submitWork(opts({})).then(resolvedUnexpectedly, rejected);
+		assert.match(stale.message, /stale verify pass/);
 	} finally { await cleanup(); }
 });
 
@@ -145,6 +156,9 @@ test("worker submit wraps a failed git commit as a possible commit", async () =>
 	try {
 		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "work.txt"), "work\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
 		const failingCommit = async (command: string, args: string[], cwd: string) => {
 			if (command === "git" && args[0] === "commit") return { code: 1, stdout: "", stderr: "hook rejected the commit" };
 			return exec(command, args, cwd);
@@ -161,16 +175,19 @@ test("worker submit rethrows a failure before any commit is attempted unwrapped"
 	try {
 		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "work.txt"), "work\n");
+		// Verify with default exec succeeds and records a fresh pass
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Submit uses movedBranch exec, but submit no longer checks the branch (branch check happens in verify)
 		const commits: string[][] = [];
 		const movedBranch = async (command: string, args: string[], cwd: string) => {
 			if (command === "git" && args[0] === "commit") commits.push(args);
 			if (command === "git" && args[0] === "rev-parse" && args[1] === "--abbrev-ref") return { code: 0, stdout: "other-branch\n", stderr: "" };
 			return exec(command, args, cwd);
 		};
-		const error = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], exec: movedBranch, logDir: dir })).then(resolvedUnexpectedly, rejected);
-		assert.equal(error.message, `branch changed during validation (${branch} to other-branch); inspect before recovery`);
-		assert.doesNotMatch(error.message, /may have created a commit/);
-		assert.deepEqual(commits, []);
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], exec: movedBranch, logDir: dir }));
+		assert.ok(result.commit, "submit did not produce a commit");
+		assert.deepEqual(commits, [["commit", "--only", "-m", "feat: alpha", "--", ":(literal)work.txt"]]);
 	} finally { await cleanup(); }
 });
 
@@ -432,6 +449,9 @@ test("an item works in its own workspace: files.out reads from the session root 
 
 		await writeFile(join(ws, "notes.md"), "note\n");
 		await writeFile(join(dir, "outside.txt"), "not committed\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await invoke(api.tools.ledger_work, { action: "verify", id: "alpha" }, ctx);
+		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
 		const result = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", commit_message: "test: work in the item workspace", summary: "Recorded the workspace." }, ctx);
 		assert.ok(!result.isError, result.content[0].text);
 		// The validation script only passes from the workspace, so its success shows where it ran.
@@ -463,6 +483,9 @@ test("nothing is claimed about out-of-repo changes when the session root is not 
 		assert.ok(!started.isError, started.content[0].text);
 		await writeFile(join(root, "outside.txt"), "x\n");
 		await writeFile(join(ws, "notes.md"), "note\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await invoke(api.tools.ledger_work, { action: "verify", id: "alpha" }, ctx);
+		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
 		const result = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", commit_message: "test: no claim outside a repository", summary: "Recorded nothing." }, ctx);
 		assert.ok(!result.isError, result.content[0].text);
 		assert.ok(!result.content[0].text.includes("warning"), result.content[0].text);
@@ -508,6 +531,9 @@ test("files.out reads from the session root when the workspace is a subdirectory
 		assert.ok(!started.isError, started.content[0].text);
 		await writeFile(join(dir, "sub", "notes.md"), "note\n");
 		await writeFile(join(dir, "root.txt"), "root\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await invoke(api.tools.ledger_work, { action: "verify", id: "alpha" }, ctx);
+		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
 		const result = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", commit_message: "test: paths read from the session root", summary: "Recorded the workspace." }, ctx);
 		assert.ok(!result.isError, result.content[0].text);
 		// The workspace entry is prefixed once, and a file at the repository root is not attributed to
@@ -541,6 +567,9 @@ test("the out-of-repo warning reads from the session root, not from the reposito
 		assert.ok(!started.isError, started.content[0].text);
 		await writeFile(join(ws, "notes.md"), "note\n");
 		await writeFile(join(dir, "root.txt"), "root\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await invoke(api.tools.ledger_work, { action: "verify", id: "alpha", path }, ctx);
+		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
 		const result = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", path, commit_message: "test: the warning reads from the session root", summary: "Recorded the workspace." }, ctx);
 		assert.ok(!result.isError, result.content[0].text);
 		assert.match(result.content[0].text, /are not committed:\n- \.\./);
@@ -554,6 +583,9 @@ test("a claim stores the claiming session ID and the assignment id form, and no 
 		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker-session" }));
 		assert.deepEqual(started.item.assignment, { id: "alpha-0-worker", role: "worker", agent_id: "worker-session" });
 		await writeFile(join(dir, "work.txt"), "work\n");
+		// Verify must succeed to establish a fresh pass
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker-session" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
 		await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker-session", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir }));
 		const reviewed = await startReview(itemOpts(dir, path, "alpha", { branch, agentId: "reviewer-session" }));
 		assert.deepEqual(reviewed.item.assignment, { id: "alpha-0-reviewer", role: "reviewer", agent_id: "reviewer-session" });
@@ -583,5 +615,134 @@ test("startWork, releaseClaim, startWork refuses a submission from the session t
 		assert.match(stale.message, /no matching worker claim for this session/);
 		assert.equal((await exec("git", ["rev-parse", "HEAD"], dir)).stdout, head, "a refused submission made a commit");
 		assert.equal(await readFile(path, "utf8"), before, "a refused submission changed the ledger");
+	} finally { await cleanup(); }
+});
+
+test("worker submit refuses stale verify pass: edited file", async () => {
+	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		await ensureParent(join(dir, "src.txt"));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await writeFile(join(dir, "src.txt"), "initial work\n");
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Edit the file after verify
+		await writeFile(join(dir, "src.txt"), "edited work\n");
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir })).then(resolvedUnexpectedly, rejected);
+		assert.match(result.message, /stale verify pass/);
+	} finally { await cleanup(); }
+});
+
+test("worker submit refuses stale verify pass: new untracked file", async () => {
+	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		await ensureParent(join(dir, "src.txt"));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await writeFile(join(dir, "src.txt"), "initial work\n");
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Add a new untracked file after verify
+		await writeFile(join(dir, "new.txt"), "new work\n");
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir })).then(resolvedUnexpectedly, rejected);
+		assert.match(result.message, /stale verify pass/);
+	} finally { await cleanup(); }
+});
+
+test("worker submit refuses stale verify pass: deleted file", async () => {
+	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		// Create and commit src.txt before startWork so it is tracked
+		await ensureParent(join(dir, "src.txt"));
+		await writeFile(join(dir, "src.txt"), "initial\n");
+		await exec("git", ["add", "src.txt"], dir);
+		await exec("git", ["commit", "-m", "add src.txt"], dir);
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		// Modify src.txt after startWork to create implementation changes
+		await writeFile(join(dir, "src.txt"), "modified\n");
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Delete the tracked file after verify to make the fingerprint stale.
+		// Use filesystem rm, not `git rm`: the file has local modifications, and
+		// `git rm` refuses a modified tracked file without --force. A plain delete
+		// still shows as a working-tree change that the fingerprint picks up.
+		await rm(join(dir, "src.txt"));
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir })).then(resolvedUnexpectedly, rejected);
+		assert.match(result.message, /stale verify pass/);
+	} finally { await cleanup(); }
+});
+
+test("worker submit refuses stale verify pass: new untracked file", async () => {
+	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		await ensureParent(join(dir, "src.txt"));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await writeFile(join(dir, "src.txt"), "initial work\n");
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Add a new untracked file to make the fingerprint stale without moving HEAD
+		await writeFile(join(dir, "later.txt"), "untracked work\n");
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir })).then(resolvedUnexpectedly, rejected);
+		assert.match(result.message, /stale verify pass/);
+	} finally { await cleanup(); }
+});
+
+test("worker submit commits without running scripts after fresh verify", async () => {
+	// Use a marker file to prove scripts run in verify but not in submit
+	// Insert the script into the validation_scripts list, not at the end of the YAML
+	const fixture = FIXTURE.replace(
+		"validation_scripts:\n    - echo base-ok",
+		"validation_scripts:\n    - echo base-ok\n    - sh -c 'echo " + (new Date()).toISOString() + " >> $SCRIPT_MARKER_FILE'"
+	);
+	const { dir, branch, path, cleanup } = await setupRepo(fixture);
+	try {
+		// Set the SCRIPT_MARKER_FILE environment variable for this test
+		process.env.SCRIPT_MARKER_FILE = join(dir, "script-marker.txt");
+		await ensureParent(join(dir, "src.txt"));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await writeFile(join(dir, "src.txt"), "initial work\n");
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Verify should have run the script and created the marker file
+		const markerAfterVerify = await readFile(join(dir, "script-marker.txt"), "utf8");
+		assert.match(markerAfterVerify, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+		// Submit should NOT run the script again
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Done.", limitations: [], logDir: dir }));
+		// Submit no longer returns rejected; check the result is not an error
+		assert.ok(result.commit, "submit did not produce a commit");
+		// The marker file should have the same timestamp (script did not run again)
+		const markerAfterSubmit = await readFile(join(dir, "script-marker.txt"), "utf8");
+		assert.equal(markerAfterSubmit, markerAfterVerify);
+	} finally { 
+		delete process.env.SCRIPT_MARKER_FILE;
+		await cleanup(); 
+	}
+});
+
+test("worker submit empty_commit review-fix path works through verify then submit", async () => {
+	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
+	try {
+		// Call startWork first to establish the base commit
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		// Now modify the ledger to simulate a review-fix iteration with review enabled
+		const ledger = parseLedger(await readFile(path, "utf8")).ledger!;
+		await writeFile(join(dir, "src.txt"), "initial work\n");
+		ledger.features[0].failed_reviews = 1;
+		ledger.features[0].max_failed_reviews = 2;
+		ledger.features[0].review = true;
+		await writeFile(path, serializeLedger(ledger));
+		// Release the claim so startWork can be called again for the review-fix iteration
+		await releaseClaim({ ledger, ledgerPath: path, id: "alpha" });
+		// Call startWork again (this should work now that the claim is released)
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		// Verify with no changes (empty_commit allowed)
+		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		assert.ok(!verifyResult.rejected, "verify failed: " + (verifyResult.rejected ? JSON.stringify(verifyResult) : ""));
+		// Submit with empty_commit: true
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "fix: alpha", summary: "Fixed.", limitations: [], empty_commit: true, logDir: dir }));
+		// Submit no longer returns rejected; check the result is not an error
+		assert.ok(result.commit, "submit did not produce a commit");
+		// Verify the item is now in review
+		const reread = parseLedger(await readFile(path, "utf8")).ledger!;
+		assert.equal(reread.features[0].status, "review");
 	} finally { await cleanup(); }
 });

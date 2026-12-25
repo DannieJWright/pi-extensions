@@ -124,6 +124,9 @@ test("ledger_get_feature exposes full item and release fences a stale session ac
     // Fencing refuses the stale session only; the live claim from the second start still holds.
     assert.equal((await listed())?.assignment?.agent_id, "second-session");
     await writeFile(join(dir, "work.txt"), "work\n");
+    // Verify must succeed to establish a fresh pass
+    const verifyResult = await call(api, dir, "ledger_work", { action: "verify", id: "todo", path }, "second-session");
+    assert.ok(!verifyResult.isError, verifyResult.content[0].text);
     const submitted = await call(api, dir, "ledger_work", { action: "submit", id: "todo", commit_message: "work", summary: "worked", path }, "second-session");
     assert.ok(!submitted.isError, submitted.content[0].text);
     assert.equal(json(await call(api, dir, "ledger_get_feature", { id: "todo", path })).item.status, "done");
@@ -176,6 +179,8 @@ test("complete review loop crosses orchestration and role tools through selectiv
     const worker = await workStart("worker-session-0");
     assert.equal(worker.item.assignment.agent_id, "worker-session-0");
     await writeFile(join(dir, "work.txt"), "first\n");
+    const workerVerify = await call(api, dir, "ledger_work", { action: "verify", id: "todo", path }, "worker-session-0");
+    assert.ok(!workerVerify.isError, workerVerify.content[0].text);
     const initial = await workSubmit("worker-session-0");
     assert.ok(!initial.isError, initial.content[0].text);
     assert.equal((await selected()).next.status, "review");
@@ -194,6 +199,8 @@ test("complete review loop crosses orchestration and role tools through selectiv
     const fixer = await workStart("worker-session-1");
     assert.equal(fixer.pending_findings.length, 2);
     await writeFile(join(dir, "work.txt"), "first fix\n");
+    const fixVerify = await call(api, dir, "ledger_work", { action: "verify", id: "todo", path }, "worker-session-1");
+    assert.ok(!fixVerify.isError, fixVerify.content[0].text);
     const fixed = await workSubmit("worker-session-1");
     assert.ok(!fixed.isError, fixed.content[0].text);
     const second = await reviewStart("reviewer-session-1");
@@ -208,6 +215,8 @@ test("complete review loop crosses orchestration and role tools through selectiv
     await writeFile(path, serializeLedger(ledger));
     const thirdWorker = await workStart("worker-session-2");
     await writeFile(join(dir, "work.txt"), "all fixes\n");
+    const thirdVerify = await call(api, dir, "ledger_work", { action: "verify", id: "todo", path }, "worker-session-2");
+    assert.ok(!thirdVerify.isError, thirdVerify.content[0].text);
     const secondFix = await workSubmit("worker-session-2");
     assert.ok(!secondFix.isError, secondFix.content[0].text);
     await reviewStart("reviewer-session-2");

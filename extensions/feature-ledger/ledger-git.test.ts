@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureParent } from "./paths.ts";
 import { addablePaths, isAddableEntry, isAddableStatus, parsePorcelain, resolveRepoRoot, workTreeFingerprint } from "./git.ts";
-import { startWork, submitWork } from "./lifecycle.ts";
+import { startWork, submitWork, verifyWork } from "./lifecycle.ts";
 import { exec, setupRepo } from "./test-harness.ts";
 import { FIXTURE, itemOpts, rejected, resolvedUnexpectedly } from "./test-fixtures.ts";
 
@@ -120,8 +120,11 @@ test("a device entry is skipped and a deletion next to it is staged", async () =
 			if (command === "git" && args[0] === "add") addArgs.push(args);
 			return exec(command, args, cwd);
 		};
+		// Verify must succeed to establish a fresh pass, using the same exec that submit will use
+		await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", exec: recordingExec }));
 		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Did the thing.", limitations: [], exec: recordingExec, logDir: dir, stat: fakeStat }));
-		assert.ok(!result.rejected);
+		// Submit no longer returns rejected; check the result is not an error
+		assert.ok(result.commit, "submit did not produce a commit");
 		// Both surviving paths are staged with literal pathspecs, in status order.
 		assert.deepEqual(addArgs[0], ["add", "-A", "--", ":(literal)README.md", ":(literal)src/a.ts"]);
 		// files.out still comes from the commit diff, so the skipped device is not in it.
@@ -140,7 +143,8 @@ test("a tree with only a device entry reports no changes", async () => {
 			if (command === "git" && args[0] === "status") return { code: 0, stdout: "?? .pi-dotfile", stderr: "" };
 			return exec(command, args, cwd);
 		};
-		const error = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "x", summary: "y", limitations: [], exec: noiseOnly, logDir: dir, stat: fakeStat })).then(resolvedUnexpectedly, rejected);
+		// Verify checks for implementation changes and reports none for a device-only tree
+		const error = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", exec: noiseOnly, logDir: dir, stat: fakeStat })).then(resolvedUnexpectedly, rejected);
 		assert.match(error.message, /no implementation changes/);
 	} finally {
 		await cleanup();

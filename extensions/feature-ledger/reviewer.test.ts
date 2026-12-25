@@ -37,6 +37,8 @@ async function initialWork(api: ReturnType<typeof createFakeApi>, dir: string, p
 	const start = await call(api, "ledger_work", dir, { action: "start", id: "alpha", path });
 	assert.ok(!start.isError, start.content[0].text);
 	await writeFile(join(dir, "code.txt"), "implementation\n");
+	const verify = await call(api, "ledger_work", dir, { action: "verify", id: "alpha", path });
+	assert.ok(!verify.isError, verify.content[0].text);
 	const result = await call(api, "ledger_work", dir, { action: "submit", id: "alpha", commit_message: "Work", summary: "Worked", path });
 	assert.ok(!result.isError, result.content[0].text);
 }
@@ -52,6 +54,8 @@ const finding = (severity: string) => ({ details: `Issue ${severity}`, rationale
 async function fix(api: ReturnType<typeof createFakeApi>, dir: string, path: string) {
 	const start = await call(api, "ledger_work", dir, { action: "start", id: "alpha", path });
 	assert.ok(!start.isError, start.content[0].text);
+	const verify = await call(api, "ledger_work", dir, { action: "verify", id: "alpha", path });
+	assert.ok(!verify.isError, verify.content[0].text);
 	const result = await call(api, "ledger_work", dir, { action: "submit", id: "alpha", commit_message: "Fix", summary: "Verified existing work", empty_commit: true, path });
 	assert.ok(!result.isError, result.content[0].text);
 }
@@ -286,6 +290,8 @@ test("empty updates do not pass an open finding, and reviewer claim contains ove
 		const api = createFakeApi(); featureLedger(api);
 		const start = await call(api, "ledger_work", repo.dir, { action: "start", id: "alpha", path: repo.path });
 		await writeFile(join(repo.dir, "code.txt"), "x".repeat(50000));
+		const verify = await call(api, "ledger_work", repo.dir, { action: "verify", id: "alpha", path: repo.path });
+		assert.ok(!verify.isError, verify.content[0].text);
 		const work = await call(api, "ledger_work", repo.dir, { action: "submit", id: "alpha", commit_message: "Work", summary: "Worked", path: repo.path });
 		assert.ok(!work.isError, work.content[0].text);
 		await change(repo.path, item => { item.findings = [{ id: "earlier", status: "open", details: "Still open", rationale: "Must fix", severity: "nit", first_found_iteration: 0, required_checks: [] }]; });
@@ -316,6 +322,8 @@ test("reviewer start applies one shared patch budget across its four views", asy
 		const workStart = await call(api, "ledger_work", repo.dir, { action: "start", id: "alpha", path: repo.path });
 		assert.ok(!workStart.isError, workStart.content[0].text);
 		await writeFile(join(repo.dir, "code.txt"), "x".repeat(3000));
+		const workVerify = await call(api, "ledger_work", repo.dir, { action: "verify", id: "alpha", path: repo.path });
+		assert.ok(!workVerify.isError, workVerify.content[0].text);
 		const work = await call(api, "ledger_work", repo.dir, { action: "submit", id: "alpha", commit_message: "Work", summary: "Worked", path: repo.path });
 		assert.ok(!work.isError, work.content[0].text);
 		// A worker submission commits implementation only, so the oversized ledger change needs its own commit.

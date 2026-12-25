@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkLedger, parseLedger } from "./model.ts";
-import { releaseClaim, startReview, startWork, submitReview, submitWork } from "./lifecycle.ts";
+import { releaseClaim, startReview, startWork, submitReview, submitWork, verifyWork } from "./lifecycle.ts";
 import featureLedger from "./index.ts";
 import { createFakeApi, createFakeContext, invoke, exec, setupRepo } from "./test-harness.ts";
 
@@ -53,6 +53,7 @@ const workerSubmitArgs = (repo: Repo) => ({ agentId: "worker", commitMessage: "f
 
 async function reviewerStarted(repo: Repo) {
 	await workerStarted(repo);
+	await verifyWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" }));
 	await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)));
 	await startReview(contextFor(repo.dir, repo.path, repo.branch, { agentId: "reviewer" }));
 }
@@ -220,6 +221,7 @@ test("claim-fence refusals keep their exact wording for the worker, the reviewer
 		const fresh = parseLedger(await readFile(repo.path, "utf8")).ledger!;
 		const missing = await releaseClaim({ ledger: fresh, ledgerPath: repo.path, id: "ghost" }).then(resolvedUnexpectedly, rejected);
 		assert.equal(missing.message, `no item ghost in ${repo.path}`);
+		await verifyWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" }));
 		await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)));
 		const notTodo = await startWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" })).then(resolvedUnexpectedly, rejected);
 		assert.equal(notTodo.message, "item alpha is review; worker start requires todo or in-progress");
@@ -261,6 +263,7 @@ test("a failed ledger write wraps the cause text after a fixed prefix and keeps 
 	repo = await setupRepo(REVIEW_LEDGER);
 	try {
 		await workerStarted(repo);
+		await verifyWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" }));
 		const unwritable = await unwritableLedgerPath(repo);
 		const error = await submitWork({ ...contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)), ledgerPath: unwritable }).then(resolvedUnexpectedly, rejected);
 		prefixed(error, new RegExp(`^worker submission created commit [0-9a-f]{7,40}; ledger update may be incomplete\\. Do not retry blindly; inspect HEAD, index, and ${unwritable.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} and reconcile the claim and history: E`));
@@ -268,6 +271,7 @@ test("a failed ledger write wraps the cause text after a fixed prefix and keeps 
 	repo = await setupRepo(REVIEW_LEDGER);
 	try {
 		await workerStarted(repo);
+		await verifyWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" }));
 		await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo)));
 		const unwritable = await unwritableLedgerPath(repo);
 		const error = await startReview({ ...contextFor(repo.dir, repo.path, repo.branch, { agentId: "reviewer" }), ledgerPath: unwritable }).then(resolvedUnexpectedly, rejected);
@@ -287,6 +291,7 @@ test("a failed git add wraps the cause text after a fixed prefix", async () => {
 	const repo = await setupRepo(REVIEW_LEDGER);
 	try {
 		await workerStarted(repo);
+		await verifyWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" }));
 		const failingAdd = async (command: string, args: string[], cwd: string) => {
 			if (command === "git" && args[0] === "add") return { code: 1, stdout: "", stderr: "injected add failure" };
 			return exec(command, args, cwd);

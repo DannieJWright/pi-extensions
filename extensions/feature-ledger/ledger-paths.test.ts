@@ -175,6 +175,8 @@ test("every tool takes an optional path and uses it when given", async () => {
 
 		// A submit through the argument writes the item in that file.
 		await writeFile(join(dir, "tracked.txt"), "x\n");
+		const verified = await invoke(api.tools.ledger_work, { action: "verify", id: "alpha", path: other }, ctx);
+		assert.ok(!verified.isError, verified.content[0].text);
 		const submitted = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", commit_message: "test: submit through a path argument", summary: "Recorded the path argument.", path: other }, ctx);
 		assert.ok(!submitted.isError, submitted.content[0].text);
 		assert.match(submitted.content[0].text, /is done \(commit [0-9a-f]{40}\)/);

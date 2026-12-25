@@ -126,9 +126,7 @@ export interface ItemContext extends GitContext {
 	id: string;
 }
 
-export type SubmitResult =
-	| { rejected: true; script: string; exit: number; logPath: string; lastOutput: string }
-	| { rejected: false; commit: string; filesOut: string[]; outOfRepo: string[] };
+export type SubmitResult = { commit: string; filesOut: string[]; outOfRepo: string[] };
 
 // What startWork and startReview return: the claimed item and everything the delegate needs to start.
 export interface StartResult {
@@ -211,8 +209,6 @@ export interface WorkSubmission extends ItemContext {
 	logDir?: string;
 	stat?: EntryStat;
 }
-
-type RejectedSubmit = Extract<SubmitResult, { rejected: true }>;
 
 // The claim, message and recorded commits a submission needs; returns the base and expected HEAD.
 function requireWorkSubmission(opts: WorkSubmission, item: LedgerItem): { start: string; expected: string } {
@@ -321,7 +317,7 @@ async function commitWork(opts: WorkSubmission, item: LedgerItem, start: string,
 		const { filesOut, outOfRepo } = await readSubmittedFiles(opts, start, end);
 		recordSubmission(opts, item, filesOut, end);
 		await writeLedgerFile(opts.ledgerPath, opts.ledger);
-		return { rejected: false, commit: end, filesOut, outOfRepo };
+		return { commit: end, filesOut, outOfRepo };
 	} catch (error) {
 		throw new Error(`worker submission ${end ? `created commit ${end}` : "may have created a commit (commit result or HEAD is uncertain)"}; ledger update may be incomplete. Do not retry blindly; inspect HEAD, index, and ${opts.ledgerPath} and reconcile the claim and history: ${errorMessage(error)}`, { cause: error });
 	}
@@ -331,14 +327,13 @@ export async function submitWork(opts: WorkSubmission): Promise<SubmitResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	const { start, expected } = requireWorkSubmission(opts, item);
 	await requireHeadAt(opts, expected);
-	if (!opts.emptyCommit && (await readWorkPaths(opts)).paths.length === 0) throw new Error("the working tree has no implementation changes (ledger metadata alone is not work)");
-	const run = await runValidationScripts(opts, item);
-	if (run.rejected) return run;
-	await requireHeadAt(opts, expected);
-	const branch = (await gitResult(opts, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
-	if (branch !== opts.branch) throw new Error(`branch changed during validation (${opts.branch} to ${branch}); inspect before recovery`);
+	const assignment = item.assignment!;
+	if (!assignment.verified) throw new Error(`item ${item.id} has no verify pass; run ledger_work verify first`);
+	const head = (await gitResult(opts, ["rev-parse", "HEAD"])).trim();
+	const fingerprint = await workTreeFingerprint(opts.workspace, opts.ledgerPath, opts.exec);
+	if (head !== assignment.verified.head || fingerprint !== assignment.verified.fingerprint) throw new Error(`item ${item.id} has a stale verify pass; run ledger_work verify again`);
 	const { paths, stagePaths } = await readWorkPaths(opts);
-	if (!opts.emptyCommit && paths.length === 0) throw new Error("validation left no implementation changes to commit");
+	if (!opts.emptyCommit && paths.length === 0) throw new Error("the working tree has no implementation changes (ledger metadata alone is not work)");
 	if (!opts.emptyCommit && stagePaths.length) await stageWorkPaths(opts, stagePaths);
 	return commitWork(opts, item, start, paths);
 }
