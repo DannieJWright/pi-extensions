@@ -41,7 +41,7 @@ type PathArgument = { path?: string };
 type GetParams = PathArgument & { id: string };
 type CheckParams = PathArgument;
 type OrchestrateParams = PathArgument & { action: typeof ORCHESTRATE_LIST | typeof ORCHESTRATE_NEXT };
-type ReleaseClaimParams = PathArgument & { id: string; agent_id: string; claim_token: string };
+type ReleaseClaimParams = PathArgument & { id: string };
 type WorkParams = PathArgument & ({ action: typeof WORK_START; id: string; agent_id: string } | { action: typeof WORK_SUBMIT; id: string; agent_id: string; claim_token: string; commit_message: string; summary: string; limitations?: string[]; empty_commit?: boolean });
 type ReviewParams = PathArgument & ({ action: typeof REVIEW_START; id: string; agent_id: string } | { action: typeof REVIEW_SUBMIT; id: string; agent_id: string; claim_token: string; commit_message: string; close_findings?: string[]; new_findings?: NewFinding[] });
 
@@ -56,8 +56,8 @@ const ORCHESTRATE_PARAMS = toolSchema<OrchestrateParams>({
 
 const RELEASE_CLAIM_PARAMS = toolSchema<ReleaseClaimParams>({
 	type: "object",
-	properties: { id: nonEmptyString(), agent_id: nonEmptyString(), claim_token: nonEmptyString(), path: PATH_PROPERTY },
-	required: ["id", "agent_id", "claim_token"],
+	properties: { id: nonEmptyString(), path: PATH_PROPERTY },
+	required: ["id"],
 	additionalProperties: false,
 });
 
@@ -255,12 +255,12 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_release_claim",
 		label: "Ledger release claim",
-		description: `Release a stopped run's claim: it clears the claim when the item's agent_id and claim_token match, and changes nothing else (status and all other fields stay). It writes the ledger file. ${PATH_DESCRIPTION} The ledger is validated first, as for the other ledger tools.`,
+		description: `Release a stopped run's claim by item id: it clears the item's assignment and changes nothing else (status and all other fields stay). Only the orchestrator (the parent session) calls this, after it has established that the run stopped. It writes the ledger file. ${PATH_DESCRIPTION} The ledger is validated first, as for the other ledger tools.`,
 		parameters: RELEASE_CLAIM_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(RELEASE_CLAIM_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			return runLedgerTool("ledger_release_claim", RELEASE_CLAIM_PARAMS, undefined, ctx, params, async (gate, ledger) =>
-				jsonReply({ item: await releaseClaim({ ledger, ledgerPath: gate.path, id: params.id, agentId: params.agent_id, claimToken: params.claim_token }) }));
+				jsonReply({ item: await releaseClaim({ ledger, ledgerPath: gate.path, id: params.id }) }));
 		},
 	});
 

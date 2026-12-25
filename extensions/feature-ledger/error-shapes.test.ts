@@ -219,13 +219,8 @@ test("claim-fence refusals keep their exact wording for the worker, the reviewer
 		ledger.features[0].assignment = { ...ledger.features[0].assignment!, role: "reviewer" };
 		const wrongRole = await submitWork({ ...contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, token)), ledger }).then(resolvedUnexpectedly, rejected);
 		assert.equal(wrongRole.message, workerClaim);
-		const releaseClaimRefusal = "item alpha has no matching claim (agent_id and claim_token required)";
 		const fresh = parseLedger(await readFile(repo.path, "utf8")).ledger!;
-		for (const [agentId, claimToken] of [["other", token], ["worker", "claim-old"], ["", token], ["worker", ""]]) {
-			const refused = await releaseClaim({ ledger: fresh, ledgerPath: repo.path, id: "alpha", agentId, claimToken }).then(resolvedUnexpectedly, rejected);
-			assert.equal(refused.message, releaseClaimRefusal, `${agentId}/${claimToken}`);
-		}
-		const missing = await releaseClaim({ ledger: fresh, ledgerPath: repo.path, id: "ghost", agentId: "worker", claimToken: token }).then(resolvedUnexpectedly, rejected);
+		const missing = await releaseClaim({ ledger: fresh, ledgerPath: repo.path, id: "ghost" }).then(resolvedUnexpectedly, rejected);
 		assert.equal(missing.message, `no item ghost in ${repo.path}`);
 		await submitWork(contextFor(repo.dir, repo.path, repo.branch, workerSubmitArgs(repo, token)));
 		const notTodo = await startWork(contextFor(repo.dir, repo.path, repo.branch, { agentId: "worker" })).then(resolvedUnexpectedly, rejected);
@@ -262,7 +257,7 @@ test("a failed ledger write wraps the cause text after a fixed prefix and keeps 
 		const token = await workerStarted(repo);
 		const unwritable = await unwritableLedgerPath(repo);
 		const ledger = parseLedger(await readFile(repo.path, "utf8")).ledger!;
-		const error = await releaseClaim({ ledger, ledgerPath: unwritable, id: "alpha", agentId: "worker", claimToken: token }).then(resolvedUnexpectedly, rejected);
+		const error = await releaseClaim({ ledger, ledgerPath: unwritable, id: "alpha" }).then(resolvedUnexpectedly, rejected);
 		prefixed(error, `release could not write the ledger; ${unwritable} may be partially written. Inspect before retrying`);
 	} finally { await repo.cleanup(); }
 	repo = await setupRepo(REVIEW_LEDGER);
@@ -332,8 +327,8 @@ test("the tools report a thrown core error behind the tool name prefix", async (
 		const check = await invoke(api.tools.ledger_check, { path: missing }, ctx);
 		assert.equal(check.isError, true);
 		assert.equal(check.content[0].text, `ledger_check: ENOENT: no such file or directory, open '${missing}'`);
-		const release = await invoke(api.tools.ledger_release_claim, { id: "alpha", agent_id: "worker", claim_token: "claim-old", path: repo.path }, ctx);
-		assert.equal(release.content[0].text, "ledger_release_claim: item alpha has no matching claim (agent_id and claim_token required)");
+		const release = await invoke(api.tools.ledger_release_claim, { id: "alpha", path: repo.path }, ctx);
+		assert.equal(release.content[0].text, "ledger_release_claim: item alpha has no assignment to release");
 		const work = await invoke(api.tools.ledger_work, { action: "submit", id: "alpha", agent_id: "worker", claim_token: "claim-old", commit_message: "x", summary: "y", path: repo.path }, ctx);
 		assert.equal(work.content[0].text, "ledger_work: item alpha is todo; worker submit requires in-progress");
 		const unknown = await invoke(api.tools.ledger_work, { action: "start", id: "ghost", agent_id: "worker", path: repo.path }, ctx);

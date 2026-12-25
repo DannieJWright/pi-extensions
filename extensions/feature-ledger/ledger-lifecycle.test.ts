@@ -221,7 +221,7 @@ test("every action validates through the shared gate before doing work, reads in
 			["ledger_get_feature", { id: "alpha" }],
 			["ledger_orchestrate", { action: "list" }],
 			["ledger_orchestrate", { action: "next" }],
-			["ledger_release_claim", { id: "alpha", agent_id: "worker", claim_token: "token" }],
+			["ledger_release_claim", { id: "alpha" }],
 			["ledger_work", { action: "start", id: "alpha", agent_id: "worker" }],
 			["ledger_work", { action: "submit", id: "alpha", agent_id: "worker", claim_token: "token", commit_message: "test: gate runs first", summary: "Nothing was read as work." }],
 			["ledger_review", { action: "start", id: "alpha", agent_id: "reviewer" }],
@@ -379,9 +379,9 @@ test("role submissions name missing action-specific fields", async () => {
 		const result = await api.tools.ledger_work.execute(null, { action: "submit" }, null, null, createFakeContext(dir));
 		assert.ok(result.isError);
 		assert.match(result.content[0].text, /id: missing, agent_id: missing, claim_token: missing, commit_message: missing, summary: missing/);
-		const release = await api.tools.ledger_release_claim.execute(null, { id: "alpha" }, null, null, createFakeContext(dir));
+		const release = await api.tools.ledger_release_claim.execute(null, { id: "alpha", agent_id: "worker" }, null, null, createFakeContext(dir));
 		assert.ok(release.isError);
-		assert.match(release.content[0].text, /agent_id: missing, claim_token: missing/);
+		assert.match(release.content[0].text, /agent_id: not allowed for this action/);
 	} finally { await cleanup(); }
 });
 
@@ -581,9 +581,7 @@ test("startWork, releaseClaim, startWork issues a different token and rejects th
 		assert.match(blankAgent.message, /agent_id: must be a non-empty string/);
 		const blankMessage = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", claimToken: staleToken, commitMessage: "   ", summary: "Done.", limitations: [], logDir: dir })).then(resolvedUnexpectedly, rejected);
 		assert.match(blankMessage.message, /commit_message and summary must be non-empty strings/);
-		const blankPair = await releaseClaim({ ledger, ledgerPath: path, id: "alpha", agentId: "", claimToken: staleToken }).then(resolvedUnexpectedly, rejected);
-		assert.match(blankPair.message, /has no matching claim \(agent_id and claim_token required\)/);
-		await releaseClaim({ ledger, ledgerPath: path, id: "alpha", agentId: "worker", claimToken: staleToken });
+		await releaseClaim({ ledger, ledgerPath: path, id: "alpha" });
 		const second = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		assert.notEqual(second.item.assignment!.claim_token, staleToken);
 		await writeFile(join(dir, "work.txt"), "work\n");
@@ -600,7 +598,7 @@ test("a process-local counter is rejected: separate generators repeat the sequen
 		const first = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", newClaimToken: counter() }));
 		const staleToken = first.item.assignment!.claim_token;
 		const ledger = parseLedger(await readFile(path, "utf8")).ledger!;
-		await releaseClaim({ ledger, ledgerPath: path, id: "alpha", agentId: "worker", claimToken: staleToken });
+		await releaseClaim({ ledger, ledgerPath: path, id: "alpha" });
 		const second = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", newClaimToken: counter() }));
 		// A fresh counter repeats its sequence, so the released holder's pair matches the new claim.
 		assert.equal(second.item.assignment!.claim_token, staleToken);

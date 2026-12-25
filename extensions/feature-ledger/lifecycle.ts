@@ -75,8 +75,7 @@ export function orchestrateNext(ledger: Ledger) {
 
 
 // The caller has already run the shared gate on the file, so an invalid model never reaches here.
-// The item is matched on exact agent_id and claim_token. role is checked only when given: release
-// accepts either role's claim, while a submit step names the role it acts for.
+// The item is matched on exact agent_id and claim_token. role is checked when given.
 function assertClaim(item: LedgerItem, claim: { agentId: string; claimToken: string; role?: Assignment["role"] }): void {
 	const { assignment } = item;
 	if (blankValue(claim.agentId) || blankValue(claim.claimToken) || !assignment
@@ -102,10 +101,11 @@ async function writeLedger(ledgerPath: string, ledger: Ledger, failure: string):
 	}
 }
 
-// Release changes nothing but the matching claim: exact item id, agent_id and claim_token, status unchanged.
-export async function releaseClaim(opts: Pick<ItemContext, "ledger" | "ledgerPath" | "id"> & { agentId: string; claimToken: string }): Promise<LedgerItem> {
+// Release clears the item's assignment by id alone: no identity match. The orchestrator calls this
+// only after it has established that the run stopped. Status and every other field stay.
+export async function releaseClaim(opts: Pick<ItemContext, "ledger" | "ledgerPath" | "id">): Promise<LedgerItem> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	assertClaim(item, opts);
+	if (!item.assignment) throw new Error(`item ${item.id} has no assignment to release`);
 	delete item.assignment;
 	await writeLedger(opts.ledgerPath, opts.ledger, `release could not write the ledger; ${opts.ledgerPath} may be partially written. Inspect before retrying`);
 	return item;

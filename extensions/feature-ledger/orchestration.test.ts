@@ -107,26 +107,18 @@ test("ledger_get_feature exposes full item and release fences stale identity and
     assert.equal(full.config.max_failed_reviews, 2);
     assert.equal(full.config.enabled, false);
     assert.deepEqual(full.config.validation_scripts, []);
-    const release = (agent_id: string, claim_token: string) => call(api, dir, "ledger_release_claim", { id: "todo", agent_id, claim_token, path });
+    const release = () => call(api, dir, "ledger_release_claim", { id: "todo", path });
     // Assignment is read through the list action. next filters assigned items out of next and reports
     // them in assigned, so it cannot show which holder a refused claim still belongs to.
     const listed = async () => json(await call(api, dir, "ledger_orchestrate", { action: "list", path })).items.find((item: { id: string }) => item.id === "todo");
     const before = await readFile(path, "utf8");
-    assert.ok((await release("wrong", assignment.claim_token)).isError);
-    // A refusal on identity or token leaves the held claim intact for its original holder.
-    assert.equal((await listed())?.assignment?.agent_id, "external-agent");
-    assert.equal((await listed())?.assignment?.claim_token, assignment.claim_token);
-    assert.ok((await release("external-agent", "wrong")).isError);
-    assert.equal(await readFile(path, "utf8"), before);
-    assert.equal((await listed())?.assignment?.agent_id, "external-agent");
-    assert.equal(await readFile(path, "utf8"), before);
-    const released = json(await release("external-agent", assignment.claim_token));
+    // Release by id alone clears the assignment regardless of the previous holder.
+    const released = json(await release());
     assert.equal(released.item.status, "in-progress");
     assert.equal(released.item.assignment, undefined);
     const second = json(await start());
     assert.equal(second.item.assignment.id, assignment.id);
     assert.notEqual(second.item.assignment.claim_token, assignment.claim_token);
-    assert.ok((await release("external-agent", assignment.claim_token)).isError);
     const stale = await call(api, dir, "ledger_work", { action: "submit", id: "todo", agent_id: "external-agent", claim_token: assignment.claim_token, commit_message: "stale", summary: "stale", path });
     assert.ok(stale.isError);
     assert.match(stale.content[0].text, /no matching worker claim/);
@@ -157,14 +149,14 @@ test("release refuses an invalid file through the shared gate and leaves the fil
     const invalid = await readFile(path, "utf8");
     const expected = checkLedger(invalid);
     assert.deepEqual(expected, ["features[0] (todo): max_failed_reviews must be a nonnegative integer"], invalid);
-    const refused = await call(api, dir, "ledger_release_claim", { id: "todo", agent_id: "external-agent", claim_token: claimToken, path });
+    const refused = await call(api, dir, "ledger_release_claim", { id: "todo", path });
     assert.ok(refused.isError);
     assert.equal(refused.content[0].text, `ledger_release_claim: invalid ledger: ${expected.join("; ")}`);
     assert.equal(await readFile(path, "utf8"), invalid, "a refusal wrote the ledger");
     assert.equal(parseLedger(invalid).ledger!.features[0].assignment?.claim_token, claimToken, "a refusal cleared the claim");
     // The same identity against a valid file releases the claim and leaves status as the file recorded it.
     await set((ledger) => { delete ledger.features[0].max_failed_reviews; });
-    const released = json(await call(api, dir, "ledger_release_claim", { id: "todo", agent_id: "external-agent", claim_token: claimToken, path }));
+    const released = json(await call(api, dir, "ledger_release_claim", { id: "todo", path }));
     assert.equal(released.item.status, "in-progress");
     assert.equal(released.item.assignment, undefined);
   } finally { await cleanup(); }
@@ -259,14 +251,14 @@ test("action schemas and tool calls reject missing, wrong-action, and malformed 
     assert.equal(refusedRelease.content[0].text, "ledger_orchestrate: action must be list, next");
     assert.equal(await readFile(path, "utf8"), beforeRefusal);
     assert.equal(compile(api.tools.ledger_get_feature.parameters).check({}), false);
-    // The claim release is its own tool with no action field: a plain object schema (no anyOf) that requires all three identity arguments.
+    // The claim release is its own tool with no action field: a plain object schema (no anyOf) that requires id and optionally path.
     const releaseSchema = compile(api.tools.ledger_release_claim.parameters);
     assert.equal((api.tools.ledger_release_claim.parameters as { anyOf?: unknown }).anyOf, undefined);
-    assert.ok(releaseSchema.check({ id: "x", agent_id: "a", claim_token: "t" }));
-    assert.ok(releaseSchema.check({ id: "x", agent_id: "a", claim_token: "t", path }));
-    for (const params of [{}, { id: "x" }, { id: "x", agent_id: "a" }, { id: "x", agent_id: "a", claim_token: "" }, { action: "release", id: "x", agent_id: "a", claim_token: "t" }]) assert.equal(releaseSchema.check(params), false, JSON.stringify(params));
+    assert.ok(releaseSchema.check({ id: "x" }));
+    assert.ok(releaseSchema.check({ id: "x", path }));
+    for (const params of [{}, { id: "x", agent_id: "a" }, { id: "x", claim_token: "t" }, { id: "x", agent_id: "a", claim_token: "t" }]) assert.equal(releaseSchema.check(params), false, JSON.stringify(params));
     for (const [name, params] of [
-      ["ledger_get_feature", {}], ["ledger_orchestrate", { action: "release", id: "x", agent_id: "a", claim_token: "t" }], ["ledger_release_claim", { id: "x" }],
+      ["ledger_get_feature", {}], ["ledger_orchestrate", { action: "release", id: "x", agent_id: "a", claim_token: "t" }], ["ledger_release_claim", { id: "x", agent_id: "a" }],
       ["ledger_work", { action: "start", id: "x", agent_id: "  " }],
       ["ledger_work", { action: "start", id: "x", agent_id: "a", claim_token: "not-allowed" }],
       ["ledger_review", { action: "submit", id: "x", agent_id: "a" }],
