@@ -204,10 +204,20 @@ ledger:
         submissions:
           - ad92fd78771e472cab4482437c39e60f0e86ae4c
     - id: ledger-work-verify-action
-      status: todo
+      status: in-progress
       goal: "Add the verify action to ledger_work. It runs the validation scripts and, on a pass, saves the pass in the assignment. Plan section 3.3 (verify part) of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Add ledger_work action verify that runs validation scripts and records a pass.
       review: true
+      failed_reviews: 1
+      findings:
+        - id: finding-f35e168d-5844-44ae-8e2f-c164a8afed94
+          status: open
+          details: "The diff adds a new `verify` action to the `ledger_work` agent tool (extensions/feature-ledger/index.ts:32 WORK_ACTIONS=[\"start\",\"verify\",\"submit\"], WORK_PARAMS schema, verifyWork in lifecycle.ts:349), but CHANGELOG.md has no entry for it under Unreleased. AGENTS.md requires: 'Every public-facing change gets an entry in CHANGELOG.md under Unreleased, in the same branch as the change' and lists 'Agent tool definition changes: a new tool, a changed parameter, or changed accepted or refused actions' as in-scope."
+          rationale: "The verify action is a new accepted action on ledger_work, which is public-facing. Without a changelog entry, consumers cannot discover the new action or its observable behaviour (runs validation scripts, records pass in assignment.verified on success, clears pass and keeps claim on failure). The diff touches only extensions/feature-ledger/{index.ts,lifecycle.ts,worker.test.ts}, confirming the changelog was not updated."
+          severity: minor
+          required_checks:
+            - "grep -n 'verify' CHANGELOG.md (expect no match under Unreleased; entry must be added)"
+          first_found_iteration: 0
       acceptance_criteria:
         - ">- The ledger_work schema in extensions/feature-ledger/index.ts accepts action verify with id (required) and path (optional) and nothing else. The tool description explains the order start, verify, submit."
         - ">- Verify checks, in order, status in-progress, a worker claim held by the calling session, the branch and the expected HEAD. Each failure is refused with no ledger change."
@@ -227,12 +237,19 @@ ledger:
           - extensions/feature-ledger/index.ts
           - extensions/feature-ledger/lifecycle.ts
           - extensions/feature-ledger/worker.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/index.ts
+          - extensions/feature-ledger/lifecycle.ts
+          - extensions/feature-ledger/worker.test.ts
       tests:
         - extensions/feature-ledger/worker.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Added ledger_work action verify. verifyWork checks in order: item status in-progress, worker claim matching the calling session ID, worker branch, expected HEAD present and at HEAD, then refuses when the working tree has no implementation changes (unless failed_reviews > 0), runs the item's effective validation scripts in order via runValidationScripts (stop at first failure), re-checks HEAD and branch after scripts, then fingerprints the work tree and records assignment.verified { head, fingerprint } before writing the ledger. On script failure it clears any earlier verified pass, keeps the claim, and returns the same error shape as submit's script failure. Fresh start writes the assignment without verified. Schema: verify takes id (required) and optional path only; tool description explains the start → verify → submit flow. submit is unchanged and still runs scripts; reviewers get no verify action."
+      commits:
+        start: 0a95b850457e9aa63030c1c36b57c906e3cbd628
+        end: 6c9294e2d9eb12484cdb6f2f2016180774f18130
+        submissions:
+          - 6c9294e2d9eb12484cdb6f2f2016180774f18130
     - id: submit-requires-verify
       status: todo
       goal: "Make ledger_work submit require a current verify pass and stop running the validation scripts. Plan section 3.3 (submit part) of plan/2026-12-24_ledger-session-claims-and-verify.md."
