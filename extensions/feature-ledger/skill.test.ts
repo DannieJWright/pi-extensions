@@ -56,7 +56,7 @@ test("feature-ledger skill frontmatter, referenced resources and template variab
 	}
 	for (const role of ["worker", "ui-worker", "reviewer"]) {
 		const template = read(`subagents/${role}.md`);
-		for (const variable of ["ITEM_ID", "LEDGER_PATH", "SESSION_ROOT", "AGENT_ID"]) assert.ok(template.includes(`(${"`"}${variable}${"`"})`));
+		for (const variable of ["ITEM_ID", "LEDGER_PATH", "SESSION_ROOT"]) assert.ok(template.includes(`(${"`"}${variable}${"`"})`));
 	}
 	// The fields belong to the owner document; every template points to it.
 	for (const field of RETURN_FIELDS) assert.ok(worker.includes(`\`${field}\``));
@@ -135,9 +135,9 @@ test("Given failed review, when findings remain open, then fix and re-review unl
 test("Given unavailable tools or an interrupted run, when recovery is considered, then stop or release only a stopped matching claim", () => {
 	assert.match(main, /required ledger or delegation tool is unavailable, stop and report/);
 	assert.match(orchestrator, /inability to establish this means stop and report, not release/);
-	assert.match(orchestrator, /verify(?:ing)? those match the stopped run/i);
+	assert.match(orchestrator, /Only after that match, call `ledger_release_claim`/);
 	assert.match(orchestrator, /inspect Git HEAD, index and ledger state/);
-	assert.match(orchestrator, /call `ledger_release_claim` with its exact `id`, `agent_id`, `claim_token`/);
+	assert.match(orchestrator, /call `ledger_release_claim` with the item's exact `id` and the pinned path/);
 	assert.doesNotMatch(orchestrator, /`ledger_orchestrate` action `release`/);
 });
 
@@ -145,12 +145,22 @@ test("Given the reviewer workflow example call, when validated, then it matches 
 	const section = /\n## Example call\n[\s\S]*?```json\n([\s\S]*?)\n```/.exec(reviewer);
 	assert.ok(section, "Example call heading with a fenced json block");
 	assert.equal(reviewer.split("```json").length - 1, 1, "one json example");
-	// The skill example still carries the retired identity fields until the skill files are updated; they are not part of the schema.
-	const { agent_id: _agentId, claim_token: _claimToken, ...example } = JSON.parse(section[1]) as Record<string, unknown>;
+	const example = JSON.parse(section[1]) as Record<string, unknown>;
 	assert.ok(typeof example === "object" && example !== null && "new_findings" in example && Array.isArray(example.new_findings), "the example has a new_findings list");
 	const api = createFakeApi();
 	featureLedger(api);
 	const schema = compile(api.tools.ledger_review.parameters);
 	assert.ok(schema.check(example));
 	assert.ok(!schema.check({ ...example, new_findings: [{ ...example.new_findings[0], severity: "critical" }] }));
+});
+
+test("no file under skills/feature-ledger mentions claim_token", () => {
+	// Scan the whole tree, including the skill's own *.test.mjs files.
+	const all = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+		const path = join(dir, name);
+		return statSync(path).isDirectory() ? all(path) : [path];
+	});
+	for (const path of all(root)) {
+		assert.doesNotMatch(readFileSync(path, "utf8"), /claim_token/, `${relative(root, path)} mentions claim_token`);
+	}
 });

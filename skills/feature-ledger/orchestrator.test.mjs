@@ -16,12 +16,10 @@ const expectedFields = [...returnContract.matchAll(/`(\w+)`/g)].map(match => mat
 
 test("orchestrator routes todo and in-progress items on the route field", () => {
 	assert.match(workflow, /For `todo` or eligible `in-progress`, read `acceptance_criteria` from the `next` result/);
-	assert.match(workflow, /when `route` is `ui`, select `ui-worker` with the agent ID `<feature-id>-<failed-reviews>-ui-worker`; otherwise select the normal worker with `<feature-id>-<failed-reviews>-worker`/);
-	assert.match(workflow, /`agent_id` may end in `-ui-worker` while `assignment.id` stays `-worker`/);
+	assert.match(workflow, /when `route` is `ui`, select `ui-worker`; otherwise select the normal worker/);
 	assert.match(workflow, /done only after `capture_check` verifies the before and after pair/);
 	assert.match(workflow, /Read `subagents\/ui-worker\.md` for a UI item/);
 	assert.match(workflow, /Do not call `ledger_work` start to route/);
-	assert.match(workflow, /`<feature-id>-<failed-reviews>-<worker\|reviewer>`/);
 });
 
 test("orchestrator stops and reports a missing ui-worker instead of falling back", () => {
@@ -33,8 +31,8 @@ test("the deprecation of the old criterion phrase belongs to the authoring flow,
 	assert.equal(workflow.split("UI evidence required").length - 1, 0, "the routing rule does not restate it");
 });
 
-test("orchestrator accepts test results only from submit validation and delegate reports; this is the rule's only guard", () => {
-	assert.match(workflow, /Accept test results only from validation run by the submit tool and from the delegate's reported tests/);
+test("orchestrator accepts test results only from the verify tool and delegate reports; this is the rule's only guard", () => {
+	assert.match(workflow, /Accept test results only from the verify tool and from the delegate's reported tests/);
 });
 
 test("orchestrator never runs project test suites and accepting a report is not re-running it; this is the rule's only guard", () => {
@@ -62,7 +60,7 @@ test("UI worker follows the worker workflow and the same seven-field contract", 
 });
 
 test("ui-worker dispatch template mirrors the worker template variables and is in the SKILL.md table", () => {
-	for (const variable of ["ITEM_ID", "LEDGER_PATH", "SESSION_ROOT", "AGENT_ID"]) {
+	for (const variable of ["ITEM_ID", "LEDGER_PATH", "SESSION_ROOT"]) {
 		const token = `(\`${variable}\`)`;
 		assert.ok(dispatchPrompt.includes(token), `subagents/worker.md has ${variable}`);
 		assert.ok(uiWorkerDispatchTemplate.includes(token), `subagents/ui-worker.md has ${variable}`);

@@ -2,11 +2,11 @@
 
 Read only when a parent directly instructs you to do so. The shared tool contract and evidence rules are in `references/implementation-flow.md`.
 
-Require the assigned item ID, pinned ledger path, original session root and agent ID. Work only that item; do not select another or edit live ledger state. Call `ledger_work` with `action: start`, the ID, path and agent ID. Retain the returned claim token. If starting fails, stop and report the exact error.
+Require the assigned item ID, pinned ledger path and original session root. Work only that item; do not select another or edit live ledger state. Call `ledger_work` with `action: start`, the ID and path. If starting fails, stop and report the exact error.
 
-Use the returned brief and pending findings. Implement in the workspace; verify all required finding checks as well as item tests and acceptance criteria. Follow the evidence and UI capture rules in `references/implementation-flow.md`. No intermediate commits. Keep unrelated work out of submission; if that is unsafe, stop.
+Use the returned brief and pending findings. Implement in the workspace; verify all required finding checks as well as item tests and acceptance criteria. Follow the evidence and UI capture rules in `references/implementation-flow.md`. Do not run the full test suite before submit; targeted tests for debugging are fine. No intermediate commits. Keep unrelated work out of submission; if that is unsafe, stop.
 
-Call `ledger_work` with `action: submit`, the same ID, path, agent ID and token, a commit message following the rules in `references/implementation-flow.md`, summary and any limitations. The tool runs validation and creates the work commit. On validation failure, read its log, fix and retry. On an uncertain Git or ledger write, stop and report, not retry. Inspect successful output, warnings and `files.out` for omissions. Report any uncommitted or uncertain item changes. Do not work on another item.
+When the work is ready, call `ledger_work` with `action: verify`, the same ID and path. It runs the ledger's validation scripts. On failure it clears the pass and returns the log path and the last output; read the log, fix the failure and verify again. Then submit with `action: submit`, the same ID, path, a commit message following the rules in `references/implementation-flow.md`, summary and any limitations. The tool creates the work commit. On an uncertain Git or ledger write, stop and report, not retry. Inspect successful output, warnings and `files.out` for omissions. Report any uncommitted or uncertain item changes. Do not work on another item.
 
 ## Return contract
 
@@ -19,7 +19,7 @@ Field form for the worker role:
 - `item_id` (prose): must equal the assigned item ID exactly. Identity equality is stated separately from any value set.
 - `outcome` (closed set): `submitted`, `blocked`, `failed`. Report submitted only after a successful submit.
 - `known_state` (closed set): `review`, `done`, taken from the state the tool returned.
-- `tests` (prose): recorded command output and actual results, including required finding checks.
+- `tests` (prose): recorded command output and actual results, including the verify result and required finding checks.
 - `commit` (prose): one exact value - the commit identifier the tool recorded, or none when no commit was made.
 - `warnings` (prose): limitations plus anything omitted compared with the file list the tool reported.
 - `blocker` (prose): the precise error, or none on a successful submission.
