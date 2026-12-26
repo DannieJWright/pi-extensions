@@ -131,3 +131,10 @@ test("migration rejects overwritten unsafe numbers in old JSONC and all settings
 		if (settings !== undefined) assert.equal(fs.readFileSync(paths.settings, "utf8"), settings);
 	}
 });
+
+test("migration refuses a malformed settings file with an error that names it", (t) => {
+	const paths = fixture(t);
+	fs.writeFileSync(paths.settings, '{"subagents":');
+	assert.throws(() => migrate(paths), new RegExp(`${paths.settings.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: not valid JSON`));
+	assert.equal(fs.existsSync(paths.src), false);
+});

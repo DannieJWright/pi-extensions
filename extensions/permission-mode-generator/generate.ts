@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { agentDirectory } from "../../lib/agent-dir.ts";
 import { randomUUID } from "node:crypto";
 import { parseJsonc, stripJsonc } from "../../lib/jsonc.ts";
-import { assertRoundtripValues, JsonRoundtripError, parseRoundtripJson } from "./json-roundtrip.ts";
+import { assertRoundtripValues, JsonRoundtripError, JsonSyntaxError, parseRoundtripJson } from "./json-roundtrip.ts";
 import { mkdirDurably, physicalPath, syncDirectory, withOutputLocks } from "./settings-lock.ts";
 import { buildConfig, buildSubagents, buildSubagentConfig, type JsonObject } from "./merge.ts";
 import { migrate, settingsEqual } from "./migrate.ts";
@@ -67,34 +67,39 @@ const ENTRY_KEYS = new Set(["path", "stripFrontmatter"]);
 function resolvePromptValue(value: JsonObject, context: ReferenceContext, keyPath: string): string {
 	const unknown = Object.keys(value).filter((key) => !PROMPT_KEYS.has(key));
 	if (unknown.length) throw new Error(`${keyPath}: prompt reference has unsupported fields: ${unknown.join(", ")}`);
-	const parts: string[] = [];
-	if (Object.hasOwn(value, "files")) {
-		if (!Array.isArray(value.files)) throw new Error(`${keyPath}: files must be an array of path strings or objects with path`);
-		value.files.forEach((entry, index) => {
-			const entryPath = `${keyPath}.files[${index}]`;
-			let raw: string, strip = false;
-			if (typeof entry === "string") raw = entry;
-			else if (isObject(entry)) {
-				if (!Object.keys(entry).length) throw new Error(`${entryPath}: empty object; expected a path string or an object with path`);
-				const badEntryKeys = Object.keys(entry).filter((key) => !ENTRY_KEYS.has(key));
-				if (badEntryKeys.length) throw new Error(`${entryPath}: unsupported fields: ${badEntryKeys.join(", ")}`);
-				if (typeof entry.path !== "string") throw new Error(`${entryPath}: path must be a path string`);
-				if (entry.stripFrontmatter !== undefined && typeof entry.stripFrontmatter !== "boolean") throw new Error(`${entryPath}: stripFrontmatter must be a boolean`);
-				raw = entry.path; strip = entry.stripFrontmatter === true;
-			} else throw new Error(`${entryPath}: each files entry must be a path string or an object with path`);
-			const file = referencePath(raw, context);
-			let content: string;
-			try { content = fs.readFileSync(file, "utf8"); }
-			catch (error) { throw new Error(`${entryPath}: cannot read referenced file ${file}: ${errorMessage(error)}`); }
-			parts.push(trimBoundary(strip ? stripFrontmatter(content, entryPath, file) : content));
-		});
-	}
+	const parts = readFilesParts(value, context, keyPath);
 	if (Object.hasOwn(value, "text")) {
 		if (typeof value.text !== "string") throw new Error(`${keyPath}: text must be a string`);
 		parts.push(trimBoundary(value.text));
 	}
 	if (!parts.length) throw new Error(`${keyPath}: must contain at least one file or text`);
 	return parts.join("\n\n");
+}
+
+function readFilesParts(value: JsonObject, context: ReferenceContext, keyPath: string): string[] {
+	if (!Object.hasOwn(value, "files")) return [];
+	if (!Array.isArray(value.files)) throw new Error(`${keyPath}: files must be an array of path strings or objects with path`);
+	return value.files.map((entry, index) => readFilesEntry(entry, `${keyPath}.files[${index}]`, context));
+}
+
+function parseFilesEntry(entry: unknown, entryPath: string): { raw: string; strip: boolean } {
+	if (typeof entry === "string") return { raw: entry, strip: false };
+	if (!isObject(entry)) throw new Error(`${entryPath}: each files entry must be a path string or an object with path`);
+	if (!Object.keys(entry).length) throw new Error(`${entryPath}: empty object; expected a path string or an object with path`);
+	const badEntryKeys = Object.keys(entry).filter((key) => !ENTRY_KEYS.has(key));
+	if (badEntryKeys.length) throw new Error(`${entryPath}: unsupported fields: ${badEntryKeys.join(", ")}`);
+	if (typeof entry.path !== "string") throw new Error(`${entryPath}: path must be a path string`);
+	if (entry.stripFrontmatter !== undefined && typeof entry.stripFrontmatter !== "boolean") throw new Error(`${entryPath}: stripFrontmatter must be a boolean`);
+	return { raw: entry.path, strip: entry.stripFrontmatter === true };
+}
+
+function readFilesEntry(entry: unknown, entryPath: string, context: ReferenceContext): string {
+	const { raw, strip } = parseFilesEntry(entry, entryPath);
+	const file = referencePath(raw, context);
+	let content: string;
+	try { content = fs.readFileSync(file, "utf8"); }
+	catch (error) { throw new Error(`${entryPath}: cannot read referenced file ${file}: ${errorMessage(error)}`); }
+	return trimBoundary(strip ? stripFrontmatter(content, entryPath, file) : content);
 }
 
 export function resolveFiles(value: unknown, context: ReferenceContext, keyPath = ""): unknown {
@@ -118,7 +123,7 @@ function readJson(file: string, safe = false): JsonRead {
 	try { text = fs.readFileSync(file, "utf8"); }
 	catch (error) { if (errorCode(error) === "ENOENT") return { found: false }; throw error; }
 	try { return { found: true, value: safe ? parseRoundtripJson(text, file) : JSON.parse(text) }; }
-	catch (error) { if (!(error instanceof SyntaxError)) throw error; throw new Error(`${file}: not valid JSON (${errorMessage(error)})`); }
+	catch (error) { if (!(error instanceof SyntaxError) || error instanceof JsonSyntaxError) throw error; throw new Error(`${file}: not valid JSON (${errorMessage(error)})`); }
 }
 /** The parsed value, or MISSING when the file does not exist; for values compared against a baseline. */
 function readJsonOrMissing(file: string, safe: boolean): unknown {
@@ -166,32 +171,44 @@ function formatValue(value: unknown): string {
 type Comparison = (a: unknown, b: unknown, keyPath: string) => boolean;
 /** `prefix` names the compared value in each line; `keyPath` is what `equal` sees and defaults to `prefix`. */
 export interface CompareOptions { leftLabel: string; rightLabel: string; prefix?: string; equal?: Comparison; keyPath?: string }
+interface CompareContext { leftLabel: string; rightLabel: string; equal: Comparison; here: string; keyPath: string }
+
+function compareChild(context: CompareContext, left: unknown, right: unknown, childPrefix: string, childKeyPath: string): string[] {
+	const { leftLabel, rightLabel, equal } = context;
+	return compareJson(left, right, { leftLabel, rightLabel, prefix: childPrefix, equal, keyPath: childKeyPath });
+}
+
+function compareObjects(left: JsonObject, right: JsonObject, context: CompareContext): string[] {
+	const { leftLabel, rightLabel, equal, here, keyPath } = context;
+	const lines: string[] = [];
+	for (const key of Object.keys(left)) {
+		if (!Object.hasOwn(right, key)) lines.push(`${here}.${key}  ${leftLabel}=${formatValue(left[key])}  ${rightLabel}=(missing)`);
+		else lines.push(...compareChild(context, left[key], right[key], `${here}.${key}`, `${keyPath}.${key}`));
+	}
+	for (const key of Object.keys(right)) if (!Object.hasOwn(left, key)) lines.push(`${here}.${key}  ${leftLabel}=(missing)  ${rightLabel}=${formatValue(right[key])}`);
+	const leftKeys = Object.keys(left), rightKeys = Object.keys(right);
+	if (leftKeys.length === rightKeys.length && leftKeys.every((key) => Object.hasOwn(right, key))) {
+		const reordered = Object.fromEntries(leftKeys.map((key) => [key, right[key]]));
+		if (!equal(reordered, right, keyPath)) lines.push(`${here}: key order differs  ${leftLabel}=${JSON.stringify(leftKeys)}  ${rightLabel}=${JSON.stringify(rightKeys)}`);
+	}
+	return lines;
+}
+
+function compareArrays(left: unknown[], right: unknown[], context: CompareContext): string[] {
+	const { here, keyPath } = context;
+	const lines: string[] = [];
+	for (let i = 0; i < Math.max(left.length, right.length); i++) lines.push(...compareChild(context, i < left.length ? left[i] : MISSING, i < right.length ? right[i] : MISSING, `${here}[${i}]`, `${keyPath}[${i}]`));
+	return lines;
+}
+
 export function compareJson(left: unknown, right: unknown, options: CompareOptions): string[] {
 	const { leftLabel, rightLabel, prefix = "", equal = jsonEqual } = options;
 	const keyPath = options.keyPath ?? prefix;
-	const here = prefix || "(root)";
-	const child = (childPrefix: string, childKeyPath: string): CompareOptions => ({ leftLabel, rightLabel, prefix: childPrefix, equal, keyPath: childKeyPath });
 	if (equal(left, right, keyPath)) return [];
-	if (isObject(left) && isObject(right)) {
-		const lines: string[] = [];
-		for (const key of Object.keys(left)) {
-			if (!Object.hasOwn(right, key)) lines.push(`${here}.${key}  ${leftLabel}=${formatValue(left[key])}  ${rightLabel}=(missing)`);
-			else lines.push(...compareJson(left[key], right[key], child(`${here}.${key}`, `${keyPath}.${key}`)));
-		}
-		for (const key of Object.keys(right)) if (!Object.hasOwn(left, key)) lines.push(`${here}.${key}  ${leftLabel}=(missing)  ${rightLabel}=${formatValue(right[key])}`);
-		const leftKeys = Object.keys(left), rightKeys = Object.keys(right);
-		if (leftKeys.length === rightKeys.length && leftKeys.every((key) => Object.hasOwn(right, key))) {
-			const reordered = Object.fromEntries(leftKeys.map((key) => [key, right[key]]));
-			if (!equal(reordered, right, keyPath)) lines.push(`${here}: key order differs  ${leftLabel}=${JSON.stringify(leftKeys)}  ${rightLabel}=${JSON.stringify(rightKeys)}`);
-		}
-		return lines;
-	}
-	if (Array.isArray(left) && Array.isArray(right)) {
-		const lines: string[] = [];
-		for (let i = 0; i < Math.max(left.length, right.length); i++) lines.push(...compareJson(i < left.length ? left[i] : MISSING, i < right.length ? right[i] : MISSING, child(`${here}[${i}]`, `${keyPath}[${i}]`)));
-		return lines;
-	}
-	return [`${here}  ${leftLabel}=${formatValue(left)}  ${rightLabel}=${formatValue(right)}`];
+	const context: CompareContext = { leftLabel, rightLabel, equal, here: prefix || "(root)", keyPath };
+	if (isObject(left) && isObject(right)) return compareObjects(left, right, context);
+	if (Array.isArray(left) && Array.isArray(right)) return compareArrays(left, right, context);
+	return [`${context.here}  ${leftLabel}=${formatValue(left)}  ${rightLabel}=${formatValue(right)}`];
 }
 function validatePaths(paths: Paths): void {
 	const entries = [...Object.entries(paths).filter((entry): entry is [string, string] => typeof entry[1] === "string"), ["modes pending", `${physicalPath(paths.out)}.generator-pending`], ["settings pending", `${physicalPath(paths.settings)}.generator-pending`]];
@@ -219,31 +236,45 @@ interface OutputSpec {
 	reportKeyPath?: string;
 	needsAdoption?: boolean;
 }
+type OutputRead = ReturnType<OutputSpec["read"]>;
+
+function reportedDiff(spec: OutputSpec, leftLabel: string, left: unknown, current: unknown): string[] {
+	return compareJson(left, current, { leftLabel, rightLabel: "file", prefix: spec.name, equal: spec.reportEqual, keyPath: spec.reportKeyPath });
+}
+
+function hasUnadoptedChanges(spec: OutputSpec, { current, baseline, modified }: OutputRead, matching: boolean): boolean {
+	if (modified !== undefined) return modified;
+	return baseline === MISSING ? current !== MISSING && !matching : !spec.equal(current, baseline);
+}
+
+function driftResult(spec: OutputSpec, { current, baseline, driftLines }: OutputRead, pending: string, interrupted: boolean): RunResult {
+	const reason = interrupted ? `unfinished output/baseline update (${pending}); inspect the output and use --force to recover` : "output has unadopted changes";
+	const diff = baseline === MISSING ? reportedDiff(spec, "generated", spec.desired, current) : reportedDiff(spec, "last generated", baseline, current);
+	return { status: "drift", lines: [`${spec.name}: ${reason}`, ...(driftLines ?? diff)] };
+}
+
+function writeOutput(spec: OutputSpec, pending: string, assertOwned: () => void): RunResult {
+	writeJson(pending, { output: spec.out, state: spec.state }, assertOwned);
+	spec.write(assertOwned);
+	spec.adopt(assertOwned);
+	assertOwned();
+	fs.unlinkSync(pending);
+	syncDirectory(path.dirname(pending));
+	return { status: "wrote", lines: [`${spec.name}: wrote ${spec.out}`] };
+}
+
 function processOutput(spec: OutputSpec, action: "gen" | "check", force: boolean, assertOwned: () => void): RunResult {
-	const { current, baseline, modified: outputModified, driftLines } = spec.read();
+	const read = spec.read();
 	const pending = `${physicalPath(spec.out)}.generator-pending`;
 	const interrupted = fs.existsSync(pending);
-	const matching = spec.equal(current, spec.desired);
-	const modified = outputModified ?? (baseline === MISSING ? current !== MISSING && !matching : !spec.equal(current, baseline));
-	if ((interrupted || modified) && !(action === "gen" && force)) {
-		return { status: "drift", lines: [
-			`${spec.name}: ${interrupted ? `unfinished output/baseline update (${pending}); inspect the output and use --force to recover` : "output has unadopted changes"}`,
-			...(driftLines ?? compareJson(baseline === MISSING ? spec.desired : baseline, current, { leftLabel: baseline === MISSING ? "generated" : "last generated", rightLabel: "file", prefix: spec.name, equal: spec.reportEqual, keyPath: spec.reportKeyPath })),
-		] };
-	}
+	const matching = spec.equal(read.current, spec.desired);
+	const modified = hasUnadoptedChanges(spec, read, matching);
+	if ((interrupted || modified) && !(action === "gen" && force)) return driftResult(spec, read, pending, interrupted);
 	if (action === "check") return matching && !interrupted
 		? { status: "clean", lines: [] }
-		: { status: "drift", lines: [`${spec.name}: output differs from source`, ...compareJson(spec.desired, current, { leftLabel: "generated", rightLabel: "file", prefix: spec.name, equal: spec.reportEqual, keyPath: spec.reportKeyPath })] };
-	if (!matching || interrupted || modified) {
-		writeJson(pending, { output: spec.out, state: spec.state }, assertOwned);
-		spec.write(assertOwned);
-		spec.adopt(assertOwned);
-		assertOwned();
-		fs.unlinkSync(pending);
-		syncDirectory(path.dirname(pending));
-		return { status: "wrote", lines: [`${spec.name}: wrote ${spec.out}`] };
-	}
-	if (baseline === MISSING || spec.needsAdoption) spec.adopt(assertOwned);
+		: { status: "drift", lines: [`${spec.name}: output differs from source`, ...reportedDiff(spec, "generated", spec.desired, read.current)] };
+	if (!matching || interrupted || modified) return writeOutput(spec, pending, assertOwned);
+	if (read.baseline === MISSING || spec.needsAdoption) spec.adopt(assertOwned);
 	return { status: "clean", lines: [] };
 }
 
@@ -266,30 +297,41 @@ function validatePermissions(config: JsonObject): void {
 	}
 }
 
-function configOutput(source: JsonObject, filePath: string, state: string, safe: boolean): OutputSpec {
-	const desired = buildSubagentConfig(source);
-	const file = readJsonObject(filePath, safe), base = readJsonObject(state, safe);
+function configBaseline(base: JsonObject | undefined, state: string): JsonObject {
 	if (base !== undefined && Object.hasOwn(base, "config") && !isObject(base.config)) throw new Error(`${state}: config baseline must be an object`);
-	const previous = base !== undefined && isObject(base.config) ? base.config : {};
-	const existing = file ?? {};
+	return base !== undefined && isObject(base.config) ? base.config : {};
+}
+
+function configCandidate(existing: JsonObject, previous: JsonObject, desired: JsonObject): JsonObject {
 	const candidate: JsonObject = { ...existing };
 	for (const key of Object.keys(previous)) if (!Object.hasOwn(desired, key)) delete candidate[key];
 	for (const [key, value] of Object.entries(desired)) candidate[key] = value;
+	return candidate;
+}
+
+/** Drift lines for one config key, or undefined when the file still holds what the generator last wrote or would write. */
+function configKeyDrift(key: string, previous: JsonObject, desired: JsonObject, existing: JsonObject): string[] | undefined {
+	const exists = Object.hasOwn(existing, key);
+	const hadPrevious = Object.hasOwn(previous, key);
+	const expected = hadPrevious ? previous : desired;
+	const drifted = hadPrevious ? !exists || !settingsEqual(previous[key], existing[key], "config") : exists && !settingsEqual(desired[key], existing[key], "config");
+	if (!drifted) return undefined;
+	return compareJson({ [key]: expected[key] }, exists ? { [key]: existing[key] } : {}, { leftLabel: hadPrevious ? "last generated" : "generated", rightLabel: "file", prefix: "subagents.config", equal: settingsEqual, keyPath: "config" });
+}
+
+function configOutput(source: JsonObject, filePath: string, state: string, safe: boolean): OutputSpec {
+	const desired = buildSubagentConfig(source);
+	const file = readJsonObject(filePath, safe), base = readJsonObject(state, safe);
+	const previous = configBaseline(base, state);
+	const existing = file ?? {};
+	const candidate = configCandidate(existing, previous, desired);
 	validatePermissions(candidate);
 	const current: JsonObject = {}, driftLines: string[] = [];
 	let modified = false;
 	for (const key of new Set([...Object.keys(previous), ...Object.keys(desired)])) {
-		const exists = Object.hasOwn(existing, key);
-		if (exists) current[key] = existing[key];
-		if (Object.hasOwn(previous, key)) {
-			if (!exists || !settingsEqual(previous[key], existing[key], "config")) {
-				modified = true;
-				driftLines.push(...compareJson({ [key]: previous[key] }, exists ? { [key]: existing[key] } : {}, { leftLabel: "last generated", rightLabel: "file", prefix: "subagents.config", equal: settingsEqual, keyPath: "config" }));
-			}
-		} else if (exists && !settingsEqual(desired[key], existing[key], "config")) {
-			modified = true;
-			driftLines.push(...compareJson({ [key]: desired[key] }, { [key]: existing[key] }, { leftLabel: "generated", rightLabel: "file", prefix: "subagents.config", equal: settingsEqual, keyPath: "config" }));
-		}
+		if (Object.hasOwn(existing, key)) current[key] = existing[key];
+		const drift = configKeyDrift(key, previous, desired, existing);
+		if (drift) { modified = true; driftLines.push(...drift); }
 	}
 	return {
 		name: "subagents.config", out: filePath, state, desired, equal: (a, b) => settingsEqual(a, b, "config"), reportEqual: settingsEqual, reportKeyPath: "config",

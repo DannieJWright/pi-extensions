@@ -55,6 +55,48 @@ export interface MigrationPaths {
 	settings: string;
 }
 
+/** The existing settings file parsed, or undefined when it does not exist. */
+function readExistingSettings(file: string): unknown {
+	try { return parseRoundtripJson(fs.readFileSync(file, "utf8"), file); }
+	catch (error) {
+		if (errorCode(error) !== "ENOENT") throw error;
+		return undefined;
+	}
+}
+
+/** The `subagents` source section carried over from existing settings, or undefined when there is nothing to carry. */
+function importSubagents(settings: unknown, settingsFile: string): JsonObject | undefined {
+	if (settings !== undefined && !isObject(settings)) throw new Error(`${settingsFile}: top level must be an object; migrate manually (see MIGRATION.md)`);
+	if (!isObject(settings) || !Object.hasOwn(settings, "subagents")) return undefined;
+	if (!isObject(settings.subagents)) throw new Error("settings.subagents is not an object; migrate manually (see MIGRATION.md)");
+	const { agentOverrides, ...rest } = settings.subagents;
+	const subagents: JsonObject = { settings: rest };
+	if (Object.hasOwn(settings.subagents, "agentOverrides")) subagents.agents = agentOverrides;
+	const importedLiteral = findFileLiteral(subagents, "subagents");
+	if (importedLiteral) throw new Error(`${importedLiteral}: $file-shaped literal would change meaning; migrate manually (see MIGRATION.md)`);
+	try {
+		if (!settingsEqual(buildSubagents(subagents), settings.subagents)) throw new Error("merge changes a value");
+	} catch (error) {
+		throw new Error(`settings.subagents cannot be represented safely (${errorMessage(error)}); migrate manually (see MIGRATION.md)`);
+	}
+	return subagents;
+}
+
+/** Write `text` to a temp file and hard-link it to `file`, so an existing file is never replaced. */
+function publishExclusively(file: string, text: string): void {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const temp = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
+	try {
+		fs.writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
+		fs.linkSync(temp, file);
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") throw new Error(`${file} already exists; refusing to overwrite it`);
+		throw error;
+	} finally {
+		try { fs.unlinkSync(temp); } catch (error) { if (errorCode(error) !== "ENOENT") throw error; }
+	}
+}
+
 /** Publishes a complete file exclusively; a competing migration cannot replace it. */
 export function migrate(paths: MigrationPaths): void {
 	if (fs.existsSync(paths.src)) throw new Error(`${paths.src} already exists; refusing to overwrite it`);
@@ -65,38 +107,8 @@ export function migrate(paths: MigrationPaths): void {
 	const literal = findFileLiteral(old, "permissionModes");
 	if (literal) throw new Error(`${literal}: legacy $file-shaped literal would change meaning; migrate manually (see MIGRATION.md)`);
 
-	let subagents: JsonObject | undefined;
-	let settings: unknown;
-	try {
-		settings = parseRoundtripJson(fs.readFileSync(paths.settings, "utf8"), paths.settings);
-	} catch (error) {
-		if (errorCode(error) !== "ENOENT") throw error;
-	}
-	if (settings !== undefined && !isObject(settings)) throw new Error(`${paths.settings}: top level must be an object; migrate manually (see MIGRATION.md)`);
-	if (isObject(settings) && Object.hasOwn(settings, "subagents")) {
-		if (!isObject(settings.subagents)) throw new Error("settings.subagents is not an object; migrate manually (see MIGRATION.md)");
-		const { agentOverrides, ...rest } = settings.subagents;
-		subagents = { settings: rest };
-		if (Object.hasOwn(settings.subagents, "agentOverrides")) subagents.agents = agentOverrides;
-		const importedLiteral = findFileLiteral(subagents, "subagents");
-		if (importedLiteral) throw new Error(`${importedLiteral}: $file-shaped literal would change meaning; migrate manually (see MIGRATION.md)`);
-		try {
-			if (!settingsEqual(buildSubagents(subagents), settings.subagents)) throw new Error("merge changes a value");
-		} catch (error) {
-			throw new Error(`settings.subagents cannot be represented safely (${errorMessage(error)}); migrate manually (see MIGRATION.md)`);
-		}
-	}
+	const subagents = importSubagents(readExistingSettings(paths.settings), paths.settings);
 	assertRoundtripValues(subagents, "subagents");
 	const text = `{\n  "permissionModes": ${oldText.trim()}\n${subagents ? `,\n  "subagents": ${JSON.stringify(subagents, null, 2)}\n` : ""}}\n`;
-	fs.mkdirSync(path.dirname(paths.src), { recursive: true });
-	const temp = path.join(path.dirname(paths.src), `.${path.basename(paths.src)}.${randomUUID()}.tmp`);
-	try {
-		fs.writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
-		fs.linkSync(temp, paths.src);
-	} catch (error) {
-		if (errorCode(error) === "EEXIST") throw new Error(`${paths.src} already exists; refusing to overwrite it`);
-		throw error;
-	} finally {
-		try { fs.unlinkSync(temp); } catch (error) { if (errorCode(error) !== "ENOENT") throw error; }
-	}
+	publishExclusively(paths.src, text);
 }

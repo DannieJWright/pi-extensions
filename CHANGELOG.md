@@ -133,3 +133,6 @@ entries below are marked **Breaking**.
 - **The `agent-orchestration` skill's frontmatter parses, so the skill now loads.**
 - **A `commits` value that is not a mapping no longer reads as its characters.** It is now read as an
   empty mapping, like any other value that is not a mapping. Nothing that parses correctly changes.
+- **The permission mode migration refuses a malformed settings file.** When the existing settings file is
+  not valid JSON, the migration now stops with an error that names the file, instead of failing with an
+  unnamed parse error.
