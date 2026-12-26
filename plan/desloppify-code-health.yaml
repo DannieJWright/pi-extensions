@@ -1,0 +1,272 @@
+ledger:
+  description: >
+    Code-health cleanup from a desloppify scan (typescript, whole repo, scan on 2026-12-26: 259 open
+    findings, strict score 24.1 because the 20 subjective dimensions were not reviewed yet; the
+    mechanical score was 96.3). The five items below are the mechanical findings with the biggest
+    lift. Work them one at a time, in file order. Every item is a refactor or cleanup: behaviour,
+    tool names, tool parameters, error codes, config formats and output locations must not change,
+    except where an item says so. The scan state lives in the git-ignored .desloppify/ directory
+    and is not available to the worker, so each item names the detector and the files to fix.
+    Create and switch to the branch desloppify/code-health from the current HEAD before you start
+    the first item. Leave the plan-ledger-worker-claim-submission-split branch alone.
+  workspace: .
+  branch: desloppify/code-health
+  max_failed_reviews: 3
+  validation_scripts:
+    - just test
+
+  features:
+    - id: remove-unused-test-code
+      status: todo
+      short_goal: Remove the 52 unused imports and unused variables that desloppify found in test files.
+      goal: >
+        Desloppify detector "unused" (tier 1, auto-fixable) reports 52 open findings, all in *.test.ts
+        files. Each one is an import that is never used or a variable that is assigned but never read.
+        Remove them. This is the largest single group of findings and the lowest risk.
+        Files and names reported: extensions/agent-orchestration/load.test.ts (import index),
+        merge.test.ts (MergedConfig), resolve.test.ts (ScoredComplexityRow, ResolvedRow),
+        results.test.ts (ComplexityQueryInput), score.test.ts (MergedConfig);
+        extensions/feature-ledger/filesystem-check.test.ts (import writeFile), ledger-git.test.ts
+        (started), ledger-lifecycle.test.ts (started, reviewed, path, cleanup), ledger-model.test.ts
+        (started), ledger-paths.test.ts (path), orchestration.test.ts (thirdWorker), reviewer.test.ts
+        (brief, start, first, second, sessionId), worker.test.ts (brief, first, second, result, dir);
+        extensions/permission-mode-generator/sample-integration.test.ts (import fileURLToPath);
+        extensions/ui-capture/server/server.test.ts (import t, variable key).
+        Most unused variables come from a destructured call result where only some fields are read.
+        Drop the unused field from the destructuring. If the call itself is needed for its side
+        effect, keep the call and drop the assignment.
+      acceptance_criteria:
+        - None of the names listed in the goal remain as an unused import or an unused variable in the listed files.
+        - "No test is deleted, skipped, or weakened. The number of passing tests in `just test` does not drop."
+        - "`just typecheck` still passes, and no new unused import or variable is added anywhere."
+        - Only *.test.ts files change.
+      constraints:
+        - Do not change production code in this item.
+        - Do not rename, reorder, or rewrite tests. Remove only the unused names.
+        - If removing an assignment would remove a call that has a needed side effect, keep the call.
+      files:
+        in:
+          - extensions/agent-orchestration/load.test.ts
+          - extensions/agent-orchestration/merge.test.ts
+          - extensions/agent-orchestration/resolve.test.ts
+          - extensions/agent-orchestration/results.test.ts
+          - extensions/agent-orchestration/score.test.ts
+          - extensions/feature-ledger/filesystem-check.test.ts
+          - extensions/feature-ledger/ledger-git.test.ts
+          - extensions/feature-ledger/ledger-lifecycle.test.ts
+          - extensions/feature-ledger/ledger-model.test.ts
+          - extensions/feature-ledger/ledger-paths.test.ts
+          - extensions/feature-ledger/orchestration.test.ts
+          - extensions/feature-ledger/reviewer.test.ts
+          - extensions/feature-ledger/worker.test.ts
+          - extensions/permission-mode-generator/sample-integration.test.ts
+          - extensions/ui-capture/server/server.test.ts
+        out: []
+      tests: []
+      limitations: []
+      summary: ''
+      commits: {}
+
+    - id: simplify-just-tools
+      status: todo
+      short_goal: Cut the branching in just-tools functions and split the 582-line runner.ts.
+      goal: >
+        Two desloppify detectors flag the just-tools extension. Detector "smells" rule
+        high_cyclomatic_complexity (more than 15 branches in one function) reports functions at
+        extensions/just-tools/arguments.ts lines 51 and 104, index.ts lines 48 and 81, recipes.ts
+        lines 51 and 53, and runner.ts lines 144, 279, 514 and 516. Detector "structural" reports
+        runner.ts as a large file (582 lines). Reduce the branching by extracting small named
+        helpers or by replacing long if-chains with a lookup table, and split runner.ts into two or
+        three files, each with one clear job (for example argument building, process execution, and
+        output filtering). Also fix the "nested_closure" finding in runner.ts (line 279) and the
+        "magic_number" findings in runner.ts (lines 12, 14, 484) and index.ts (lines 39, 96, 98) by
+        moving each number to a named constant. Line numbers are from the scan and may have moved.
+      acceptance_criteria:
+        - No function in the listed just-tools files has more than 15 branches. Count by the usual cyclomatic rule, one per if, else-if, case, loop, ternary, &&, ||, ?? and catch.
+        - extensions/just-tools/runner.ts is under 400 lines and the new files each have one stated job.
+        - Every number named in the goal is a named constant with a comment saying what it is.
+        - "All existing just-tools tests pass without edits to their assertions. Import paths in tests may change only if a symbol moved."
+        - The public tool definitions (names, parameters, descriptions, output shape) are byte for byte the same as before.
+      constraints:
+        - Behaviour must not change. This is a structure-only item.
+        - "Keep it simple: prefer small plain functions over new classes or abstractions."
+        - No new dependencies.
+        - Update extensions/just-tools/README.md only if it names a file that moved.
+      files:
+        in:
+          - extensions/just-tools/arguments.ts
+          - extensions/just-tools/index.ts
+          - extensions/just-tools/recipes.ts
+          - extensions/just-tools/runner.ts
+        out: []
+      tests:
+        - extensions/just-tools/execution.test.ts
+      limitations: []
+      summary: ''
+      commits: {}
+
+    - id: simplify-permission-mode-generator
+      status: todo
+      short_goal: Cut the branching in permission-mode-generator functions that have more than 15 branches.
+      goal: >
+        Desloppify detector "smells" rule high_cyclomatic_complexity reports functions in the
+        permission-mode-generator extension at generate.ts lines 67, 169, 222 and 269;
+        settings-lock.ts lines 58, 93, 131 and 168; json-roundtrip.ts lines 4 and 15; and migrate.ts
+        line 59. The same extension has a "sort_no_comparator" finding at settings-lock.ts line 212
+        (a .sort() with no comparator), a "stub_function" finding at test-harness.ts line 32, and a
+        "security" finding (rule json_parse_unguarded, low severity) at json-roundtrip.ts line 17,
+        where JSON.parse can throw on bad input. Reduce the branching with small named helpers or
+        lookup tables. Give the .sort() an explicit comparator. Where json-roundtrip.ts parses
+        user-supplied text, make a bad input produce the same kind of refusal the generator already
+        uses for other bad input, not a raw SyntaxError. If the stub in test-harness.ts is
+        intentional, keep it and say why in a one-line comment. Line numbers are from the scan and
+        may have moved.
+      acceptance_criteria:
+        - No function in the listed permission-mode-generator files has more than 15 branches.
+        - .sort() in settings-lock.ts has an explicit comparator and the order of its output does not change.
+        - "A malformed JSON input to json-roundtrip.ts is refused with the generator's normal error type. A test covers it."
+        - "All existing permission-mode-generator tests pass without edits to their assertions."
+        - "The generated permissionModes output and the sample fixture comparison are unchanged."
+      constraints:
+        - Behaviour must not change except for the JSON.parse refusal named above. If that refusal is a changed error surface, add a CHANGELOG entry under Unreleased that describes the fact that malformed input is refused, without quoting a message.
+        - Do not read, change or depend on a real user's files in tests. Use temporary directories.
+        - Do not restate merge rules or agent inheritance rules anywhere. The README sections are the single source.
+        - No new dependencies.
+      files:
+        in:
+          - extensions/permission-mode-generator/generate.ts
+          - extensions/permission-mode-generator/settings-lock.ts
+          - extensions/permission-mode-generator/json-roundtrip.ts
+          - extensions/permission-mode-generator/migrate.ts
+          - extensions/permission-mode-generator/test-harness.ts
+        out: []
+      tests:
+        - extensions/permission-mode-generator/generate.test.ts
+        - extensions/permission-mode-generator/sample-integration.test.ts
+      limitations: []
+      summary: ''
+      commits: {}
+
+    - id: simplify-ui-capture
+      status: todo
+      short_goal: Cut branching and nested closures in ui-capture, and fix its small smells.
+      goal: >
+        The ui-capture extension has the most findings of any area (48). Desloppify detector "smells"
+        rule high_cyclomatic_complexity reports functions at artifacts/artifacts.ts line 26, cli.ts
+        line 8, server/server-runtime.ts line 48, server/server.ts line 56, shared/spec.ts lines 47
+        and 88, shared/trust.ts line 10, and sidecar.ts line 133. Rule nested_closure reports
+        artifacts/artifacts.ts line 26, artifacts/plain-artifact-directory.ts line 10, capture.ts
+        line 35, server/server-control.ts line 18 and server/server-runtime.ts line 88. Small
+        findings in the same area: any_type in diff.ts lines 19 and 33; console_error_no_throw in
+        cli.ts line 40 (an error is logged but the process does not fail); switch_no_default in
+        driver.ts line 129; magic_number in driver.ts line 102, index.ts line 34,
+        server/server-control.ts line 30, server/server-runtime.ts line 178, server/server.ts lines
+        43, 59 and 106, shared/spec.ts line 112, and steps.ts lines 167 and 168. Security rule
+        json_parse_unguarded (low severity) reports cli.ts line 34, where a spec file is read and
+        parsed with no handling for bad JSON. (The same rule on server/server-control.ts line 34 is
+        already inside a try block and needs no change.) Fix all of these. Line numbers are from the
+        scan and may have moved. All paths in this item are under extensions/ui-capture/.
+      acceptance_criteria:
+        - No function in the listed ui-capture files has more than 15 branches.
+        - Each nested closure named in the goal is lifted to a named function, or kept with a one-line comment saying why it must capture local state.
+        - "diff.ts has no `any`. Use `unknown` or a real type."
+        - The switch in driver.ts has a default branch that fails loudly on an unknown value.
+        - cli.ts exits with a non-zero code after it reports an error, and a test covers it.
+        - "A spec file with malformed JSON passed to cli.ts is refused with a clear error and a non-zero exit. A test covers it."
+        - "Every number named in the goal is a named constant with a comment."
+        - All existing ui-capture tests pass without edits to their assertions.
+      constraints:
+        - "Behaviour must not change except for the two cli.ts fixes above. They change an exit code and add a refusal, so add one CHANGELOG entry under Unreleased that describes the fact, without quoting any message text."
+        - Tests must not start a real browser or touch a real user's files. Use the fakes and temporary directories the existing tests use.
+        - Keep it simple. Prefer small plain functions over new abstractions.
+        - No new dependencies.
+      files:
+        in:
+          - extensions/ui-capture/artifacts/artifacts.ts
+          - extensions/ui-capture/artifacts/plain-artifact-directory.ts
+          - extensions/ui-capture/capture.ts
+          - extensions/ui-capture/cli.ts
+          - extensions/ui-capture/diff.ts
+          - extensions/ui-capture/driver.ts
+          - extensions/ui-capture/index.ts
+          - extensions/ui-capture/server/server-control.ts
+          - extensions/ui-capture/server/server-runtime.ts
+          - extensions/ui-capture/server/server.ts
+          - extensions/ui-capture/shared/spec.ts
+          - extensions/ui-capture/shared/trust.ts
+          - extensions/ui-capture/sidecar.ts
+          - extensions/ui-capture/steps.ts
+        out: []
+      tests:
+        - extensions/ui-capture/tools.test.ts
+        - extensions/ui-capture/server/server.test.ts
+      limitations: []
+      summary: ''
+      commits: {}
+
+    - id: simplify-remaining-extensions
+      status: todo
+      short_goal: Cut branching and fix small smells in feature-ledger, agent-orchestration, git-tools, provider-rules, cwd-guard and lib.
+      goal: >
+        Fix the rest of the production findings from the desloppify scan.
+        Rule high_cyclomatic_complexity (more than 15 branches): extensions/agent-orchestration
+        check-report.ts line 73, resolve.ts lines 148 and 213, validate.ts lines 107, 127, 162 and
+        214; extensions/cwd-guard/rules.ts line 141; extensions/feature-ledger index.ts lines 169
+        and 220, lifecycle.ts line 73, model.ts lines 133, 141 and 204; extensions/git-tools/git.ts
+        lines 41, 72, 170 and 321; extensions/provider-rules config.ts line 117, index.ts line 26
+        and report.ts line 14.
+        Rule async_no_await (an async function that never awaits): agent-orchestration/check.ts
+        line 27; cwd-guard/index.ts line 160; feature-ledger filesystem-check.ts line 37, git.ts
+        line 200, index.ts line 199, lifecycle.ts lines 199, 244, 263, 292, 393 and 425, and
+        test-harness.ts lines 39, 65 and 119; git-tools/git.ts lines 41, 225 and 300. Remove
+        `async` where nothing needs a Promise. Keep it where the function must return a Promise to
+        satisfy an interface (for example a Pi tool `execute` or `handler` signature, or a caller
+        that does `.then`), and add a one-line comment saying so.
+        Rule sort_no_comparator: agent-orchestration/check-report.ts line 50, add an explicit
+        comparator without changing the order of output.
+        Rule nested_closure: feature-ledger/index.ts line 220, git-tools/git.ts line 41,
+        provider-rules/index.ts line 26.
+        Rule magic_number: feature-ledger/git.ts line 143; git-tools/git.ts lines 8, 139, 195 and 197.
+        Security rule json_parse_unguarded (low severity): lib/yaml.ts line 202 can throw on a
+        malformed quoted scalar. lib/args.ts line 53 is already inside a try block and needs no
+        change. Make yaml.ts refuse bad input the same way the rest of that parser refuses it.
+        Line numbers are from the scan and may have moved.
+        Do NOT change extensions/*/check.ts files for provider-rules or feature-ledger: desloppify
+        calls them orphaned because only the justfile runs them, and that is correct.
+      acceptance_criteria:
+        - No function in the listed files has more than 15 branches.
+        - Every async function listed either loses `async` or has a one-line comment that names the interface that needs it.
+        - Both .sort() calls named in the goal have explicit comparators, and the output order does not change.
+        - Every number named in the goal is a named constant with a comment.
+        - "A malformed quoted scalar passed to lib/yaml.ts is refused the same way as other bad input in that parser. A test covers it."
+        - "All existing tests in `just test` pass without edits to their assertions. The feature-ledger tool contracts (parameters, refusals, error codes, output) are unchanged."
+      constraints:
+        - Behaviour must not change except for the yaml.ts refusal. If it changes what a consumer's ledger or config file is refused for, add a CHANGELOG entry under Unreleased that describes the fact, without quoting a message.
+        - Do not change the rule that emptiness and invariants are decided in the feature-ledger model module only. Splitting a long function in model.ts must keep that single owner.
+        - Tests must not read or depend on a real user's HOME, PI_LEDGER_PATH, ledgers or repositories.
+        - Keep it simple. Prefer small plain functions over new abstractions.
+        - No new dependencies.
+      files:
+        in:
+          - extensions/agent-orchestration/check-report.ts
+          - extensions/agent-orchestration/check.ts
+          - extensions/agent-orchestration/resolve.ts
+          - extensions/agent-orchestration/validate.ts
+          - extensions/cwd-guard/index.ts
+          - extensions/cwd-guard/rules.ts
+          - extensions/feature-ledger/filesystem-check.ts
+          - extensions/feature-ledger/git.ts
+          - extensions/feature-ledger/index.ts
+          - extensions/feature-ledger/lifecycle.ts
+          - extensions/feature-ledger/model.ts
+          - extensions/feature-ledger/test-harness.ts
+          - extensions/git-tools/git.ts
+          - extensions/provider-rules/config.ts
+          - extensions/provider-rules/index.ts
+          - extensions/provider-rules/report.ts
+          - lib/yaml.ts
+        out: []
+      tests: []
+      limitations: []
+      summary: ''
+      commits: {}
