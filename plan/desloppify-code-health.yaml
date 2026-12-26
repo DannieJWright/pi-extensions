@@ -227,7 +227,7 @@ ledger:
           - aec4787d3eb03abca5577bf165ae378600fed31a
           - 1ca140fa1ea3e5f58eee54579d0e27eaa9f3e59d
     - id: simplify-remaining-extensions
-      status: todo
+      status: review
       goal: "Fix the rest of the production findings from the desloppify scan. Rule high_cyclomatic_complexity (more than 15 branches): extensions/agent-orchestration check-report.ts line 73, resolve.ts lines 148 and 213, validate.ts lines 107, 127, 162 and 214; extensions/cwd-guard/rules.ts line 141; extensions/feature-ledger index.ts lines 169 and 220, lifecycle.ts line 73, model.ts lines 133, 141 and 204; extensions/git-tools/git.ts lines 41, 72, 170 and 321; extensions/provider-rules config.ts line 117, index.ts line 26 and report.ts line 14. Rule async_no_await (an async function that never awaits): agent-orchestration/check.ts line 27; cwd-guard/index.ts line 160; feature-ledger filesystem-check.ts line 37, git.ts line 200, index.ts line 199, lifecycle.ts lines 199, 244, 263, 292, 393 and 425, and test-harness.ts lines 39, 65 and 119; git-tools/git.ts lines 41, 225 and 300. Remove `async` where nothing needs a Promise. Keep it where the function must return a Promise to satisfy an interface (for example a Pi tool `execute` or `handler` signature, or a caller that does `.then`), and add a one-line comment saying so. Rule sort_no_comparator: agent-orchestration/check-report.ts line 50, add an explicit comparator without changing the order of output. Rule nested_closure: feature-ledger/index.ts line 220, git-tools/git.ts line 41, provider-rules/index.ts line 26. Rule magic_number: feature-ledger/git.ts line 143; git-tools/git.ts lines 8, 139, 195 and 197. Security rule json_parse_unguarded (low severity): lib/yaml.ts line 202 can throw on a malformed quoted scalar. lib/args.ts line 53 is already inside a try block and needs no change. Make yaml.ts refuse bad input the same way the rest of that parser refuses it. Line numbers are from the scan and may have moved. Do NOT change extensions/*/check.ts files for provider-rules or feature-ledger: desloppify calls them orphaned because only the justfile runs them, and that is correct."
       short_goal: "Cut branching and fix small smells in feature-ledger, agent-orchestration, git-tools, provider-rules, cwd-guard and lib."
       review: true
@@ -263,8 +263,31 @@ ledger:
           - extensions/provider-rules/index.ts
           - extensions/provider-rules/report.ts
           - lib/yaml.ts
-        out: []
+        out:
+          - CHANGELOG.md
+          - extensions/agent-orchestration/check-report.ts
+          - extensions/agent-orchestration/check.ts
+          - extensions/agent-orchestration/resolve.ts
+          - extensions/agent-orchestration/validate.ts
+          - extensions/cwd-guard/rules.ts
+          - extensions/feature-ledger/git.ts
+          - extensions/feature-ledger/index.ts
+          - extensions/feature-ledger/lifecycle.ts
+          - extensions/feature-ledger/model.ts
+          - extensions/feature-ledger/test-harness.ts
+          - extensions/git-tools/git.ts
+          - extensions/provider-rules/config.ts
+          - extensions/provider-rules/index.ts
+          - extensions/provider-rules/report.ts
+          - lib/yaml.test.ts
+          - lib/yaml.ts
       tests: []
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - Some async functions kept with a comment because the interface needs a promise
+        - Sandbox-only git ENOENT/listen EPERM test failures not investigated
+      summary: "Split branchy functions in agent-orchestration, cwd-guard, git-tools, feature-ledger and provider-rules into small helpers; named magic numbers; explicit sort comparator; dropped needless async; lib/yaml.ts refuses a malformed quoted scalar (test added, changelog entry)."
+      commits:
+        start: 8a363bde3eabc744ca7eb8e8c0a2f8ee81e8ca3c
+        end: 002df60a72a8da813d19163a49df2c796c89302b
+        submissions:
+          - 002df60a72a8da813d19163a49df2c796c89302b
