@@ -227,14 +227,14 @@ ledger:
           - aec4787d3eb03abca5577bf165ae378600fed31a
           - 1ca140fa1ea3e5f58eee54579d0e27eaa9f3e59d
     - id: simplify-remaining-extensions
-      status: review
+      status: done
       goal: "Fix the rest of the production findings from the desloppify scan. Rule high_cyclomatic_complexity (more than 15 branches): extensions/agent-orchestration check-report.ts line 73, resolve.ts lines 148 and 213, validate.ts lines 107, 127, 162 and 214; extensions/cwd-guard/rules.ts line 141; extensions/feature-ledger index.ts lines 169 and 220, lifecycle.ts line 73, model.ts lines 133, 141 and 204; extensions/git-tools/git.ts lines 41, 72, 170 and 321; extensions/provider-rules config.ts line 117, index.ts line 26 and report.ts line 14. Rule async_no_await (an async function that never awaits): agent-orchestration/check.ts line 27; cwd-guard/index.ts line 160; feature-ledger filesystem-check.ts line 37, git.ts line 200, index.ts line 199, lifecycle.ts lines 199, 244, 263, 292, 393 and 425, and test-harness.ts lines 39, 65 and 119; git-tools/git.ts lines 41, 225 and 300. Remove `async` where nothing needs a Promise. Keep it where the function must return a Promise to satisfy an interface (for example a Pi tool `execute` or `handler` signature, or a caller that does `.then`), and add a one-line comment saying so. Rule sort_no_comparator: agent-orchestration/check-report.ts line 50, add an explicit comparator without changing the order of output. Rule nested_closure: feature-ledger/index.ts line 220, git-tools/git.ts line 41, provider-rules/index.ts line 26. Rule magic_number: feature-ledger/git.ts line 143; git-tools/git.ts lines 8, 139, 195 and 197. Security rule json_parse_unguarded (low severity): lib/yaml.ts line 202 can throw on a malformed quoted scalar. lib/args.ts line 53 is already inside a try block and needs no change. Make yaml.ts refuse bad input the same way the rest of that parser refuses it. Line numbers are from the scan and may have moved. Do NOT change extensions/*/check.ts files for provider-rules or feature-ledger: desloppify calls them orphaned because only the justfile runs them, and that is correct."
       short_goal: "Cut branching and fix small smells in feature-ledger, agent-orchestration, git-tools, provider-rules, cwd-guard and lib."
       review: true
       failed_reviews: 1
       findings:
         - id: finding-4e6193d7-71e4-4930-a220-2d83db92a419
-          status: open
+          status: closed
           details: "CHANGELOG.md:109-110 (Unreleased > Fixed) says a malformed double-quoted value is now refused and that the YAML reader reports the line number 'instead of failing with an unrelated error'. The old code already refused it the same way: lib/yaml.ts valueOnLine (lines 133-139) catches the JSON.parse SyntaxError thrown from scalar() and rethrows it as `bad line N: <detail>`. The diff to lib/yaml.ts:202-207 only changes the detail text inside that existing refusal; no consumer file is refused or accepted differently."
           rationale: "AGENTS.md says the changelog records changes a consumer can act on, with no internal refactors and no message text. This is a message-text change only, and the entry claims a behaviour change that did not happen, so it misleads a consumer."
           severity: minor
