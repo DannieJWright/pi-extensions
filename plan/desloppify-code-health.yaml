@@ -144,14 +144,14 @@ ledger:
         submissions:
           - c4def8480f57ced73395643f9eec1d9f7b8ab588
     - id: simplify-ui-capture
-      status: review
+      status: done
       goal: "The ui-capture extension has the most findings of any area (48). Desloppify detector \"smells\" rule high_cyclomatic_complexity reports functions at artifacts/artifacts.ts line 26, cli.ts line 8, server/server-runtime.ts line 48, server/server.ts line 56, shared/spec.ts lines 47 and 88, shared/trust.ts line 10, and sidecar.ts line 133. Rule nested_closure reports artifacts/artifacts.ts line 26, artifacts/plain-artifact-directory.ts line 10, capture.ts line 35, server/server-control.ts line 18 and server/server-runtime.ts line 88. Small findings in the same area: any_type in diff.ts lines 19 and 33; console_error_no_throw in cli.ts line 40 (an error is logged but the process does not fail); switch_no_default in driver.ts line 129; magic_number in driver.ts line 102, index.ts line 34, server/server-control.ts line 30, server/server-runtime.ts line 178, server/server.ts lines 43, 59 and 106, shared/spec.ts line 112, and steps.ts lines 167 and 168. Security rule json_parse_unguarded (low severity) reports cli.ts line 34, where a spec file is read and parsed with no handling for bad JSON. (The same rule on server/server-control.ts line 34 is already inside a try block and needs no change.) Fix all of these. Line numbers are from the scan and may have moved. All paths in this item are under extensions/ui-capture/."
       short_goal: "Cut branching and nested closures in ui-capture, and fix its small smells."
       review: true
       failed_reviews: 1
       findings:
         - id: finding-0ace0a51-7e79-49f0-b387-7ed089dbc020
-          status: open
+          status: closed
           details: "extensions/ui-capture/artifacts/artifacts.ts: openArtifactDirectory (the function the goal names for nested_closure at line 26) still contains a nested closure `const close = async () => {...}` that captures local `locked` and `worker`. It has no comment saying why it must capture local state."
           rationale: "Acceptance criterion 2 requires each named nested closure to be lifted to a named function or kept with a one-line comment explaining why it must capture local state. Neither was done for `close`."
           severity: minor
@@ -160,7 +160,7 @@ ledger:
             - Run the ui-capture artifact tests in extensions/ui-capture/tools.test.ts and confirm they still pass.
           first_found_iteration: 0
         - id: finding-5b6fa707-8dc4-4b65-9ece-fc3680937739
-          status: open
+          status: closed
           details: "CHANGELOG.md line ~109 (Unreleased > Fixed): the new entry says the command line tool 'now also exits non-zero after it reports any error'. In the old cli.ts (commit 282a08f) the rejection handler already ran `process.exitCode = 1`, and a JSON.parse failure was already a rejection, so exit code behaviour did not change. Only the refusal message for malformed JSON changed."
           rationale: "AGENTS.md says the changelog records facts a consumer can act on. This sentence states a change in exit code that did not happen, which misleads readers of the changelog."
           severity: minor
