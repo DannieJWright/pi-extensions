@@ -255,7 +255,7 @@ async function reviewTool(exec: Exec, ctx: ExtensionContext, params: ReviewParam
 	const item = findItem(ledger, params.id, gate.path);
 	const opts = await itemContext(exec, ctx, gate.path, ledger, item);
 	if (params.action === REVIEW_START) return jsonReply(await startReview({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined }));
-	return jsonReply(await submitReview({ ...opts, agentId: sessionId, commitMessage: params.commit_message, closeFindings: params.close_findings ?? [], newFindings: params.new_findings ?? [] }));
+	return jsonReply(await submitReview({ ...opts, agentId: sessionId, commitMessage: params.commit_message, closeFindings: params.close_findings === undefined ? [] : params.close_findings, newFindings: params.new_findings === undefined ? [] : params.new_findings }));
 }
 
 // The ledger_check body. The same core every other tool runs; its lines are reported as data, not thrown. Filesystem and
