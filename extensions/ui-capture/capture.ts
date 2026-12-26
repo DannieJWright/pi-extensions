@@ -32,12 +32,29 @@ async function buildLabel(root: string, directory: ArtifactDirectory, label?: st
 	const dirty = await projectDirty(root, directory.lockPath);
 	return `${hash}${dirty ? " dirty" : " clean"}${label ? ` (${label})` : ""}`;
 }
-function guardDriver(driver: Driver, signal?: AbortSignal): CaptureDriver {
-	return {
-		perform: async (...args) => { cancelled(signal); const value = await driver.perform(...args); cancelled(signal); return value; },
-		inspect: async (...args) => { cancelled(signal); const value = await driver.inspect(...args); cancelled(signal); return value; },
-		wait: async ms => { cancelled(signal); await driver.wait(ms); cancelled(signal); }, now: () => driver.now(),
-	};
+// Checks for cancellation before and after each driver call, so a cancelled capture stops between steps.
+class CancellableDriver implements CaptureDriver {
+	private readonly driver: Driver;
+	private readonly signal: AbortSignal | undefined;
+	constructor(driver: Driver, signal?: AbortSignal) { this.driver = driver; this.signal = signal; }
+	private async guarded<T>(call: Promise<T>): Promise<T> {
+		const value = await call;
+		cancelled(this.signal);
+		return value;
+	}
+	async perform(...args: Parameters<CaptureDriver["perform"]>): Promise<unknown> {
+		cancelled(this.signal);
+		return this.guarded(this.driver.perform(...args));
+	}
+	async inspect(...args: Parameters<CaptureDriver["inspect"]>): ReturnType<CaptureDriver["inspect"]> {
+		cancelled(this.signal);
+		return this.guarded(this.driver.inspect(...args));
+	}
+	async wait(ms: number): Promise<void> {
+		cancelled(this.signal);
+		await this.guarded(this.driver.wait(ms));
+	}
+	now(): number { return this.driver.now(); }
 }
 async function readSelectedImages(run: Run, evidence: PhaseEvidence[], shots: ShotEvidence[], diff?: DiffResult): Promise<Array<{ path: string; data: string }>> {
 	const name = run.input.spec.diff?.screenshot;
@@ -139,7 +156,7 @@ export class CaptureService {
 		const { input, directory, phase, signal } = run;
 		const server = await this.start(input, signal); run.url = server.url;
 		const driver = await this.openDriver(run, server, packageDirectory);
-		run.result = await runSteps(guardDriver(driver, signal), input.spec);
+		run.result = await runSteps(new CancellableDriver(driver, signal), input.spec);
 		cancelled(signal);
 		if (run.result.ok && !input.spec.steps.some(step => step.verb === "screenshot")) await driver.screenshot();
 		cancelled(signal);

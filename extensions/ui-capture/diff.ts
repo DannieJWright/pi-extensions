@@ -14,10 +14,15 @@ export type RegionDiff = { before: Box; after: Box; moved: boolean; differing: n
 export type DiffResult = { screenshot?: string; mask: string; sha256: string; regions: Record<string, RegionDiff> };
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
+// The parts of a Playwright page the canvas codec calls.
+type CanvasPage = { evaluate<Result, Argument>(pageFunction: (argument: Argument) => Result | Promise<Result>, argument: Argument): Promise<Result> };
+type CanvasBrowserContext = { newPage(): Promise<CanvasPage>; close(): Promise<unknown> };
+type CanvasHostPage = { context(): { browser(): { newContext(): Promise<CanvasBrowserContext> } | null } };
+
 // A fresh browser context has neither the application's CSP nor its init scripts or storage.
 // Keep the canvas in Chromium rather than adding a host PNG dependency.
-export async function withCanvasCodec<T>(page: any, use: (codec: ImageCodec) => Promise<T>): Promise<T> {
-	const browser = page.context().browser();
+export async function withCanvasCodec<T>(page: unknown, use: (codec: ImageCodec) => Promise<T>): Promise<T> {
+	const browser = (page as CanvasHostPage).context().browser();
 	if (!browser) throw new Error("capture browser unavailable for image diff");
 	const context = await browser.newContext();
 	// A failing close must not replace the decoding or comparison failure, so both causes are reported as the driver reports them.
@@ -30,7 +35,7 @@ export async function withCanvasCodec<T>(page: any, use: (codec: ImageCodec) => 
 	await context.close();
 	return result;
 }
-function canvasCodec(page: any): ImageCodec {
+function canvasCodec(page: CanvasPage): ImageCodec {
 	return {
 		async decode(png) {
 			const image = await page.evaluate(async (base64: string) => {

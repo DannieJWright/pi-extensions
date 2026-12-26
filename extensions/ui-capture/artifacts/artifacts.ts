@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdir, open, realpath } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
@@ -20,9 +20,64 @@ type WorkerRequest =
 	| { op: "read"; name: string }
 	| { op: "publish"; name: string; data: string };
 type WorkerResponse = { id: number; value?: unknown; error?: { message: string; code?: string } };
+type PendingRequest = { resolve(value: unknown): void; reject(error: Error): void };
+
+function workerError(error: NonNullable<WorkerResponse["error"]>): Error {
+	const result = new Error(error.message) as NodeJS.ErrnoException;
+	result.code = error.code;
+	return result;
+}
 
 // A child with a pinned cwd gives Node relative directory operations on Linux
 // and macOS without changing the host process's cwd or relying on /proc.
+class ArtifactWorker {
+	private readonly child: ChildProcess;
+	private readonly pending = new Map<number, PendingRequest>();
+	private sequence = 0;
+	private ended: Error | undefined;
+	private spawned = false;
+	private exited = false;
+
+	constructor(cwd: string) {
+		this.child = fork(fileURLToPath(new URL("./artifact-worker.cjs", import.meta.url)), [], { cwd, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"] });
+		this.child.on("spawn", this.onSpawn);
+		this.child.on("error", this.fail);
+		this.child.on("disconnect", this.onDisconnect);
+		this.child.on("exit", this.onExit);
+		this.child.on("message", this.onMessage);
+	}
+	private onSpawn = (): void => { this.spawned = true; };
+	private onDisconnect = (): void => this.fail(new Error("artifact worker disconnected"));
+	private onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+		this.exited = true;
+		this.fail(new Error(`artifact worker exited (${signal ?? code})`));
+	};
+	private fail = (error: Error): void => {
+		this.ended ??= error;
+		for (const request of this.pending.values()) request.reject(error);
+		this.pending.clear();
+	};
+	private onMessage = (response: WorkerResponse): void => {
+		const request = this.pending.get(response.id);
+		if (!request) return;
+		this.pending.delete(response.id);
+		if (response.error) request.reject(workerError(response.error));
+		else request.resolve(response.value);
+	};
+	request(message: WorkerRequest): Promise<unknown> {
+		return new Promise<unknown>((resolve, reject) => {
+			if (this.ended || !this.child.connected) { reject(this.ended ?? new Error("artifact worker disconnected")); return; }
+			const id = ++this.sequence;
+			this.pending.set(id, { resolve, reject });
+			this.child.send({ id, ...message }, error => { if (error && this.pending.delete(id)) reject(error); });
+		});
+	}
+	async disconnect(): Promise<void> {
+		if (this.child.connected) this.child.disconnect();
+		if (this.spawned && !this.exited) await new Promise<void>(resolve => this.child.once("exit", () => resolve()));
+	}
+}
+
 export async function openArtifactDirectory(gitRoot: string, spec: CaptureSpec, override = "artifacts"): Promise<ArtifactDirectory> {
 	if (process.platform !== "linux" && process.platform !== "darwin") throw new Error("secure artifact directories require Linux or macOS");
 	const root = resolve(gitRoot, override);
@@ -32,47 +87,30 @@ export async function openArtifactDirectory(gitRoot: string, spec: CaptureSpec, 
 	const handle = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
 	try {
 		const rootStat = await handle.stat();
-		const child = fork(fileURLToPath(new URL("./artifact-worker.cjs", import.meta.url)), [], { cwd: canonicalRoot, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"] });
-		let sequence = 0, ended: Error | undefined, spawned = false, exited = false, locked = false;
-		const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
-		const fail = (error: Error) => { ended ??= error; for (const request of pending.values()) request.reject(error); pending.clear(); };
-		child.on("spawn", () => { spawned = true; });
-		child.on("error", fail);
-		child.on("disconnect", () => fail(new Error("artifact worker disconnected")));
-		child.on("exit", (code, signal) => { exited = true; fail(new Error(`artifact worker exited (${signal ?? code})`)); });
-		child.on("message", (response: WorkerResponse) => {
-			const request = pending.get(response.id); if (!request) return;
-			pending.delete(response.id);
-			if (response.error) { const error = new Error(response.error.message) as NodeJS.ErrnoException; error.code = response.error.code; request.reject(error); }
-			else request.resolve(response.value);
-		});
-		const request = (message: WorkerRequest) => new Promise<unknown>((resolve, reject) => {
-			if (ended || !child.connected) { reject(ended ?? new Error("artifact worker disconnected")); return; }
-			const id = ++sequence; pending.set(id, { resolve, reject });
-			child.send({ id, ...message }, error => { if (error && pending.delete(id)) reject(error); });
-		});
-		const close = async () => {
-			try { if (locked) { locked = false; await request({ op: "unlock" }); } }
-			finally {
-				if (child.connected) child.disconnect();
-				if (spawned && !exited) await new Promise<void>(resolve => child.once("exit", () => resolve()));
-			}
+		const worker = new ArtifactWorker(canonicalRoot);
+		let locked = false;
+		const close = async (): Promise<void> => {
+			try { if (locked) { locked = false; await worker.request({ op: "unlock" }); } }
+			finally { await worker.disconnect(); }
 		};
-		try { await request({ op: "init", root: { dev: rootStat.dev, ino: rootStat.ino }, feature, subphase }); locked = true; }
+		try { await worker.request({ op: "init", root: { dev: rootStat.dev, ino: rootStat.ino }, feature, subphase }); locked = true; }
 		catch (error) { await close(); throw error; }
-		const dir = join(root, feature, subphase);
-		return {
-			dir, lockPath: join(dir, ARTIFACT_LOCK),
-			read: async name => {
-				assertArtifactName(name);
-				const encoded = await request({ op: "read", name });
-				if (typeof encoded !== "string") throw new Error("artifact worker returned no data");
-				return Buffer.from(encoded, "base64");
-			},
-			publish: async (name, data) => { assertArtifactName(name); await request({ op: "publish", name, data: Buffer.from(data).toString("base64") }); },
-			close,
-		};
+		return workerDirectory(worker, join(root, feature, subphase), close);
 	} finally { await handle.close(); }
+}
+
+function workerDirectory(worker: ArtifactWorker, dir: string, close: () => Promise<void>): ArtifactDirectory {
+	return {
+		dir, lockPath: join(dir, ARTIFACT_LOCK),
+		read: async name => {
+			assertArtifactName(name);
+			const encoded = await worker.request({ op: "read", name });
+			if (typeof encoded !== "string") throw new Error("artifact worker returned no data");
+			return Buffer.from(encoded, "base64");
+		},
+		publish: async (name, data) => { assertArtifactName(name); await worker.request({ op: "publish", name, data: Buffer.from(data).toString("base64") }); },
+		close,
+	};
 }
 
 export async function readArtifact(dir: ArtifactDirectory, name: string): Promise<Buffer> {

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, readlink, unlink, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createServer, createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -45,26 +45,36 @@ async function listenerInodes(port: number): Promise<Set<string>> {
 	}
 	return result;
 }
+// The inode of the socket that descriptor `fd` of process `pid` refers to, if it is a socket.
+async function socketInode(pid: number, fd: string): Promise<string | undefined> {
+	try { return /^socket:\[(\d+)\]$/.exec(await readlink(`/proc/${pid}/fd/${fd}`))?.[1]; }
+	catch (error) { if (errorCode(error) !== "ENOENT") throw error; return undefined; }
+}
+async function listenerInodesHeldBy(pid: number, inodes: Set<string>): Promise<string[]> {
+	let descriptors: string[];
+	try { descriptors = await readdir(`/proc/${pid}/fd`); }
+	catch (error) { if (errorCode(error) === "ENOENT") return []; throw error; }
+	const held: string[] = [];
+	for (const fd of descriptors) {
+		const inode = await socketInode(pid, fd);
+		if (inode !== undefined && inodes.has(inode)) held.push(inode);
+	}
+	return held;
+}
+async function inLauncherGroup(identity: Identity, pid: number): Promise<boolean> {
+	const stat = await processStat(pid);
+	return !!stat && stat.group === identity.pid && stat.session === identity.pid && stat.state !== "Z";
+}
 async function ownedListener(identity: Identity, port: number): Promise<boolean> {
 	if (!await verifiedOwner(identity)) return false;
 	const inodes = await listenerInodes(port);
 	if (!inodes.size) return false;
-	const names = await readdir("/proc");
 	const owned = new Set<string>();
-	for (const name of names) {
+	for (const name of await readdir("/proc")) {
 		if (!/^\d+$/.test(name)) continue;
-		const pid = Number(name), stat = await processStat(pid);
-		if (!stat || stat.group !== identity.pid || stat.session !== identity.pid || stat.state === "Z") continue;
-		let descriptors: string[];
-		try { descriptors = await readdir(`/proc/${pid}/fd`); }
-		catch (error) { if (errorCode(error) === "ENOENT") continue; throw error; }
-		for (const fd of descriptors) {
-			try {
-				const target = await readlink(`/proc/${pid}/fd/${fd}`);
-				const match = /^socket:\[(\d+)\]$/.exec(target);
-				if (match && inodes.has(match[1])) owned.add(match[1]);
-			} catch (error) { if (errorCode(error) !== "ENOENT") throw error; }
-		}
+		const pid = Number(name);
+		if (!await inLauncherGroup(identity, pid)) continue;
+		for (const inode of await listenerInodesHeldBy(pid, inodes)) owned.add(inode);
 	}
 	// Multiple listeners on the same endpoint cannot all be attributed safely.
 	return owned.size === inodes.size && await verifiedOwner(identity);
@@ -75,27 +85,51 @@ function socketHost(url: URL): string {
 	const host = url.hostname;
 	return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
+// How long a TCP connect probe waits, and the most log bytes read from the end of a server log file.
+const CONNECT_TIMEOUT_MS = 1000;
+const MAX_LOG_TAIL_BYTES = 256 * 1024;
 async function connect(url: URL): Promise<boolean> {
 	return new Promise(resolveConnect => {
 		const socket = createConnection({ host: socketHost(url), port: Number(url.port || (url.protocol === "https:" ? 443 : 80)) });
 		const done = (value: boolean) => { socket.destroy(); resolveConnect(value); };
-		socket.setTimeout(1000, () => done(false)); socket.once("connect", () => done(true)); socket.once("error", () => done(false));
+		socket.setTimeout(CONNECT_TIMEOUT_MS, () => done(false)); socket.once("connect", () => done(true)); socket.once("error", () => done(false));
 	});
 }
 // `timeout` is only an idle-socket timeout, so a trickling response could hold the probe open; the
 // overall deadline bounds the whole request.
-const healthDeadlineMs = 1000;
-async function health(url: URL): Promise<boolean> {
-	return new Promise(resolveHealth => {
-		let settled = false;
-		const finish = (value: boolean) => { if (settled) return; settled = true; clearTimeout(deadline); resolveHealth(value); };
-		const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method: "GET", timeout: healthDeadlineMs }, response => {
-			response.resume(); finish((response.statusCode ?? 500) < 400);
-		});
-		const deadline = setTimeout(() => { request.destroy(); finish(false); }, healthDeadlineMs);
-		request.once("timeout", () => { request.destroy(); finish(false); });
-		request.once("error", () => finish(false)); request.end();
-	});
+const HEALTH_DEADLINE_MS = 1000;
+class HealthCheck {
+	private readonly resolve: (healthy: boolean) => void;
+	private readonly request: ClientRequest;
+	private readonly deadline: NodeJS.Timeout;
+	private settled = false;
+
+	constructor(url: URL, resolve: (healthy: boolean) => void) {
+		this.resolve = resolve;
+		this.request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method: "GET", timeout: HEALTH_DEADLINE_MS }, this.onResponse);
+		this.deadline = setTimeout(this.abort, HEALTH_DEADLINE_MS);
+		this.request.once("timeout", this.abort);
+		this.request.once("error", this.onError);
+		this.request.end();
+	}
+	private finish(healthy: boolean): void {
+		if (this.settled) return;
+		this.settled = true;
+		clearTimeout(this.deadline);
+		this.resolve(healthy);
+	}
+	private onResponse = (response: IncomingMessage): void => {
+		response.resume();
+		this.finish((response.statusCode ?? 500) < 400);
+	};
+	private abort = (): void => {
+		this.request.destroy();
+		this.finish(false);
+	};
+	private onError = (): void => this.finish(false);
+}
+function health(url: URL): Promise<boolean> {
+	return new Promise(resolveHealth => { new HealthCheck(url, resolveHealth); });
 }
 
 export class HostServerRuntime implements ServerRuntime {
@@ -175,7 +209,7 @@ export class HostServerRuntime implements ServerRuntime {
 		try {
 			const stat = await file.stat();
 			if (!stat.isFile() || (stat.mode & 0o077) || (typeof process.getuid === "function" && stat.uid !== process.getuid())) throw new Error("Unverified log file");
-			const size = Math.min(stat.size, 256 * 1024), buffer = Buffer.alloc(size);
+			const size = Math.min(stat.size, MAX_LOG_TAIL_BYTES), buffer = Buffer.alloc(size);
 			const { bytesRead } = await file.read(buffer, 0, size, stat.size - size);
 			return buffer.subarray(0, bytesRead).toString("utf8").split("\n").slice(-tail - 1).join("\n");
 		} finally { await file.close(); }

@@ -106,6 +106,10 @@ entries below are marked **Breaking**.
 
 ### Fixed
 
+- **ui-capture `check` refuses an answers file that is not valid JSON.** The command reports the error
+  and exits with a non-zero code. The command line tool now also exits non-zero after it reports any
+  error.
+
 - **ui-capture rejects a non-mapping `server.ready` when the spec is parsed.** A spec whose
   `server.ready` is not a mapping now fails when the spec is parsed. The server manager and the driver
   read readiness through one shared reader, so neither treats it as empty.

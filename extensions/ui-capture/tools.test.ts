@@ -615,6 +615,22 @@ test("CLI refuses automatic server startup without invoking the launcher", { tim
 	await assert.rejects(run("status"), /No ownership record/);
 }));
 
+test("CLI check refuses an answers file that is not valid JSON before calling the service", async () => fixture(async (dir, spec) => {
+	const badAnswers = join(dir, "answers.json");
+	await writeFile(badAnswers, "{not json");
+	const service = { check: async () => { throw new Error("service must not be called"); } } as unknown as CaptureService;
+	await assert.rejects(main(["check", spec, badAnswers], dir, service), /answers file is not valid JSON/);
+}));
+
+test("CLI process exits with a non-zero code after reporting an error", { timeout: 30000 }, async () => fixture(async (dir, spec) => {
+	const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
+	const badAnswers = join(dir, "answers.json");
+	await writeFile(badAnswers, "{not json");
+	const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli, ...args], { cwd: dir, env: { ...process.env, HOME: dir }, timeout: 10000 });
+	await assert.rejects(run("bogus"), (error: { code?: number; stderr?: string }) => error.code === 1 && /Usage/.test(error.stderr ?? ""));
+	await assert.rejects(run("check", spec, badAnswers), (error: { code?: number; stderr?: string }) => error.code === 1 && /not valid JSON/.test(error.stderr ?? ""));
+}));
+
 test("CLI delegates arguments to the shared service and rejects bad actions", async () => {
 	const calls: unknown[] = [];
 	const service = { server: async (...args: unknown[]) => { calls.push(args); return { alive: true }; } } as unknown as CaptureService;
