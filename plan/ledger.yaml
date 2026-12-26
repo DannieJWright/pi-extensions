@@ -441,10 +441,12 @@ ledger:
         submissions:
           - aa93586b85005f3385e43fd0ccdc71772a1a8cee
     - id: skill-agent-workflows
-      status: todo
+      status: done
       goal: "Update the worker, reviewer and orchestrator workflows and the subagent prompts for session claims and the verify step, and drop AGENT_ID. Plan section 3.6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: "Update agent workflow files and subagent prompts; remove tokens and AGENT_ID."
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - ">- skills/feature-ledger/references/agents/worker-workflow.md describes start, implement, verify, fix and verify again on failure, then submit. It tells the worker not to run the full test suite before submit and allows targeted tests for debugging. The tests report field takes the verify result (scripts and log path) plus any targeted tests and finding checks."
         - ">- skills/feature-ledger/references/agents/reviewer-workflow.md steps 1 and 3 and its example call contain no agent_id or claim_token. The reviewer still requires item ID, pinned ledger path and original session root."
@@ -464,13 +466,18 @@ ledger:
           - skills/feature-ledger/subagents/ui-worker.md
           - skills/feature-ledger/subagents/reviewer.md
           - skills/feature-ledger/orchestrator.test.mjs
-        out: []
+        out:
+          - extensions/feature-ledger/skill.test.ts
       tests:
         - skills/feature-ledger/orchestrator.test.mjs
         - extensions/feature-ledger/skill.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Added two assertions to extensions/feature-ledger/skill.test.ts: each subagent template (worker, ui-worker, reviewer) carries no AGENT_ID placeholder, and the worker workflow names the verify action. Targeted tests pass: node --test extensions/feature-ledger/skill.test.ts skills/feature-ledger/orchestrator.test.mjs -> 19 pass, 0 fail."
+      commits:
+        start: 2578753a6ee77090f9c0d27295e0bf554ed62872
+        end: c3efbd1683bf395b064af732a8cefba7de6a6b9d
+        submissions:
+          - c3efbd1683bf395b064af732a8cefba7de6a6b9d
     - id: readme-and-changelog
       status: todo
       goal: "Update the feature-ledger README and the CHANGELOG for session claims, the verify action, release by id and the permission example. Plan section 6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
