@@ -16,7 +16,7 @@ entries below are marked **Breaking**.
 
 1. **`ledger_orchestrate` no longer releases claims.** Before: `ledger_orchestrate` with
    `action: release`. Now: `ledger_orchestrate` is read-only and refuses the release action. Do this:
-   call `ledger_release_claim` with `id`, `agent_id`, `claim_token` and an optional `path`. Update any
+   call `ledger_release_claim` with `id` and an optional `path`. Update any
    prompt, skill copy or script that releases through `ledger_orchestrate`.
 2. **`git_r_*` refuses a `dir` outside the session working directory.** Before: `dir` accepted any
    readable directory. Now: `dir` must resolve to the session working directory or a directory below
@@ -66,18 +66,23 @@ entries below are marked **Breaking**.
   to accept any readable directory, which let a mode whose `external_directory` is `deny` still inspect
   other repositories. `dir` now has to resolve, as a real path, to the session working directory or a
   directory below it. A symlink or `..` segment that leaves it is refused too.
+- **Breaking:** **Claims are tied to the calling session.** `ledger_work` and `ledger_review` no longer
+  accept `agent_id` or `claim_token`: the claim is tied to the calling session, whose ID the tools read
+  from the call context, and start results no longer carry a token. A call with no session ID is
+  refused.
 - **Breaking:** **Releasing a claim is its own tool, so `ledger_orchestrate` is read-only.**
   `ledger_orchestrate` previously wrote the ledger through `action: release`. Its actions are now
-  `list | next`. The new `ledger_release_claim` tool takes `id`, `agent_id`, `claim_token` and optional
-  `path`, runs the same shared validation gate as the other ledger tools, and clears only the matching
-  claim. The permission examples treat it as a writer: Plan denies it, Build allows it, and the worker
-  fragment lists it in `tools+` and `mutationTools+`; `ledger_orchestrate` stays allowed in every mode.
+  `list | next`. The new `ledger_release_claim` tool takes `id` and an optional `path`, runs the same
+  shared validation gate as the other ledger tools, and clears the item's claim with no identity match.
+  It is for the orchestrator only. The permission examples treat it as a writer: Plan denies it, Build
+  allows it, and no subagent fragment grants it; `ledger_orchestrate` stays allowed in every mode.
 - **Breaking:** **The permission examples name the feature-ledger tools as the extension registers them
   today.** The common fragment now allows `ledger_check`, `ledger_get_feature` and `ledger_orchestrate`;
   Plan denies `ledger_work` and `ledger_review` while keeping the read-only tools allowed, and Build
-  allows both. The subagents fragments list those five names plus `ledger_release_claim`, so `tools+`
-  and `mutationTools+` no longer carry `ledger_list` or `ledger_next`.
-- **The `ledger_work` submit action requires a fresh verify pass and does not run validation scripts.**
+  allows both. The subagents fragments list those five names but not `ledger_release_claim`, which
+  stays with the main session, so `tools+` and `mutationTools+` no longer carry `ledger_list`,
+  `ledger_next` or `ledger_release_claim`.
+- **Breaking:** **The `ledger_work` submit action requires a fresh verify pass and does not run validation scripts.**
   Submit now checks that the assignment holds a verified pass whose HEAD and working-tree fingerprint
   match the current state. If the verify pass is missing or stale (HEAD or fingerprint mismatch), submit
   refuses with a message telling the worker to run verify again. The submit action no longer runs the
