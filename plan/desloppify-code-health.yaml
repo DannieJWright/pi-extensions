@@ -98,10 +98,12 @@ ledger:
         submissions:
           - 8ca2a4836c7551db483a3128d2ac4090e8d4be6f
     - id: simplify-permission-mode-generator
-      status: review
+      status: done
       goal: "Desloppify detector \"smells\" rule high_cyclomatic_complexity reports functions in the permission-mode-generator extension at generate.ts lines 67, 169, 222 and 269; settings-lock.ts lines 58, 93, 131 and 168; json-roundtrip.ts lines 4 and 15; and migrate.ts line 59. The same extension has a \"sort_no_comparator\" finding at settings-lock.ts line 212 (a .sort() with no comparator), a \"stub_function\" finding at test-harness.ts line 32, and a \"security\" finding (rule json_parse_unguarded, low severity) at json-roundtrip.ts line 17, where JSON.parse can throw on bad input. Reduce the branching with small named helpers or lookup tables. Give the .sort() an explicit comparator. Where json-roundtrip.ts parses user-supplied text, make a bad input produce the same kind of refusal the generator already uses for other bad input, not a raw SyntaxError. If the stub in test-harness.ts is intentional, keep it and say why in a one-line comment. Line numbers are from the scan and may have moved."
       short_goal: Cut the branching in permission-mode-generator functions that have more than 15 branches.
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - No function in the listed permission-mode-generator files has more than 15 branches.
         - ".sort() in settings-lock.ts has an explicit comparator and the order of its output does not change."
