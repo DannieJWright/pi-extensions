@@ -89,6 +89,7 @@ export async function openArtifactDirectory(gitRoot: string, spec: CaptureSpec, 
 		const rootStat = await handle.stat();
 		const worker = new ArtifactWorker(canonicalRoot);
 		let locked = false;
+		// Captures the mutable `locked` flag and the worker so close() unlocks only once and only after init succeeded.
 		const close = async (): Promise<void> => {
 			try { if (locked) { locked = false; await worker.request({ op: "unlock" }); } }
 			finally { await worker.disconnect(); }
