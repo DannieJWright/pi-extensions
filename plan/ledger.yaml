@@ -479,10 +479,12 @@ ledger:
         submissions:
           - c3efbd1683bf395b064af732a8cefba7de6a6b9d
     - id: readme-and-changelog
-      status: todo
+      status: done
       goal: "Update the feature-ledger README and the CHANGELOG for session claims, the verify action, release by id and the permission example. Plan section 6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: Update extensions/feature-ledger/README.md and CHANGELOG.md for the new tool surface.
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - ">- extensions/feature-ledger/README.md tool list shows ledger_work start, verify and submit with their real arguments, ledger_review without agent_id and claim_token, and ledger_release_claim with id and optional path. Its Safety section has no tokens and says release is for the orchestrator only."
         - ">- CHANGELOG.md Unreleased entries that describe ledger_release_claim with agent_id and claim_token (Upgrading item 1 near line 19, and the entries near lines 67 and 74) are edited to the final shape, not contradicted by new entries."
@@ -495,8 +497,14 @@ ledger:
         in:
           - extensions/feature-ledger/README.md
           - CHANGELOG.md
-        out: []
+        out:
+          - CHANGELOG.md
+          - extensions/feature-ledger/README.md
       tests: []
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Updated extensions/feature-ledger/README.md and CHANGELOG.md for the final tool surface: ledger_work start/verify/submit and ledger_review take no agent_id or claim_token (claims are tied to the calling session, read from the call context, refused without a session ID); ledger_release_claim takes id and an optional path only, with no identity match, for the orchestrator only; submit requires a fresh verify pass and no longer runs validation scripts. README Safety section drops token language and states release is orchestrator-only. CHANGELOG edits the prior ledger_release_claim entries (Upgrading item 1 and the two Changed entries) to the final shape and adds a Breaking entry for session-tied claims including the no-session-ID refusal; the verify-action Added entry and the submit Breaking entry were already present and are left as they stand. No error text quoted, no internal functions named, no just recipes mentioned."
+      commits:
+        start: 8b8d38e609188249d5dc9375bcb0b7a4ef346316
+        end: 4d12d86dce613b144113b9acd231d6a56ff1db51
+        submissions:
+          - 4d12d86dce613b144113b9acd231d6a56ff1db51
