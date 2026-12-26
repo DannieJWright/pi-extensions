@@ -98,10 +98,10 @@ ledger:
         submissions:
           - 8ca2a4836c7551db483a3128d2ac4090e8d4be6f
     - id: simplify-permission-mode-generator
-      status: todo
-      review: true
+      status: review
       goal: "Desloppify detector \"smells\" rule high_cyclomatic_complexity reports functions in the permission-mode-generator extension at generate.ts lines 67, 169, 222 and 269; settings-lock.ts lines 58, 93, 131 and 168; json-roundtrip.ts lines 4 and 15; and migrate.ts line 59. The same extension has a \"sort_no_comparator\" finding at settings-lock.ts line 212 (a .sort() with no comparator), a \"stub_function\" finding at test-harness.ts line 32, and a \"security\" finding (rule json_parse_unguarded, low severity) at json-roundtrip.ts line 17, where JSON.parse can throw on bad input. Reduce the branching with small named helpers or lookup tables. Give the .sort() an explicit comparator. Where json-roundtrip.ts parses user-supplied text, make a bad input produce the same kind of refusal the generator already uses for other bad input, not a raw SyntaxError. If the stub in test-harness.ts is intentional, keep it and say why in a one-line comment. Line numbers are from the scan and may have moved."
       short_goal: Cut the branching in permission-mode-generator functions that have more than 15 branches.
+      review: true
       acceptance_criteria:
         - No function in the listed permission-mode-generator files has more than 15 branches.
         - ".sort() in settings-lock.ts has an explicit comparator and the order of its output does not change."
@@ -120,18 +120,32 @@ ledger:
           - extensions/permission-mode-generator/json-roundtrip.ts
           - extensions/permission-mode-generator/migrate.ts
           - extensions/permission-mode-generator/test-harness.ts
-        out: []
+        out:
+          - CHANGELOG.md
+          - extensions/permission-mode-generator/generate.ts
+          - extensions/permission-mode-generator/json-roundtrip.test.ts
+          - extensions/permission-mode-generator/json-roundtrip.ts
+          - extensions/permission-mode-generator/migrate.test.ts
+          - extensions/permission-mode-generator/migrate.ts
+          - extensions/permission-mode-generator/settings-lock.ts
+          - extensions/permission-mode-generator/test-harness.ts
       tests:
         - extensions/permission-mode-generator/generate.test.ts
         - extensions/permission-mode-generator/sample-integration.test.ts
-      limitations: []
-      summary: ""
-      commits: {}
+      limitations:
+        - "Complexity measured with a local approximate counter (if/for/while/case/catch/&&/||/??/ternary); every function named in the goal now counts 11 or fewer. The scanner's exact metric was not available."
+        - "test-harness.ts finding was an intentional empty default; a one-line comment was added, no code change."
+      summary: "Split the branchy functions in generate.ts, settings-lock.ts, json-roundtrip.ts and migrate.ts into small named helpers. Gave the lock-path sort an explicit comparator. parseRoundtripJson now throws a file-named JsonSyntaxError (a SyntaxError subclass) for malformed JSON, so existing skip-malformed callers still work. Added tests and a CHANGELOG entry. Documented the intentional empty default in test-harness.ts."
+      commits:
+        start: bd0779499c0e1a6bab5ab78c774982e188749c6a
+        end: c4def8480f57ced73395643f9eec1d9f7b8ab588
+        submissions:
+          - c4def8480f57ced73395643f9eec1d9f7b8ab588
     - id: simplify-ui-capture
       status: todo
-      review: true
       goal: "The ui-capture extension has the most findings of any area (48). Desloppify detector \"smells\" rule high_cyclomatic_complexity reports functions at artifacts/artifacts.ts line 26, cli.ts line 8, server/server-runtime.ts line 48, server/server.ts line 56, shared/spec.ts lines 47 and 88, shared/trust.ts line 10, and sidecar.ts line 133. Rule nested_closure reports artifacts/artifacts.ts line 26, artifacts/plain-artifact-directory.ts line 10, capture.ts line 35, server/server-control.ts line 18 and server/server-runtime.ts line 88. Small findings in the same area: any_type in diff.ts lines 19 and 33; console_error_no_throw in cli.ts line 40 (an error is logged but the process does not fail); switch_no_default in driver.ts line 129; magic_number in driver.ts line 102, index.ts line 34, server/server-control.ts line 30, server/server-runtime.ts line 178, server/server.ts lines 43, 59 and 106, shared/spec.ts line 112, and steps.ts lines 167 and 168. Security rule json_parse_unguarded (low severity) reports cli.ts line 34, where a spec file is read and parsed with no handling for bad JSON. (The same rule on server/server-control.ts line 34 is already inside a try block and needs no change.) Fix all of these. Line numbers are from the scan and may have moved. All paths in this item are under extensions/ui-capture/."
       short_goal: "Cut branching and nested closures in ui-capture, and fix its small smells."
+      review: true
       acceptance_criteria:
         - No function in the listed ui-capture files has more than 15 branches.
         - "Each nested closure named in the goal is lifted to a named function, or kept with a one-line comment saying why it must capture local state."
@@ -171,9 +185,9 @@ ledger:
       commits: {}
     - id: simplify-remaining-extensions
       status: todo
-      review: true
       goal: "Fix the rest of the production findings from the desloppify scan. Rule high_cyclomatic_complexity (more than 15 branches): extensions/agent-orchestration check-report.ts line 73, resolve.ts lines 148 and 213, validate.ts lines 107, 127, 162 and 214; extensions/cwd-guard/rules.ts line 141; extensions/feature-ledger index.ts lines 169 and 220, lifecycle.ts line 73, model.ts lines 133, 141 and 204; extensions/git-tools/git.ts lines 41, 72, 170 and 321; extensions/provider-rules config.ts line 117, index.ts line 26 and report.ts line 14. Rule async_no_await (an async function that never awaits): agent-orchestration/check.ts line 27; cwd-guard/index.ts line 160; feature-ledger filesystem-check.ts line 37, git.ts line 200, index.ts line 199, lifecycle.ts lines 199, 244, 263, 292, 393 and 425, and test-harness.ts lines 39, 65 and 119; git-tools/git.ts lines 41, 225 and 300. Remove `async` where nothing needs a Promise. Keep it where the function must return a Promise to satisfy an interface (for example a Pi tool `execute` or `handler` signature, or a caller that does `.then`), and add a one-line comment saying so. Rule sort_no_comparator: agent-orchestration/check-report.ts line 50, add an explicit comparator without changing the order of output. Rule nested_closure: feature-ledger/index.ts line 220, git-tools/git.ts line 41, provider-rules/index.ts line 26. Rule magic_number: feature-ledger/git.ts line 143; git-tools/git.ts lines 8, 139, 195 and 197. Security rule json_parse_unguarded (low severity): lib/yaml.ts line 202 can throw on a malformed quoted scalar. lib/args.ts line 53 is already inside a try block and needs no change. Make yaml.ts refuse bad input the same way the rest of that parser refuses it. Line numbers are from the scan and may have moved. Do NOT change extensions/*/check.ts files for provider-rules or feature-ledger: desloppify calls them orphaned because only the justfile runs them, and that is correct."
       short_goal: "Cut branching and fix small smells in feature-ledger, agent-orchestration, git-tools, provider-rules, cwd-guard and lib."
+      review: true
       acceptance_criteria:
         - No function in the listed files has more than 15 branches.
         - "Every async function listed either loses `async` or has a one-line comment that names the interface that needs it."
