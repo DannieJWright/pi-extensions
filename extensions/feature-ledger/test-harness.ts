@@ -36,6 +36,7 @@ export type ToolDefinition = {
 // Runs a tool the way Pi does: prepareArguments (when present), then validateToolArguments
 // (coercion on, Pi's exact error text), then execute with the validated arguments. A
 // validation failure rejects with Pi's Error unchanged and execute is never called.
+// Async so a validation failure rejects the returned Promise, as Pi's own tool call does.
 export async function invoke(tool: ToolDefinition, params: Record<string, unknown>, ctx: FakeContext): Promise<ToolResult> {
 	const prepared = tool.prepareArguments ? tool.prepareArguments(params) : params;
 	const validated = validateToolCall(tool, { type: "toolCall", id: "test", name: tool.name, arguments: prepared as Record<string, unknown> }) as Record<string, unknown>;

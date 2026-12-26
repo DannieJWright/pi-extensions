@@ -106,6 +106,9 @@ entries below are marked **Breaking**.
 
 ### Fixed
 
+- **A ledger or config file with a malformed double-quoted value is refused.** The YAML reader reports the
+  line number as a parse problem instead of failing with an unrelated error.
+
 - **ui-capture `check` refuses an answers file that is not valid JSON.** The command reports the error
   and exits with a non-zero code.
 

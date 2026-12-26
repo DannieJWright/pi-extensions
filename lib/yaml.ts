@@ -199,7 +199,13 @@ function scalar(text: string, lineNo: number): Value {
 		return map;
 	}
 	if (text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1).replace(/''/g, "'");
-	if (text.startsWith('"') && text.endsWith('"')) return JSON.parse(text);
+	if (text.startsWith('"') && text.endsWith('"')) {
+		try {
+			return JSON.parse(text);
+		} catch {
+			throw new Error(`bad quoted scalar: ${text}`);
+		}
+	}
 	if (text === "true") return true;
 	if (text === "false") return false;
 	if (text === "null" || text === "~") return null;

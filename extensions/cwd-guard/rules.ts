@@ -197,6 +197,18 @@ export function commandsWithoutParser(command: string): BashCommand[] {
 	return out;
 }
 
+/** The first path-like argument of a directory command, or the stack marker when the shell's own stack is named. */
+function firstDirectoryArgument(name: string, args: readonly string[], pkg: PackageFunctions): { argument: string; stackTarget: boolean } {
+	for (const arg of args) {
+		const tok = pkg.normalizeBashToken(arg);
+		if (!tok) continue;
+		if (STACK_REFERENCE.test(tok)) return { argument: "", stackTarget: true }; // the shell's stack: reported, never guessed
+		if (tok.startsWith("-")) continue; // flags such as -L, -P and -n
+		return { argument: name === "popd" ? "" : tok, stackTarget: false }; // popd names only the shell's own stack, never a path
+	}
+	return { argument: "", stackTarget: false };
+}
+
 /** The directory commands among already-parsed commands. Reports what was seen; it decides nothing beyond the boundary layer. */
 export function judgeCommands(parsed: readonly BashCommand[], root: string, mode: ModeDef, pkg: PackageFunctions): BoundaryFinding[] {
 	const inside = insideSet(root, mode, pkg);
@@ -205,28 +217,17 @@ export function judgeCommands(parsed: readonly BashCommand[], root: string, mode
 		const c = pkg.unwrapCommand(raw); // wrappers such as `env`, `timeout`, `xargs` come off first
 		const name = path.basename(c.name);
 		if (!DIRECTORY_COMMANDS.has(name)) continue;
-		const finding: BoundaryFinding = { name, argument: "" };
-		for (const arg of c.args) {
-			const tok = pkg.normalizeBashToken(arg);
-			if (!tok) continue;
-			if (STACK_REFERENCE.test(tok)) {
-				finding.stackTarget = true; // the shell's stack: reported, never guessed
-				break;
-			}
-			if (tok.startsWith("-")) continue; // flags such as -L, -P and -n
-			if (name !== "popd") finding.argument = tok; // popd names only the shell's own stack, never a path
-			break;
-		}
+		const first = firstDirectoryArgument(name, c.args, pkg);
+		const finding: BoundaryFinding = { name, argument: first.argument };
+		if (first.stackTarget) finding.stackTarget = true;
 		// tokenTarget with bare=false judges only a path-shaped argument: `cd build` is not read as a crossing.
 		// Variables other than $HOME cannot be resolved here, so they are left as written.
 		const target = finding.argument ? pkg.tokenTarget(finding.argument, root, false) : undefined;
-		if (!target) {
-			findings.push(finding);
-			continue;
+		if (target) {
+			finding.target = target;
+			finding.crossing = pkg.isOutside(root, target, inside);
+			if (finding.crossing) finding.action = boundaryAction(mode, target, pkg);
 		}
-		finding.target = target;
-		finding.crossing = pkg.isOutside(root, target, inside);
-		if (finding.crossing) finding.action = boundaryAction(mode, target, pkg);
 		findings.push(finding);
 	}
 	return findings;

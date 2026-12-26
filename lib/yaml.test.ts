@@ -178,3 +178,7 @@ test("parseYaml returns an empty mapping for a document with no entries", () => 
 test("parseYaml still reads a list nested under a key", () => {
 	assert.deepEqual(parseYaml("items:\n  - a\n  - b\n"), { items: ["a", "b"] });
 });
+
+test("a malformed double-quoted scalar is refused with its line number", () => {
+	assert.throws(() => parseYaml('ok: 1\nvalue: "bad \\q escape"\n'), /^Error: bad line 2: bad quoted scalar/);
+});

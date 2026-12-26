@@ -103,23 +103,40 @@ function checkModelObject(value: unknown, fieldPath: string, report: ProblemLine
 	if (!Object.hasOwn(value, "provider") || !Object.hasOwn(value, "id")) report(fieldPath, "must name provider and id together");
 }
 
+/** The value check for one known attribute key. */
+function checkAttributeValue(key: string, value: unknown, fieldPath: string, report: ProblemLine): void {
+	if (key === MODEL_FIELD) checkModelObject(value, fieldPath, report);
+	else if (key === COMPLEXITY_FIELD) {
+		if (typeof value !== "string") report(fieldPath, "must be a string naming a complexity");
+	} else if (key === TAGS_FIELD) checkTags(value, fieldPath, report);
+	else if (key === THINKING_FIELD) {
+		if (typeof value !== "string" || !(THINKING_VOCABULARY as readonly string[]).includes(value)) report(fieldPath, `must be one of ${allowedList(THINKING_VOCABULARY)}`);
+	} else if (key === PARALLEL_FIELD && !parallelValue(value)) report(fieldPath, "must be an integer, -1 or 1 or greater");
+}
+
 /** One block whose entries are attributes: a model object, a thinking level, a parallel ceiling. */
 function checkAttributeBlock(block: Record<string, unknown>, path: string, allowed: readonly string[], report: ProblemLine): void {
 	for (const [key, value] of Object.entries(block)) {
 		const fieldPath = `${path}.${key}`;
-		if (!allowed.includes(key)) {
-			unknownKey(fieldPath, allowed, report);
+		if (allowed.includes(key)) checkAttributeValue(key, value, fieldPath, report);
+		else unknownKey(fieldPath, allowed, report);
+	}
+}
+
+/** Weight groups and their keys come from the built-in constants, so there is no second list to drift apart. */
+function checkWeightGroups(weights: Record<string, unknown>, report: ProblemLine): void {
+	for (const [group, awards] of Object.entries(weights)) {
+		const groupPath = `scoring.weights.${group}`;
+		const baseGroup = SCORE_GROUPS[group];
+		if (!isObject(baseGroup)) {
+			unknownKey(groupPath, Object.keys(QUERY_SCORES).filter((name) => name !== "threshold" && name !== "result_cap"), report);
 			continue;
 		}
-		if (key === MODEL_FIELD) checkModelObject(value, fieldPath, report);
-		else if (key === COMPLEXITY_FIELD) {
-			if (typeof value !== "string") report(fieldPath, "must be a string naming a complexity");
-		} else if (key === TAGS_FIELD) {
-			checkTags(value, fieldPath, report);
-		} else if (key === THINKING_FIELD) {
-			if (typeof value !== "string" || !(THINKING_VOCABULARY as readonly string[]).includes(value)) report(fieldPath, `must be one of ${allowedList(THINKING_VOCABULARY)}`);
-		} else if (key === PARALLEL_FIELD && !parallelValue(value)) {
-			report(fieldPath, "must be an integer, -1 or 1 or greater");
+		if (!reportUnlessMapping(awards, groupPath, "award names to numbers", report)) continue;
+		for (const [award, weight] of Object.entries(awards)) {
+			const awardPath = `${groupPath}.${award}`;
+			if (!Object.hasOwn(baseGroup, award)) unknownKey(awardPath, Object.keys(baseGroup), report);
+			else if (!weightValue(weight)) report(awardPath, "must be a number in (0, 1]");
 		}
 	}
 }
@@ -139,22 +156,36 @@ function checkScoringBlock(scoring: Record<string, unknown>, report: ProblemLine
 			if (!safeInteger(value) || value < 1) report(fieldPath, "must be an integer of 1 or more");
 			continue;
 		}
-		// Weight groups and their keys come from the built-in constants, so there is no second list to drift apart.
-		if (!reportUnlessMapping(value, fieldPath, "weight groups to award tables", report)) continue;
-		for (const [group, awards] of Object.entries(value)) {
-			const groupPath = `scoring.weights.${group}`;
-			const baseGroup = SCORE_GROUPS[group];
-			if (!isObject(baseGroup)) {
-				unknownKey(groupPath, Object.keys(QUERY_SCORES).filter((name) => name !== "threshold" && name !== "result_cap"), report);
-				continue;
-			}
-			if (!reportUnlessMapping(awards, groupPath, "award names to numbers", report)) continue;
-			for (const [award, weight] of Object.entries(awards)) {
-				const awardPath = `${groupPath}.${award}`;
-				if (!Object.hasOwn(baseGroup, award)) unknownKey(awardPath, Object.keys(baseGroup), report);
-				else if (!weightValue(weight)) report(awardPath, "must be a number in (0, 1]");
-			}
-		}
+		if (reportUnlessMapping(value, fieldPath, "weight groups to award tables", report)) checkWeightGroups(value, report);
+	}
+}
+
+/** One field of a provider or complexity entry: tags, defaults, or the `models` or `agents` table below it. */
+function checkEntryField(isProviders: boolean, field: string, value: unknown, fieldPath: string, allowed: readonly string[], report: ProblemLine): void {
+	if (!allowed.includes(field)) return unknownKey(fieldPath, allowed, report);
+	if (field === TAGS_FIELD) return checkTags(value, fieldPath, report);
+	if (field === "defaults") {
+		if (reportUnlessMapping(value, fieldPath, joinNames(DEFAULTS_KEYS), report)) checkAttributeBlock(value, fieldPath, DEFAULTS_KEYS, report);
+		return;
+	}
+	// `models` or `agents`. A model id or a role name is free-form, so only its own keys are checked, never the name itself.
+	if (!reportUnlessMapping(value, fieldPath, isProviders ? "model ids to model entries" : "role names to role entries", report)) return;
+	const subEntryHolds = isProviders ? "tags, thinking and parallel" : "model, thinking and parallel";
+	const subKeys = ENTRY_KEYS[isProviders ? "models" : "agents"];
+	for (const [entryName, subEntry] of Object.entries(value)) {
+		const entryPath = `${fieldPath}.${entryName}`;
+		if (reportUnlessMapping(subEntry, entryPath, subEntryHolds, report)) checkAttributeBlock(subEntry, entryPath, subKeys, report);
+	}
+}
+
+/** The `providers` or `complexities` top-level block: a mapping of names to entries. */
+function checkEntriesBlock(isProviders: boolean, key: string, block: unknown, report: ProblemLine): void {
+	if (!reportUnlessMapping(block, key, isProviders ? "provider names to provider entries" : "complexity names to complexity entries", report)) return;
+	const allowed = isProviders ? PROVIDER_KEYS : COMPLEXITY_KEYS;
+	for (const [name, entry] of Object.entries(block)) {
+		const path = `${key}.${name}`;
+		if (!reportUnlessMapping(entry, path, joinNames(allowed), report)) continue;
+		for (const [field, value] of Object.entries(entry)) checkEntryField(isProviders, field, value, `${path}.${field}`, allowed, report);
 	}
 }
 
@@ -176,36 +207,7 @@ export function checkValues(merged: MergedConfig): string[] {
 			if (reportUnlessMapping(block, key, joinNames(keys), report)) checkAttributeBlock(block, key, keys, report);
 			continue;
 		}
-		const isProviders = key === "providers";
-		if (!reportUnlessMapping(block, key, isProviders ? "provider names to provider entries" : "complexity names to complexity entries", report)) continue;
-		const allowed = isProviders ? PROVIDER_KEYS : COMPLEXITY_KEYS;
-		const subBlock = isProviders ? "models" : "agents";
-		const subEntryHolds = isProviders ? "tags, thinking and parallel" : "model, thinking and parallel";
-		for (const [name, entry] of Object.entries(block)) {
-			const path = `${key}.${name}`;
-			if (!reportUnlessMapping(entry, path, joinNames(allowed), report)) continue;
-			for (const [field, value] of Object.entries(entry)) {
-				const fieldPath = `${path}.${field}`;
-				if (!allowed.includes(field)) {
-					unknownKey(fieldPath, allowed, report);
-					continue;
-				}
-				if (field === TAGS_FIELD) {
-					checkTags(value, fieldPath, report);
-					continue;
-				}
-				if (field === "defaults") {
-					if (reportUnlessMapping(value, fieldPath, joinNames(DEFAULTS_KEYS), report)) checkAttributeBlock(value, fieldPath, DEFAULTS_KEYS, report);
-					continue;
-				}
-				// `models` or `agents`. A model id or a role name is free-form, so only its own keys are checked, never the name itself.
-				if (!reportUnlessMapping(value, fieldPath, isProviders ? "model ids to model entries" : "role names to role entries", report)) continue;
-				for (const [entryName, subEntry] of Object.entries(value)) {
-					const entryPath = `${fieldPath}.${entryName}`;
-					if (reportUnlessMapping(subEntry, entryPath, subEntryHolds, report)) checkAttributeBlock(subEntry, entryPath, ENTRY_KEYS[subBlock], report);
-				}
-			}
-		}
+		checkEntriesBlock(key === "providers", key, block, report);
 	}
 	return problems;
 }
@@ -236,28 +238,34 @@ export function checkCrossReferences(merged: MergedConfig): string[] {
 		if (isObject(block)) resolveModel(`${path}.${MODEL_FIELD}`, block[MODEL_FIELD]);
 	}
 
+	/** The top-level defaults block is the only one that names a complexity. */
+	function resolveTopDefaults(block: Record<string, unknown>): void {
+		if (typeof block.complexity === "string") {
+			const name = block.complexity;
+			if (!isObject(complexitiesBlock) || !Object.hasOwn(complexitiesBlock, name)) {
+				report("defaults.complexity", `names complexity ${name}, which is not defined under complexities`);
+			}
+		}
+		resolveAttributeBlock(block, "defaults");
+	}
+
+	/** One named entry of `providers` or `complexities`. */
+	function resolveEntry(key: string, name: string, entry: Record<string, unknown>): void {
+		const path = `${key}.${name}`;
+		// A shorthand `defaults.model: <id>` was normalised to `{ provider, id }` before merge, so it resolves here like any other model object.
+		resolveAttributeBlock(entry.defaults, `${path}.defaults`);
+		if (key === "complexities" && isObject(entry.agents)) {
+			for (const [role, roleEntry] of Object.entries(entry.agents)) resolveAttributeBlock(roleEntry, `${path}.agents.${role}`);
+		}
+	}
+
 	for (const [key, block] of Object.entries(merged.values)) {
 		if (!isObject(block)) continue;
 		if (key === "defaults") {
-			// The top-level defaults block is the only one that names a complexity.
-			if (typeof block.complexity === "string") {
-				const name = block.complexity;
-				if (!isObject(complexitiesBlock) || !Object.hasOwn(complexitiesBlock, name)) {
-					report("defaults.complexity", `names complexity ${name}, which is not defined under complexities`);
-				}
-			}
-			resolveAttributeBlock(block, "defaults");
+			resolveTopDefaults(block);
 			continue;
 		}
-		for (const [name, entry] of Object.entries(block)) {
-			if (!isObject(entry)) continue;
-			const path = `${key}.${name}`;
-			// A shorthand `defaults.model: <id>` was normalised to `{ provider, id }` before merge, so it resolves here like any other model object.
-			resolveAttributeBlock(entry.defaults, `${path}.defaults`);
-			if (key === "complexities" && isObject(entry.agents)) {
-				for (const [role, roleEntry] of Object.entries(entry.agents)) resolveAttributeBlock(roleEntry, `${path}.agents.${role}`);
-			}
-		}
+		for (const [name, entry] of Object.entries(block)) if (isObject(entry)) resolveEntry(key, name, entry);
 	}
 	return problems;
 }

@@ -24,7 +24,7 @@ function cliContext(): LoadContext {
 	return { cwd: process.cwd(), home: "", env: {} };
 }
 
-export async function run(argv: string[], context: LoadContext = cliContext()): Promise<number> {
+export function run(argv: string[], context: LoadContext = cliContext()): number {
 	if (argv.includes("-h") || argv.includes("--help")) {
 		console.log(USAGE);
 		return 0;
@@ -42,5 +42,5 @@ export async function run(argv: string[], context: LoadContext = cliContext()): 
 }
 
 if (isMainModule(import.meta.url)) {
-	process.exitCode = await run(process.argv.slice(2));
+	process.exitCode = run(process.argv.slice(2));
 }

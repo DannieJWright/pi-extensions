@@ -181,22 +181,23 @@ function requireArguments(schema: object, params: Record<string, unknown>): void
 	// that the value is a string; do not refuse an empty one.
 	for (const key of [...required, "path"]) {
 		if (params[key] === undefined) continue;
-		if (key === "path") {
-			if (typeof params[key] !== "string") throw new Error(`${key}: must be a non-empty string`);
-			continue;
-		}
-		if (blankValue(params[key])) throw new Error(`${key}: must be a non-empty string`);
+		const refused = key === "path" ? typeof params[key] !== "string" : blankValue(params[key]);
+		if (refused) throw new Error(`${key}: must be a non-empty string`);
 	}
+	requireOptionalArguments(params);
+}
+
+// The optional arguments that carry their own shape: empty_commit is a boolean, limitations a list of non-empty strings.
+function requireOptionalArguments(params: Record<string, unknown>): void {
 	if (params.empty_commit !== undefined && typeof params.empty_commit !== "boolean") throw new Error("empty_commit: must be a boolean");
-	if (params.limitations !== undefined) {
-		if (!Array.isArray(params.limitations)) throw new Error(badShapeProblem("limitations", "a list of strings", params.limitations));
-		for (const [i, value] of params.limitations.entries()) if (blankValue(value)) throw new Error(`limitations[${i}]: must be a non-empty string`);
-	}
+	if (params.limitations === undefined) return;
+	if (!Array.isArray(params.limitations)) throw new Error(badShapeProblem("limitations", "a list of strings", params.limitations));
+	for (const [i, value] of params.limitations.entries()) if (blankValue(value)) throw new Error(`limitations[${i}]: must be a non-empty string`);
 }
 
 // The skeleton every ledger tool that acts on a validated ledger shares: report a failure as an error result, refuse an unknown
 // action, check the arguments against the schema, then validate the ledger before the body runs.
-async function runLedgerTool(name: string, schema: object, actions: readonly string[] | undefined, ctx: ExtensionContext, params: PathArgument & { action?: string }, body: (gate: GateResult, ledger: Ledger) => Promise<ToolReply>): Promise<ToolReply> {
+function runLedgerTool(name: string, schema: object, actions: readonly string[] | undefined, ctx: ExtensionContext, params: PathArgument & { action?: string }, body: (gate: GateResult, ledger: Ledger) => Promise<ToolReply>): Promise<ToolReply> {
 	return runTool(name, async () => {
 		if (actions && !actions.includes(params.action as string)) throw new Error(`action must be ${allowedValues(actions)}`);
 		requireArguments(schema, params);
@@ -214,6 +215,59 @@ function callerSessionId(ctx: ExtensionContext): string {
 	return sessionId;
 }
 
+async function readBranch(exec: Exec, repoRoot: string): Promise<string> {
+	// symbolic-ref gives the real branch name before the first commit; rev-parse gives HEAD there.
+	// Keep rev-parse as the fallback for a detached HEAD, where symbolic-ref fails.
+	const symbolic = await exec("git", ["symbolic-ref", "--short", "HEAD"], repoRoot);
+	const branch = symbolic.stdout.trim() || (await exec("git", ["rev-parse", "--abbrev-ref", "HEAD"], repoRoot)).stdout.trim();
+	if (!branch) throw new Error("cannot read the current branch");
+	return branch;
+}
+
+// The workspace, repository and actual branch an item works in. Only the write steps need a
+// repository; the read tools never resolve one.
+async function itemContext(exec: Exec, ctx: ExtensionContext, ledgerPath: string, ledger: Ledger, item: LedgerItem): Promise<ItemContext> {
+	const workspace = resolveWorkspace(ctx.cwd, item, ledger.workspace);
+	const repoRoot = await resolveRepoRoot(workspace, exec);
+	if (!repoRoot) throw new Error(`no git repository at ${workspace}`);
+	return { cwd: ctx.cwd, ledgerPath, ledger, workspace, repoRoot, branch: await readBranch(exec, repoRoot), id: item.id, exec };
+}
+
+// The ledger_work body: start, verify or submit the item the call names.
+async function workTool(exec: Exec, ctx: ExtensionContext, params: WorkParams, gate: GateResult, ledger: Ledger): Promise<ToolReply> {
+	const sessionId = callerSessionId(ctx);
+	const item = findItem(ledger, params.id, gate.path);
+	const opts = await itemContext(exec, ctx, gate.path, ledger, item);
+	if (params.action === WORK_START) return jsonReply(await startWork({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined }));
+	if (params.action === WORK_VERIFY) {
+		const result = await verifyWork({ ...opts, agentId: sessionId, logDir: process.env.TMPDIR || undefined });
+		if (result.rejected) return toolError("ledger_work", `rejected by ${result.script} (exit ${result.exit}); claim retained\nFull output: ${result.logPath}\nLast output:\n${result.lastOutput}`);
+		return jsonReply({ scripts: result.scripts, head: result.head, log_path: result.logPath });
+	}
+	const result = await submitWork({ ...opts, agentId: sessionId, commitMessage: params.commit_message, summary: params.summary, limitations: params.limitations ?? [], emptyCommit: params.empty_commit });
+	const warning = result.outOfRepo.length ? `\nwarning: changes outside ${opts.workspace} are not committed:\n${result.outOfRepo.map((file) => `- ${file}`).join("\n")}` : "";
+	return { content: [{ type: "text", text: `ledger_work: ${params.id} is ${item.status} (commit ${result.commit})\nfiles.out:\n${result.filesOut.map((file) => `- ${file}`).join("\n")}${warning}` }], details: {} };
+}
+
+// The ledger_review body: start a reviewer claim or submit the review.
+async function reviewTool(exec: Exec, ctx: ExtensionContext, params: ReviewParams, gate: GateResult, ledger: Ledger): Promise<ToolReply> {
+	const sessionId = callerSessionId(ctx);
+	const item = findItem(ledger, params.id, gate.path);
+	const opts = await itemContext(exec, ctx, gate.path, ledger, item);
+	if (params.action === REVIEW_START) return jsonReply(await startReview({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined }));
+	return jsonReply(await submitReview({ ...opts, agentId: sessionId, commitMessage: params.commit_message, closeFindings: params.close_findings ?? [], newFindings: params.new_findings ?? [] }));
+}
+
+// The ledger_check body. The same core every other tool runs; its lines are reported as data, not thrown. Filesystem and
+// git findings are added after it; a warning is reported and does not fail the check, so only problems set ok and isError.
+async function checkTool(exec: Exec, ctx: ExtensionContext, path: string | undefined): Promise<ToolReply> {
+	const gate = await validateLedger(ctx, path);
+	const found = await checkFilesystem(gate.parsed, { cwd: ctx.cwd, exec });
+	const problems = [...gate.problems, ...found.problems];
+	const result = { path: gate.path, ok: problems.length === 0, problems, warnings: found.warnings };
+	return { ...jsonReply(result), isError: problems.length > 0 };
+}
+
 /** The part of the Pi API this extension uses, so a test can supply a small fake. */
 export type LedgerHost = { exec(command: string, args: string[], options: { cwd: string }): Promise<ExecResult>; registerTool: ExtensionAPI["registerTool"] };
 
@@ -222,24 +276,6 @@ export default function featureLedger(pi: LedgerHost): void {
 		const result = await pi.exec(command, args, { cwd });
 		return { code: result.code ?? 0, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 	};
-
-	async function readBranch(repoRoot: string): Promise<string> {
-		// symbolic-ref gives the real branch name before the first commit; rev-parse gives HEAD there.
-		// Keep rev-parse as the fallback for a detached HEAD, where symbolic-ref fails.
-		const symbolic = await exec("git", ["symbolic-ref", "--short", "HEAD"], repoRoot);
-		const branch = symbolic.stdout.trim() || (await exec("git", ["rev-parse", "--abbrev-ref", "HEAD"], repoRoot)).stdout.trim();
-		if (!branch) throw new Error("cannot read the current branch");
-		return branch;
-	}
-
-	// The workspace, repository and actual branch an item works in. Only the write steps need a
-	// repository; the read tools never resolve one.
-	async function itemContext(ctx: ExtensionContext, ledgerPath: string, ledger: Ledger, item: LedgerItem): Promise<ItemContext> {
-		const workspace = resolveWorkspace(ctx.cwd, item, ledger.workspace);
-		const repoRoot = await resolveRepoRoot(workspace, exec);
-		if (!repoRoot) throw new Error(`no git repository at ${workspace}`);
-		return { cwd: ctx.cwd, ledgerPath, ledger, workspace, repoRoot, branch: await readBranch(repoRoot), id: item.id, exec };
-	}
 
 	pi.registerTool({
 		name: "ledger_get_feature",
@@ -286,16 +322,7 @@ export default function featureLedger(pi: LedgerHost): void {
 		parameters: CHECK_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(CHECK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			return runTool("ledger_check", async () => {
-				const gate = await validateLedger(ctx, params.path);
-				// The same core every other tool runs. Here its lines are reported as data, not thrown. Filesystem and
-				// git findings are added after it; a warning is reported and does not fail the check, so only
-				// problems set ok and isError.
-				const found = await checkFilesystem(gate.parsed, { cwd: ctx.cwd, exec });
-				const problems = [...gate.problems, ...found.problems];
-				const result = { path: gate.path, ok: problems.length === 0, problems, warnings: found.warnings };
-				return { ...jsonReply(result), isError: problems.length > 0 };
-			});
+			return runTool("ledger_check", () => checkTool(exec, ctx, params.path));
 		},
 	});
 
@@ -306,20 +333,7 @@ export default function featureLedger(pi: LedgerHost): void {
 		parameters: WORK_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(WORK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			return runLedgerTool("ledger_work", WORK_PARAMS, WORK_ACTIONS, ctx, params, async (gate, ledger) => {
-				const sessionId = callerSessionId(ctx);
-				const item = findItem(ledger, params.id, gate.path);
-				const opts = await itemContext(ctx, gate.path, ledger, item);
-				if (params.action === WORK_START) return jsonReply(await startWork({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined }));
-				if (params.action === WORK_VERIFY) {
-					const result = await verifyWork({ ...opts, agentId: sessionId, logDir: process.env.TMPDIR || undefined });
-					if (result.rejected) return toolError("ledger_work", `rejected by ${result.script} (exit ${result.exit}); claim retained\nFull output: ${result.logPath}\nLast output:\n${result.lastOutput}`);
-					return jsonReply({ scripts: result.scripts, head: result.head, log_path: result.logPath });
-				}
-				const result = await submitWork({ ...opts, agentId: sessionId, commitMessage: params.commit_message, summary: params.summary, limitations: params.limitations ?? [], emptyCommit: params.empty_commit });
-				const warning = result.outOfRepo.length ? `\nwarning: changes outside ${opts.workspace} are not committed:\n${result.outOfRepo.map((file) => `- ${file}`).join("\n")}` : "";
-				return { content: [{ type: "text", text: `ledger_work: ${params.id} is ${item.status} (commit ${result.commit})\nfiles.out:\n${result.filesOut.map((file) => `- ${file}`).join("\n")}${warning}` }], details: {} };
-			});
+			return runLedgerTool("ledger_work", WORK_PARAMS, WORK_ACTIONS, ctx, params, (gate, ledger) => workTool(exec, ctx, params, gate, ledger));
 		},
 	});
 
@@ -330,15 +344,7 @@ export default function featureLedger(pi: LedgerHost): void {
 		parameters: REVIEW_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(REVIEW_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			return runLedgerTool("ledger_review", REVIEW_PARAMS, REVIEW_ACTIONS, ctx, params, async (gate, ledger) => {
-				const sessionId = callerSessionId(ctx);
-				const item = findItem(ledger, params.id, gate.path);
-				const opts = await itemContext(ctx, gate.path, ledger, item);
-				return jsonReply(params.action === REVIEW_START
-					? await startReview({ ...opts, agentId: sessionId, artifactDir: process.env.TMPDIR || undefined })
-					: await submitReview({ ...opts, agentId: sessionId, commitMessage: params.commit_message, closeFindings: params.close_findings === undefined ? [] : params.close_findings, newFindings: params.new_findings === undefined ? [] : params.new_findings }));
-			});
+			return runLedgerTool("ledger_review", REVIEW_PARAMS, REVIEW_ACTIONS, ctx, params, (gate, ledger) => reviewTool(exec, ctx, params, gate, ledger));
 		},
 	});
-
 }

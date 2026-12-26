@@ -128,75 +128,81 @@ export function effectiveReviewConfig(ledger: Ledger, item: LedgerItem): { enabl
 	return { enabled: item.review ?? false, max_failed_reviews: item.max_failed_reviews ?? ledger.max_failed_reviews ?? DEFAULT_MAX_FAILED_REVIEWS };
 }
 
+function checkNonnegativeInteger(record: Record<string, unknown>, key: string, at: string, problems: string[]): void {
+	if (key in record && !nonnegativeInteger(record[key])) problems.push(`${at} must be a nonnegative integer`);
+}
+
+type ProblemAt = (field: string) => string;
+
+// The assignment of one raw item: a mapping with a claim id, agent, role matching the status, and for a worker an optional verify pass.
+function validateAssignment(raw: Record<string, unknown>, at: ProblemAt, iteration: number, problems: string[]): void {
+	if (!isObject(raw.assignment)) { problems.push(`${at("assignment")} must be a mapping`); return; }
+	const assignment = raw.assignment;
+	for (const key of ["id", "agent_id"]) {
+		if (blankValue(assignment[key])) problems.push(`${at(`assignment.${key}`)} must be a non-empty string`);
+	}
+	if (!ASSIGNMENT_ROLES.includes(assignment.role as Assignment["role"])) { problems.push(`${at("assignment.role")} must be ${allowedValues(ASSIGNMENT_ROLES)}`); return; }
+	if (assignment.id !== `${raw.id}-${iteration}-${assignment.role}`) problems.push(`${at("assignment.id")} does not match the feature, iteration, and role`);
+	if ((assignment.role === "worker" && raw.status !== "in-progress") || (assignment.role === "reviewer" && raw.status !== "review")) problems.push(`${at("assignment.role")} is incompatible with status ${String(raw.status)}`);
+	// The verify pass is worker-only: a reviewer assignment never carries it.
+	if (!("verified" in assignment)) return;
+	if (assignment.role === "reviewer") problems.push(`${at("assignment.verified")} is only allowed on a worker assignment`);
+	else if (!isObject(assignment.verified)) problems.push(`${at("assignment.verified")} must be a mapping`);
+	else for (const key of ["head", "fingerprint"]) {
+		if (blankValue(assignment.verified[key])) problems.push(`${at(`assignment.verified.${key}`)} must be a non-empty string`);
+	}
+}
+
+// One finding of a raw item. `ids` collects the finding ids seen so far so a duplicate is reported.
+function validateFinding(finding: unknown, location: string, raw: Record<string, unknown>, at: ProblemAt, iteration: number, ids: Set<string>, problems: string[]): void {
+	if (!isObject(finding)) { problems.push(`${at(location)} must be a mapping`); return; }
+	for (const key of ["id", "details", "rationale"]) {
+		if (blankValue(finding[key])) problems.push(`${at(`${location}.${key}`)} must be a non-empty string`);
+	}
+	if (isNonBlank(finding.id)) {
+		if (ids.has(finding.id)) problems.push(`${at(`${location}.id`)} is a duplicate`);
+		ids.add(finding.id);
+	}
+	if (!FINDING_STATUSES.includes(finding.status as Finding["status"])) problems.push(`${at(`${location}.status`)} must be ${allowedValues(FINDING_STATUSES)}`);
+	if (!FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) problems.push(`${at(`${location}.severity`)} must be ${allowedValues(FINDING_SEVERITIES)}`);
+	if (!nonnegativeInteger(finding.first_found_iteration)) problems.push(`${at(`${location}.first_found_iteration`)} must be a nonnegative integer`);
+	else if (finding.first_found_iteration > iteration) problems.push(`${at(`${location}.first_found_iteration`)} exceeds failed_reviews`);
+	if (!Array.isArray(finding.required_checks)) problems.push(`${at(`${location}.required_checks`)} must be a list of non-empty strings`);
+	else for (const [i, check] of finding.required_checks.entries()) if (blankValue(check)) problems.push(`${at(`${location}.required_checks[${i}]`)} must be a non-empty string`);
+	if (raw.status === "done" && finding.status === "open") problems.push(`${at(location)} cannot be open when done`);
+}
+
+// The findings list of one raw item.
+function validateFindings(raw: Record<string, unknown>, at: ProblemAt, iteration: number, problems: string[]): void {
+	if (!Array.isArray(raw.findings)) { problems.push(`${at("findings")} must be a list`); return; }
+	const ids = new Set<string>();
+	if (raw.status === "todo" && raw.findings.length > 0) problems.push(`${at("findings")} must be empty for todo`);
+	for (const [i, finding] of raw.findings.entries()) validateFinding(finding, `findings[${i}]`, raw, at, iteration, ids, problems);
+}
+
+// The review fields of one raw item, in the order the problems are reported.
+function validateReviewItem(raw: Record<string, unknown>, index: number, problems: string[]): void {
+	const at: ProblemAt = (field) => problemTarget(index, String(raw.id ?? ""), field);
+	if ("review" in raw && typeof raw.review !== "boolean") problems.push(`${at("review")} must be a boolean`);
+	checkNonnegativeInteger(raw, "max_failed_reviews", at("max_failed_reviews"), problems);
+	checkNonnegativeInteger(raw, "failed_reviews", at("failed_reviews"), problems);
+	const iteration = nonnegativeInteger(raw.failed_reviews) ? raw.failed_reviews : 0;
+	if (raw.status === "review" && raw.review !== true) problems.push(`${at("status")} review requires review enabled`);
+	if (raw.status === "todo" && iteration > 0) problems.push(`${at("failed_reviews")} must be zero for todo`);
+	if ("assignment" in raw) validateAssignment(raw, at, iteration, problems);
+	if ("findings" in raw) validateFindings(raw, at, iteration, problems);
+	if (isObject(raw.commits) && "submissions" in raw.commits) {
+		if (!Array.isArray(raw.commits.submissions)) problems.push(`${at("commits.submissions")} must be a list of non-empty strings`);
+		else for (const [i, commit] of raw.commits.submissions.entries()) if (blankValue(commit)) problems.push(`${at(`commits.submissions[${i}]`)} must be a non-empty string`);
+	}
+}
+
 // Validate the raw document before projecting it into typed model values. Invalid review data is
 // retained for diagnostics, never normalized into an apparently valid default.
 function validateReviewFields(ledger: Record<string, unknown>, problems: string[]): void {
-	const numberField = (record: Record<string, unknown>, key: string, at: string) => {
-		if (key in record && !nonnegativeInteger(record[key])) problems.push(`${at} must be a nonnegative integer`);
-	};
-	numberField(ledger, "max_failed_reviews", "ledger.max_failed_reviews");
+	checkNonnegativeInteger(ledger, "max_failed_reviews", "ledger.max_failed_reviews", problems);
 	if (!Array.isArray(ledger.features)) return;
-	for (const [index, raw] of ledger.features.entries()) {
-		if (!isObject(raw)) continue;
-		const at = (field: string) => problemTarget(index, String(raw.id ?? ""), field);
-		if ("review" in raw && typeof raw.review !== "boolean") problems.push(`${at("review")} must be a boolean`);
-		numberField(raw, "max_failed_reviews", at("max_failed_reviews"));
-		numberField(raw, "failed_reviews", at("failed_reviews"));
-		const iteration = nonnegativeInteger(raw.failed_reviews) ? raw.failed_reviews : 0;
-		if (raw.status === "review" && raw.review !== true) problems.push(`${at("status")} review requires review enabled`);
-		if (raw.status === "todo" && iteration > 0) problems.push(`${at("failed_reviews")} must be zero for todo`);
-		if ("assignment" in raw) {
-			if (!isObject(raw.assignment)) problems.push(`${at("assignment")} must be a mapping`);
-			else {
-				const assignment = raw.assignment;
-				for (const key of ["id", "agent_id"]) {
-					if (blankValue(assignment[key])) problems.push(`${at(`assignment.${key}`)} must be a non-empty string`);
-				}
-				if (!ASSIGNMENT_ROLES.includes(assignment.role as Assignment["role"])) problems.push(`${at("assignment.role")} must be ${allowedValues(ASSIGNMENT_ROLES)}`);
-				else {
-					if (assignment.id !== `${raw.id}-${iteration}-${assignment.role}`) problems.push(`${at("assignment.id")} does not match the feature, iteration, and role`);
-					if ((assignment.role === "worker" && raw.status !== "in-progress") || (assignment.role === "reviewer" && raw.status !== "review")) problems.push(`${at("assignment.role")} is incompatible with status ${String(raw.status)}`);
-					// The verify pass is worker-only: a reviewer assignment never carries it.
-					if ("verified" in assignment) {
-						if (assignment.role === "reviewer") problems.push(`${at("assignment.verified")} is only allowed on a worker assignment`);
-						else if (!isObject(assignment.verified)) problems.push(`${at("assignment.verified")} must be a mapping`);
-						else for (const key of ["head", "fingerprint"]) {
-							if (blankValue(assignment.verified[key])) problems.push(`${at(`assignment.verified.${key}`)} must be a non-empty string`);
-						}
-					}
-				}
-			}
-		}
-		if ("findings" in raw) {
-			if (!Array.isArray(raw.findings)) problems.push(`${at("findings")} must be a list`);
-			else {
-				const ids = new Set<string>();
-				if (raw.status === "todo" && raw.findings.length > 0) problems.push(`${at("findings")} must be empty for todo`);
-				for (const [i, finding] of raw.findings.entries()) {
-					const location = `findings[${i}]`;
-					if (!isObject(finding)) { problems.push(`${at(location)} must be a mapping`); continue; }
-					for (const key of ["id", "details", "rationale"]) {
-						if (blankValue(finding[key])) problems.push(`${at(`${location}.${key}`)} must be a non-empty string`);
-					}
-					if (isNonBlank(finding.id)) {
-						if (ids.has(finding.id)) problems.push(`${at(`${location}.id`)} is a duplicate`);
-						ids.add(finding.id);
-					}
-					if (!FINDING_STATUSES.includes(finding.status as Finding["status"])) problems.push(`${at(`${location}.status`)} must be ${allowedValues(FINDING_STATUSES)}`);
-					if (!FINDING_SEVERITIES.includes(finding.severity as Finding["severity"])) problems.push(`${at(`${location}.severity`)} must be ${allowedValues(FINDING_SEVERITIES)}`);
-					if (!nonnegativeInteger(finding.first_found_iteration)) problems.push(`${at(`${location}.first_found_iteration`)} must be a nonnegative integer`);
-					else if (finding.first_found_iteration > iteration) problems.push(`${at(`${location}.first_found_iteration`)} exceeds failed_reviews`);
-					if (!Array.isArray(finding.required_checks)) problems.push(`${at(`${location}.required_checks`)} must be a list of non-empty strings`);
-					else for (const [i, check] of finding.required_checks.entries()) if (blankValue(check)) problems.push(`${at(`${location}.required_checks[${i}]`)} must be a non-empty string`);
-					if (raw.status === "done" && finding.status === "open") problems.push(`${at(location)} cannot be open when done`);
-				}
-			}
-		}
-		if (isObject(raw.commits) && "submissions" in raw.commits) {
-			if (!Array.isArray(raw.commits.submissions)) problems.push(`${at("commits.submissions")} must be a list of non-empty strings`);
-			else for (const [i, commit] of raw.commits.submissions.entries()) if (blankValue(commit)) problems.push(`${at(`commits.submissions[${i}]`)} must be a non-empty string`);
-		}
-	}
+	for (const [index, raw] of ledger.features.entries()) if (isObject(raw)) validateReviewItem(raw, index, problems);
 }
 
 export type ParsedLedger = { ledger: Ledger | null; problems: string[]; indexes: number[] };
@@ -219,63 +225,12 @@ export function parseLedger(text: string): ParsedLedger {
 	const items: LedgerItem[] = [];
 	for (const [n, feature] of features.entries()) {
 		if (!isObject(feature)) { problems.push(`features[${n}] is not an item`); continue; }
-		const item = feature;
-		const id = item.id;
+		const id = feature.id;
 		if (!isNonBlank(id)) { problems.push(`features[${n}]: missing id`); continue; }
 		// One index per parsed item, so indexes[i] is the file position of features[i].
 		// An item skipped here is not in the parsed list, so it must not be in indexes.
 		indexes.push(n);
-		// An item is reported against the same list serializeLedger writes, so a misspelled field cannot pass
-		// the gate and then lose its content on the next write. An item skipped above reports only its own
-		// structural problem, so this runs after that guard.
-		for (const key of Object.keys(item)) {
-			if (!ITEM_KEYS.includes(key)) problems.push(problemTarget(n, id, `unknown field ${key}`));
-		}
-		if (!STATUSES.includes(item.status as ItemStatus)) problems.push(`features[${n}] (${id}): status must be ${allowedValues(STATUSES)}, got ${String(item.status)}`);
-		if (blankValue(item.short_goal)) problems.push(`features[${n}] (${id}): missing short_goal`);
-		const at = (field: string) => problemTarget(n, id, field);
-		// A workspace or branch that is not a plain value is reported, not dropped: a typo would otherwise
-		// make the item fall back to the session root with no problem line.
-		if (item.workspace !== undefined && blankValue(item.workspace)) problems.push(badValueProblem(at("workspace"), item.workspace));
-		if (item.branch !== undefined && blankValue(item.branch)) problems.push(badValueProblem(at("branch"), item.branch));
-		// One lookup for the value, so the report and the projection cannot disagree about what is allowed.
-		const route = item.route === undefined ? undefined : ITEM_ROUTES.find(value => value === item.route);
-		if (item.route !== undefined && route === undefined) problems.push(`${at("route")} must be ${allowedValues(ITEM_ROUTES)}, got ${String(item.route)}`);
-		// Commit values are checked by type here rather than coerced later: String() turned a YAML integer,
-		// boolean, or flow sequence into text that passed the gate and only failed inside a git call. Absent
-		// and null stay allowed because writing-flow requires leaving commits empty on a new item, and a present
-		// non-string is reported as written, not dropped, the same rule as workspace and branch. No format
-		// pattern is applied, so nothing here depends on git; tools own these fields. Submissions has its own
-		// list rule above.
-		const commits = isObject(item.commits) ? item.commits : {};
-		const files = isObject(item.files) ? item.files : {};
-		for (const [key, value] of Object.entries(commits)) {
-			if (value === null || value === undefined || key === "submissions") continue;
-			if (typeof value !== "string") problems.push(badShapeProblem(at(`commits.${key}`), "a string", value));
-		}
-		items.push({
-			id,
-			status: (STATUSES.includes(item.status as ItemStatus) ? item.status : "todo") as ItemStatus,
-			goal: typeof item.goal === "string" ? item.goal : "",
-			short_goal: typeof item.short_goal === "string" ? item.short_goal : "",
-			...(!blankValue(item.workspace) ? { workspace: item.workspace as string } : {}),
-			...(!blankValue(item.branch) ? { branch: item.branch as string } : {}),
-			...(route !== undefined ? { route } : {}),
-			...Object.fromEntries(["review", "max_failed_reviews", "failed_reviews", "assignment", "findings"].filter((key) => key in item).map((key) => [key, item[key]])),
-			acceptance_criteria: list(item.acceptance_criteria, at("acceptance_criteria"), problems),
-			constraints: list(item.constraints, at("constraints"), problems),
-			...(Array.isArray(item.validation_scripts) ? { validation_scripts: list(item.validation_scripts, at("validation_scripts"), problems) } : {}),
-			files: { in: list(files.in, at("files.in"), problems), out: list(files.out, at("files.out"), problems) },
-			tests: list(item.tests, at("tests"), problems),
-			limitations: list(item.limitations, at("limitations"), problems),
-			summary: typeof item.summary === "string" ? item.summary : "",
-			// A null or undefined commit is dropped, not kept: serializeLedger writes nothing for it, so a
-			// value parse kept would never come back through the round-trip. Every other value is kept exactly as
-			// written, which is what the check above reports against, so nothing here turns a shape into text.
-			commits: Object.fromEntries(
-				Object.entries(commits).filter(([, value]) => value !== null && value !== undefined),
-			) as LedgerItem["commits"],
-		});
+		items.push(parseItem(feature, n, id, problems));
 	}
 	return {
 		ledger: {
@@ -288,6 +243,72 @@ export function parseLedger(text: string): ParsedLedger {
 		},
 		problems,
 		indexes,
+	};
+}
+
+// The one lookup for an item's route, so the report and the projection cannot disagree about what is allowed.
+function itemRoute(item: Record<string, unknown>): ItemRoute | undefined {
+	return item.route === undefined ? undefined : ITEM_ROUTES.find((value) => value === item.route);
+}
+
+// The problems of one raw item's own fields: unknown keys, status, goal, workspace, branch, route and commit types.
+// An item is reported against the same list serializeLedger writes, so a misspelled field cannot pass
+// the gate and then lose its content on the next write.
+function reportItemProblems(item: Record<string, unknown>, n: number, id: string, problems: string[]): void {
+	const at = (field: string) => problemTarget(n, id, field);
+	for (const key of Object.keys(item)) {
+		if (!ITEM_KEYS.includes(key)) problems.push(at(`unknown field ${key}`));
+	}
+	if (!STATUSES.includes(item.status as ItemStatus)) problems.push(`features[${n}] (${id}): status must be ${allowedValues(STATUSES)}, got ${String(item.status)}`);
+	if (blankValue(item.short_goal)) problems.push(`features[${n}] (${id}): missing short_goal`);
+	// A workspace or branch that is not a plain value is reported, not dropped: a typo would otherwise
+	// make the item fall back to the session root with no problem line.
+	if (item.workspace !== undefined && blankValue(item.workspace)) problems.push(badValueProblem(at("workspace"), item.workspace));
+	if (item.branch !== undefined && blankValue(item.branch)) problems.push(badValueProblem(at("branch"), item.branch));
+	if (item.route !== undefined && itemRoute(item) === undefined) problems.push(`${at("route")} must be ${allowedValues(ITEM_ROUTES)}, got ${String(item.route)}`);
+	// Commit values are checked by type here rather than coerced later: String() turned a YAML integer,
+	// boolean, or flow sequence into text that passed the gate and only failed inside a git call. Absent
+	// and null stay allowed because writing-flow requires leaving commits empty on a new item, and a present
+	// non-string is reported as written, not dropped, the same rule as workspace and branch. No format
+	// pattern is applied, so nothing here depends on git; tools own these fields. Submissions has its own
+	// list rule above.
+	const commits = isObject(item.commits) ? item.commits : {};
+	for (const [key, value] of Object.entries(commits)) {
+		if (value === null || value === undefined || key === "submissions") continue;
+		if (typeof value !== "string") problems.push(badShapeProblem(at(`commits.${key}`), "a string", value));
+	}
+}
+
+// One feature as a typed item. Every field problem is reported against the item's position and id, and
+// the item is still projected so the other fields can be checked in the same pass.
+function parseItem(item: Record<string, unknown>, n: number, id: string, problems: string[]): LedgerItem {
+	reportItemProblems(item, n, id, problems);
+	const at = (field: string) => problemTarget(n, id, field);
+	const route = itemRoute(item);
+	const commits = isObject(item.commits) ? item.commits : {};
+	const files = isObject(item.files) ? item.files : {};
+	return {
+		id,
+		status: (STATUSES.includes(item.status as ItemStatus) ? item.status : "todo") as ItemStatus,
+		goal: typeof item.goal === "string" ? item.goal : "",
+		short_goal: typeof item.short_goal === "string" ? item.short_goal : "",
+		...(!blankValue(item.workspace) ? { workspace: item.workspace as string } : {}),
+		...(!blankValue(item.branch) ? { branch: item.branch as string } : {}),
+		...(route !== undefined ? { route } : {}),
+		...Object.fromEntries(["review", "max_failed_reviews", "failed_reviews", "assignment", "findings"].filter((key) => key in item).map((key) => [key, item[key]])),
+		acceptance_criteria: list(item.acceptance_criteria, at("acceptance_criteria"), problems),
+		constraints: list(item.constraints, at("constraints"), problems),
+		...(Array.isArray(item.validation_scripts) ? { validation_scripts: list(item.validation_scripts, at("validation_scripts"), problems) } : {}),
+		files: { in: list(files.in, at("files.in"), problems), out: list(files.out, at("files.out"), problems) },
+		tests: list(item.tests, at("tests"), problems),
+		limitations: list(item.limitations, at("limitations"), problems),
+		summary: typeof item.summary === "string" ? item.summary : "",
+		// A null or undefined commit is dropped, not kept: serializeLedger writes nothing for it, so a
+		// value parse kept would never come back through the round-trip. Every other value is kept exactly as
+		// written, which is what the check above reports against, so nothing here turns a shape into text.
+		commits: Object.fromEntries(
+			Object.entries(commits).filter(([, value]) => value !== null && value !== undefined),
+		) as LedgerItem["commits"],
 	};
 }
 

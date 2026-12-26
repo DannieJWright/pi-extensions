@@ -140,7 +140,9 @@ export interface DiffView {
 // metadata. They share one byte budget for the whole response rather than each getting its own bound,
 // so a view includes only what remains of the allowance. An exhausted allowance returns files and stat
 // with a note pointing at the full-patch artifacts. The note itself is not counted against the budget.
-export const PATCH_BUDGET_BYTES = 4 * 1024;
+// 4 KiB: enough for a readable preview of the changes without filling the response.
+const BYTES_PER_KIB = 1024;
+export const PATCH_BUDGET_BYTES = 4 * BYTES_PER_KIB;
 
 export type PatchBudget = { remaining: number };
 
