@@ -61,7 +61,7 @@ ledger:
         submissions:
           - 4a79851f0a20e0596defb2c9ce56d817d17156a1
     - id: simplify-just-tools
-      status: todo
+      status: done
       goal: "Two desloppify detectors flag the just-tools extension. Detector \"smells\" rule high_cyclomatic_complexity (more than 15 branches in one function) reports functions at extensions/just-tools/arguments.ts lines 51 and 104, index.ts lines 48 and 81, recipes.ts lines 51 and 53, and runner.ts lines 144, 279, 514 and 516. Detector \"structural\" reports runner.ts as a large file (582 lines). Reduce the branching by extracting small named helpers or by replacing long if-chains with a lookup table, and split runner.ts into two or three files, each with one clear job (for example argument building, process execution, and output filtering). Also fix the \"nested_closure\" finding in runner.ts (line 279) and the \"magic_number\" findings in runner.ts (lines 12, 14, 484) and index.ts (lines 39, 96, 98) by moving each number to a named constant. Line numbers are from the scan and may have moved."
       short_goal: Cut the branching in just-tools functions and split the 582-line runner.ts.
       acceptance_criteria:
@@ -81,12 +81,22 @@ ledger:
           - extensions/just-tools/index.ts
           - extensions/just-tools/recipes.ts
           - extensions/just-tools/runner.ts
-        out: []
+        out:
+          - extensions/just-tools/arguments.ts
+          - extensions/just-tools/capture.ts
+          - extensions/just-tools/filter.ts
+          - extensions/just-tools/index.ts
+          - extensions/just-tools/recipes.ts
+          - extensions/just-tools/runner.ts
       tests:
         - extensions/just-tools/execution.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Split runner.ts into runner.ts, capture.ts and filter.ts; extracted small helpers in arguments.ts, index.ts, recipes.ts so no function exceeds 15 branches; named the magic numbers with comments."
+      commits:
+        start: b254456fbfeb052abfe145b78f1f4c86896a695a
+        end: 8ca2a4836c7551db483a3128d2ac4090e8d4be6f
+        submissions:
+          - 8ca2a4836c7551db483a3128d2ac4090e8d4be6f
     - id: simplify-permission-mode-generator
       status: todo
       goal: "Desloppify detector \"smells\" rule high_cyclomatic_complexity reports functions in the permission-mode-generator extension at generate.ts lines 67, 169, 222 and 269; settings-lock.ts lines 58, 93, 131 and 168; json-roundtrip.ts lines 4 and 15; and migrate.ts line 59. The same extension has a \"sort_no_comparator\" finding at settings-lock.ts line 212 (a .sort() with no comparator), a \"stub_function\" finding at test-harness.ts line 32, and a \"security\" finding (rule json_parse_unguarded, low severity) at json-roundtrip.ts line 17, where JSON.parse can throw on bad input. Reduce the branching with small named helpers or lookup tables. Give the .sort() an explicit comparator. Where json-roundtrip.ts parses user-supplied text, make a bad input produce the same kind of refusal the generator already uses for other bad input, not a raw SyntaxError. If the stub in test-harness.ts is intentional, keep it and say why in a one-line comment. Line numbers are from the scan and may have moved."
