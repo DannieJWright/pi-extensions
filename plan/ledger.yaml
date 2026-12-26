@@ -394,10 +394,12 @@ ledger:
         submissions:
           - fb2264a304671cd4278212a4a5164397af040b6e
     - id: skill-core-docs
-      status: todo
+      status: done
       goal: "Update the core feature-ledger skill text for session claims, the verify step and release by id. Plan sections 3.1, 3.2, 3.3 and 3.6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
       short_goal: "Update SKILL.md, implementation-flow.md, writing-flow.md and ledger.yaml for the new flow."
       review: true
+      failed_reviews: 0
+      findings: []
       acceptance_criteria:
         - ">- skills/feature-ledger/SKILL.md Safety section says claims are tied to the calling session and fence stale sequential runs; no tokens. The release sentence says only the orchestrator releases, by item id, after it establishes the run stopped."
         - ">- skills/feature-ledger/references/implementation-flow.md tool contract lists ledger_work start, verify and submit with their real arguments, ledger_review start and submit, and ledger_release_claim with id and optional path. No agent_id or claim_token argument appears."
@@ -417,12 +419,27 @@ ledger:
           - skills/feature-ledger/references/writing-flow.md
           - skills/feature-ledger/references/ledger.yaml
           - extensions/feature-ledger/skill.test.ts
-        out: []
+        out:
+          - extensions/feature-ledger/skill.test.ts
+          - skills/feature-ledger/SKILL.md
+          - skills/feature-ledger/orchestrator.test.mjs
+          - skills/feature-ledger/references/agents/orchestrator-workflow.md
+          - skills/feature-ledger/references/agents/reviewer-workflow.md
+          - skills/feature-ledger/references/agents/worker-workflow.md
+          - skills/feature-ledger/references/implementation-flow.md
+          - skills/feature-ledger/references/writing-flow.md
+          - skills/feature-ledger/subagents/reviewer.md
+          - skills/feature-ledger/subagents/ui-worker.md
+          - skills/feature-ledger/subagents/worker.md
       tests:
         - extensions/feature-ledger/skill.test.ts
       limitations: []
-      summary: ""
-      commits: {}
+      summary: "Updated skills/feature-ledger text for session claims, verify step, and release-by-id. Removed claim_token and agent_id from worker/reviewer workflows and subagent templates. Added ledger_work verify step to worker workflow with no-full-suite-before-submit guidance. Updated orchestrator to not run validation and release by id only. Added skill.test.ts test scanning whole skills/feature-ledger tree for claim_token. Updated orchestrator.test.mjs to match new routing text."
+      commits:
+        start: e27bf1f2648371dc75b58fbed779ab6b1cef3d2a
+        end: aa93586b85005f3385e43fd0ccdc71772a1a8cee
+        submissions:
+          - aa93586b85005f3385e43fd0ccdc71772a1a8cee
     - id: skill-agent-workflows
       status: todo
       goal: "Update the worker, reviewer and orchestrator workflows and the subagent prompts for session claims and the verify step, and drop AGENT_ID. Plan section 3.6 of plan/2026-12-24_ledger-session-claims-and-verify.md."
