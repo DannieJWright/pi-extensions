@@ -57,9 +57,11 @@ test("feature-ledger skill frontmatter, referenced resources and template variab
 	for (const role of ["worker", "ui-worker", "reviewer"]) {
 		const template = read(`subagents/${role}.md`);
 		for (const variable of ["ITEM_ID", "LEDGER_PATH", "SESSION_ROOT"]) assert.ok(template.includes(`(${"`"}${variable}${"`"})`));
+		assert.doesNotMatch(template, /AGENT_ID/, `${role} template carries no AGENT_ID placeholder`);
 	}
 	// The fields belong to the owner document; every template points to it.
 	for (const field of RETURN_FIELDS) assert.ok(worker.includes(`\`${field}\``));
+	assert.match(worker, /action: verify/, "worker workflow names the verify action");
 });
 
 test("Given the return contract is documented, when its value lists are compared with the model vocabulary, then each list matches the exported array", () => {
