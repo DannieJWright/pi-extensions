@@ -108,7 +108,7 @@ test("a device entry is skipped and a deletion next to it is staged", async () =
 		isDirectory: () => false,
 	});
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await ensureParent(join(dir, "src/a.ts"));
 		await writeFile(join(dir, "src/a.ts"), "changed\n");
 		// A tracked file removed in the working tree has no inode, so it is kept by its status letter.
@@ -138,7 +138,7 @@ test("a tree with only a device entry reports no changes", async () => {
 	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
 	const fakeStat = async () => ({ isFile: () => false, isSymbolicLink: () => false, isDirectory: () => false });
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		const noiseOnly = async (command: string, args: string[], cwd: string) => {
 			if (command === "git" && args[0] === "status") return { code: 0, stdout: "?? .pi-dotfile", stderr: "" };
 			return exec(command, args, cwd);

@@ -49,7 +49,7 @@ test("reports every present root in priority order with parsed values", async ()
 		assert.deepEqual(result.warnings, []);
 		assert.deepEqual(result.sources.map((entry) => entry.root), ["workspace", "pi", "agent"]);
 		assert.deepEqual(result.sources.map((entry) => entry.path), roots.map((dir) => join(dir, BASENAME)));
-		for (const [index, entry] of result.sources.entries()) {
+		for (const entry of result.sources) {
 			assert.deepEqual(Object.keys(entry).sort(), ["path", "read", "reason", "root", "status"], `${entry.root} entry shape`);
 			assert.equal(entry.read, true, `${entry.root} was read`);
 			assert.equal(entry.status, "read", `${entry.root} status`);

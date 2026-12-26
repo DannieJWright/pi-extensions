@@ -96,7 +96,7 @@ test("ledger_work submit refuses validation failure and rejects moved HEAD and w
 	const { dir, path, cleanup } = await setup(true);
 	try {
 		const api = createFakeApi(); featureLedger(api);
-		const brief = await start(api, dir, path);
+		await start(api, dir, path);
 		await writeFile(join(dir, "src/a.ts"), "change\n");
 		const params = submitArgs(path);
 		// Verify fails due to script failure, leaving no pass.
@@ -128,7 +128,7 @@ test("a limit lowered during a held claim does not block that submission", async
 	const { dir, path, cleanup } = await setup(true);
 	try {
 		const api = createFakeApi(); featureLedger(api);
-		const brief = await start(api, dir, path);
+		await start(api, dir, path);
 		await writeFile(join(dir, "src/a.ts"), "change\n");
 		// Verify runs scripts and records the pass.
 		const verifyResult = await call(api, dir, { action: "verify", id: "alpha", path });
@@ -192,7 +192,7 @@ test("ledger_work empty review-fix commits preserve staged and unstaged work and
 	const { dir, path, cleanup } = await setup(true);
 	try {
 		const api = createFakeApi(); featureLedger(api);
-		const first = await start(api, dir, path);
+		await start(api, dir, path);
 		await writeFile(join(dir, "src/a.ts"), "first\n");
 		const firstVerify = await call(api, dir, { action: "verify", id: "alpha", path });
 		assert.ok(!firstVerify.isError, firstVerify.content[0].text);
@@ -201,14 +201,14 @@ test("ledger_work empty review-fix commits preserve staged and unstaged work and
 		await changeItem(path, item => { item.status = "in-progress"; item.failed_reviews = 1; item.validation_scripts = ["echo ran > validation-marker"]; });
 		// Use a different session for the second start.
 		const secondCtx = createFakeContext(dir, "second-session");
-		const second = JSON.parse((await invoke(api.tools.ledger_work, { action: "start", id: "alpha", path }, secondCtx)).content[0].text);
+		await invoke(api.tools.ledger_work, { action: "start", id: "alpha", path }, secondCtx);
 		await writeFile(join(dir, "src/a.ts"), "staged\n");
 		assert.equal((await exec("git", ["add", "src/a.ts"], dir)).code, 0);
 		await writeFile(join(dir, "src/a.ts"), "unstaged\n");
 		const secondVerify = await invoke(api.tools.ledger_work, { action: "verify", id: "alpha", path }, secondCtx);
 		assert.ok(!secondVerify.isError, secondVerify.content[0].text);
 		assert.equal(await readFile(join(dir, "validation-marker"), "utf8"), "ran\n");
-		const result = await invoke(api.tools.ledger_work, { ...submitArgs(path), summary: "Finding already addressed; no code change required", empty_commit: true }, secondCtx);
+		await invoke(api.tools.ledger_work, { ...submitArgs(path), summary: "Finding already addressed; no code change required", empty_commit: true }, secondCtx);
 		assert.equal((await exec("git", ["diff", "--cached", "--name-only"], dir)).stdout.trim(), "src/a.ts");
 		assert.equal((await exec("git", ["show", ":src/a.ts"], dir)).stdout, "staged\n");
 		assert.equal(await readFile(join(dir, "src/a.ts"), "utf8"), "unstaged\n");
@@ -223,7 +223,7 @@ test("ledger_work separates tracked ledger metadata and stores full oversized pa
 		assert.equal((await exec("git", ["add", "-f", "plan/ledger.yaml"], dir)).code, 0);
 		assert.equal((await exec("git", ["commit", "-m", "Track metadata"], dir)).code, 0);
 		const api = createFakeApi(); featureLedger(api);
-		const first = await start(api, dir, path);
+		await start(api, dir, path);
 		assert.equal((await exec("git", ["add", "-f", "plan/ledger.yaml"], dir)).code, 0);
 		const stagedLedger = (await exec("git", ["show", ":plan/ledger.yaml"], dir)).stdout;
 		await writeFile(join(dir, "src/a.ts"), "x".repeat(40000) + "\n");
@@ -259,7 +259,7 @@ test("worker start applies one shared patch budget across its four views", async
 		assert.equal((await exec("git", ["add", "-f", "plan/ledger.yaml"], dir)).code, 0);
 		assert.equal((await exec("git", ["commit", "-m", "Track metadata"], dir)).code, 0);
 		const api = createFakeApi(); featureLedger(api);
-		const first = await start(api, dir, path);
+		await start(api, dir, path);
 		await writeFile(join(dir, "src/a.ts"), "x".repeat(6000) + "\n");
 		const verifyResult = await call(api, dir, { action: "verify", id: "alpha", path });
 		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
@@ -342,7 +342,7 @@ test("ledger_work reports post-commit failures with the commit and recovery guid
 			return exec(command, args, cwd);
 		};
 		featureLedger(api);
-		const brief = await start(api, dir, path);
+		await start(api, dir, path);
 		await writeFile(join(dir, "src/a.ts"), "change\n");
 		const verifyResult = await call(api, dir, { action: "verify", id: "alpha", path });
 		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
@@ -383,7 +383,7 @@ test("ledger_work commits both sides of a staged rename", async () => {
 		assert.equal((await exec("git", ["add", "src/old.ts"], dir)).code, 0);
 		assert.equal((await exec("git", ["commit", "-m", "Add old path"], dir)).code, 0);
 		const api = createFakeApi(); featureLedger(api);
-		const brief = await start(api, dir, path);
+		await start(api, dir, path);
 		assert.equal((await exec("git", ["mv", "src/old.ts", "src/new.ts"], dir)).code, 0);
 		const verifyResult = await call(api, dir, { action: "verify", id: "alpha", path });
 		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
@@ -399,7 +399,7 @@ test("ledger_work treats Git pathspec metacharacters in filenames literally", as
 	const { dir, path, cleanup } = await setup(false);
 	try {
 		const api = createFakeApi(); featureLedger(api);
-		const brief = await start(api, dir, path);
+		await start(api, dir, path);
 		await writeFile(join(dir, ":file.ts"), "contents\n");
 		const verifyResult = await call(api, dir, { action: "verify", id: "alpha", path });
 		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
@@ -413,7 +413,7 @@ test("ledger_work shape errors: hard failures show Pi's line, late failures show
 	const { dir, path, cleanup } = await setup(false);
 	try {
 		const api = createFakeApi(); featureLedger(api);
-		const brief = await start(api, dir, path);
+		await start(api, dir, path);
 		const args = submitArgs(path);
 		const before = await readFile(path, "utf8");
 		await assert.rejects(call(api, dir, { ...args, limitations: [{ a: 1 }] }), (error: Error) => /Validation failed for tool "ledger_work"/.test(error.message) && /limitations\.0/.test(error.message) && /Received arguments:/.test(error.message));
@@ -429,7 +429,7 @@ test("ledger_work limitations as JSON text records two entries", async () => {
 	const { dir, path, cleanup } = await setup(false);
 	try {
 		const api = createFakeApi(); featureLedger(api);
-		const brief = await start(api, dir, path);
+		await start(api, dir, path);
 		await writeFile(join(dir, "code.txt"), "implementation\n");
 		const verifyResult = await call(api, dir, { action: "verify", id: "alpha", path });
 		assert.ok(!verifyResult.isError, verifyResult.content[0].text);
@@ -444,7 +444,7 @@ test("ledger_work limitations as JSON text records two entries", async () => {
 const verifyArgs = (path: string) => ({ action: "verify", id: "alpha", path });
 
 test("ledger_work verify schema accepts id and optional path and nothing else", async () => {
-	const { dir, path, cleanup } = await setup(false);
+	const { path, cleanup } = await setup(false);
 	try {
 		const api = createFakeApi(); featureLedger(api);
 		const schema = compile(api.tools.ledger_work.parameters);

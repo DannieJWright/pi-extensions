@@ -297,7 +297,7 @@ test("URL mode still reaches an IPv4 literal and a DNS hostname against a real l
 	} finally { await closeListener(listener); await rm(dir, { recursive: true, force: true }); }
 });
 
-test("unavailable endpoints stay unhealthy for both address forms", { timeout: 20000 }, async t => {
+test("unavailable endpoints stay unhealthy for both address forms", { timeout: 20000 }, async () => {
 	const dir = await mkdtemp(join(tmpdir(), "capture-unreachable-"));
 	const runtime = new HostServerRuntime(join(dir, "records")), manager = new CaptureServer(runtime, []);
 	try {
@@ -342,7 +342,7 @@ test("an unwritable record directory does not block a healthy external URL while
 		catch (error) { skipWhenUnavailable(t, error, "loopback binding"); return; }
 		// Private and readable, but nothing can be recorded or locked in it.
 		await mkdir(records, { mode: 0o700 }); await chmod(records, 0o500);
-		const runtime = new HostServerRuntime(records), manager = new CaptureServer(runtime, []), key = derivedKey();
+		const runtime = new HostServerRuntime(records), manager = new CaptureServer(runtime, []);
 		assert.equal((await manager.start(project, spec, urlConfig(`http://127.0.0.1:${port}`))).alive, true);
 		assert.deepEqual(await readdir(records), []); // an external URL writes no record and takes no lock
 		await assert.rejects(manager.stop(project, spec, config()), /EACCES/);

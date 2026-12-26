@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { execFileSync } from "node:child_process";
 import { devNull, homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { resolveFiles, run } from "./generate.ts";
 import { checkReadScope, isInScope, repositoryRoot, resolveWithinScope, standInHomeRoot, withEnv } from "./test-harness.ts";
 import { isObject } from "../../lib/objects.ts";

@@ -18,7 +18,7 @@ test("reviewer findings get generated ids while an authored id is kept as writte
 	const fixture = itemLedger(["      review: true"]).replace("feature-x", "{BRANCH}");
 	const { dir, branch, path, cleanup } = await setupRepo(fixture);
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "work.txt"), "work\n");
 		// Verify must succeed to establish a fresh pass
 		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
@@ -28,7 +28,7 @@ test("reviewer findings get generated ids while an authored id is kept as writte
 		const authored = parseLedger(await readFile(path, "utf8")).ledger!;
 		authored.features[0].findings = [{ id: "search-result-labels-finding-1", status: "open", details: "Authored by hand.", rationale: "Kept as written.", severity: "minor", first_found_iteration: 0, required_checks: [] }];
 		await writeFile(path, serializeLedger(authored));
-		const reviewed = await startReview(itemOpts(dir, path, "alpha", { branch, agentId: "reviewer" }));
+		await startReview(itemOpts(dir, path, "alpha", { branch, agentId: "reviewer" }));
 		const result = await submitReview(itemOpts(dir, path, "alpha", { branch, agentId: "reviewer", commitMessage: "Review alpha round 0", closeFindings: [], newFindings: [{ details: "New finding.", rationale: "Because.", severity: "nit", required_checks: [] }] }));
 		assert.match(result.open_findings[1].id, /^finding-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 		// The file keeps both forms: the authored slug verbatim and the generated id in its own form.
@@ -78,7 +78,7 @@ test("a failed validation rejects the submit and writes the full log", async () 
 	const fixture = FIXTURE.replace("echo base-ok", "sh -c 'echo failing-line >&2; exit 1'");
 	const { dir, branch, path, cleanup } = await setupRepo(fixture);
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "src.txt"), "work\n");
 		const headBefore = (await exec("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
 		// Verify will fail because validation fails; verifyWork returns a result with rejected: true, it doesn't throw
@@ -133,7 +133,7 @@ test("worker submit refuses an item that is not in-progress", async () => {
 test("worker submit refuses a stale verify pass after working tree changes", async () => {
 	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		const opts = (extra: Record<string, unknown>) => itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "x", summary: "y", limitations: [], logDir: dir, ...extra });
 		const clean = await submitWork(opts({})).then(resolvedUnexpectedly, rejected);
 		assert.match(clean.message, /no verify pass/);
@@ -154,7 +154,7 @@ test("worker submit refuses a stale verify pass after working tree changes", asy
 test("worker submit wraps a failed git commit as a possible commit", async () => {
 	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "work.txt"), "work\n");
 		// Verify must succeed to establish a fresh pass
 		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
@@ -173,7 +173,7 @@ test("worker submit wraps a failed git commit as a possible commit", async () =>
 test("worker submit rethrows a failure before any commit is attempted unwrapped", async () => {
 	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await writeFile(join(dir, "work.txt"), "work\n");
 		// Verify with default exec succeeds and records a fresh pass
 		const verifyResult = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
@@ -362,7 +362,7 @@ test("orchestrateNext returns no acceptance_criteria when nothing is selected", 
 });
 
 test("the harness runs a tool against a temporary repository with no Pi session", async () => {
-	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
+	const { dir, branch, cleanup } = await setupRepo(FIXTURE);
 	try {
 		const api = createFakeApi();
 		featureLedger(api);
@@ -546,7 +546,7 @@ test("files.out reads from the session root when the workspace is a subdirectory
 test("the out-of-repo warning reads from the session root, not from the repository root", async () => {
 	// The session root is a subdirectory of the repository setupRepo creates. The item works in a
 	// separate repository, so a change at the repository root is outside the item.
-	const { dir, branch, cleanup } = await setupRepo(itemLedger(["      workspace: ../item-repo"]));
+	const { dir, branch } = await setupRepo(itemLedger(["      workspace: ../item-repo"]));
 	const ledger = itemLedger(["      workspace: ../item-repo"]).replace("{BRANCH}", branch);
 	try {
 		const session = join(dir, "session");

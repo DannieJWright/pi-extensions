@@ -204,7 +204,7 @@ test("the check lines share one wording", () => {
 });
 
 test("ledger_check reports a goal that names a plan file that does not exist", async () => {
-	const { dir, path, cleanup } = await setupRepo(GOAL_WITH_PLAN);
+	const { dir, cleanup } = await setupRepo(GOAL_WITH_PLAN);
 	try {
 		// The check reads files.in entries, so the fixture's entry must exist.
 		await ensureParent(join(dir, "src/a.ts"));

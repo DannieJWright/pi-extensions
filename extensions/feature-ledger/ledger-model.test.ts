@@ -398,7 +398,7 @@ test("an empty limitations list is accepted while a blank entry inside it is ref
 	const { dir, path, cleanup } = await setupRepo(FIXTURE);
 	try {
 		const ctx = createFakeContext(dir);
-		const started = JSON.parse((await invoke(api.tools.ledger_work, { action: "start", id: "alpha", path }, ctx)).content[0].text);
+		await invoke(api.tools.ledger_work, { action: "start", id: "alpha", path }, ctx);
 		const args = { ...example, commit_message: "feat: alpha", summary: "Done.", path };
 		const before = await readFile(path, "utf8");
 		const refused = await invoke(api.tools.ledger_work, { ...args, limitations: [" "] }, ctx);

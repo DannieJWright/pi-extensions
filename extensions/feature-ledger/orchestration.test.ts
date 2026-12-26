@@ -259,7 +259,7 @@ test("complete review loop crosses orchestration and role tools through selectiv
     const ledger = parseLedger(await readFile(path, "utf8")).ledger!;
     ledger.features[0].max_failed_reviews = 3;
     await writeFile(path, serializeLedger(ledger));
-    const thirdWorker = await workStart("worker-session-2");
+    await workStart("worker-session-2");
     await writeFile(join(dir, "work.txt"), "all fixes\n");
     const thirdVerify = await call(api, dir, "ledger_work", { action: "verify", id: "todo", path }, "worker-session-2");
     assert.ok(!thirdVerify.isError, thirdVerify.content[0].text);

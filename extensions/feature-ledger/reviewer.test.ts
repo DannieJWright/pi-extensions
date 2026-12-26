@@ -49,7 +49,7 @@ async function reviewStart(api: ReturnType<typeof createFakeApi>, dir: string, p
 	return JSON.parse(result.content[0].text);
 }
 // A reviewer supplies the commit message and the tool uses it unchanged.
-const reviewArgs = (path: string, sessionId = "reviewer-session", commit_message = "Review alpha round 0") => ({ action: "submit", id: "alpha", commit_message, path });
+const reviewArgs = (path: string, commit_message = "Review alpha round 0") => ({ action: "submit", id: "alpha", commit_message, path });
 const finding = (severity: string) => ({ details: `Issue ${severity}`, rationale: "Why", severity, required_checks: ["manual check: do not run"] });
 async function fix(api: ReturnType<typeof createFakeApi>, dir: string, path: string) {
 	const start = await call(api, "ledger_work", dir, { action: "start", id: "alpha", path });
@@ -79,7 +79,7 @@ test("ledger_review schema, claims, validation and finding history through retri
 		assert.deepEqual(brief.cumulative_diff.implementation.files, ["code.txt"]);
 		assert.deepEqual(brief.latest_diff.implementation.files, ["code.txt"]);
 		assert.equal(brief.config.max_failed_reviews, 2);
-		const args = reviewArgs(path, "alpha-0-reviewer-session");
+		const args = reviewArgs(path);
 		const reviewerCtx = createFakeContext(dir, "alpha-0-reviewer-session");
 		// Start from the same session again is refused because the item is already assigned.
 		assert.match((await call(api, "ledger_review", dir, { action: "start", id: "alpha", path })).content[0].text, /already assigned/);
@@ -108,10 +108,10 @@ test("ledger_review schema, claims, validation and finding history through retri
 		assert.equal(second.pending_findings.length, 4);
 		// Submit from the first session is refused because the claim is held by the second session.
 		const firstSessionCtx = createFakeContext(dir, "alpha-0-reviewer-session");
-		assert.match((await invoke(api.tools.ledger_review, reviewArgs(path, "alpha-0-reviewer-session"), firstSessionCtx)).content[0].text, /no matching reviewer claim/);
+		assert.match((await invoke(api.tools.ledger_review, reviewArgs(path), firstSessionCtx)).content[0].text, /no matching reviewer claim/);
 		const ids = failed.open_findings.map((f: { id: string }) => f.id);
 		const secondCtx = createFakeContext(dir, "another-session");
-		const secondArgs = reviewArgs(path, "another-session");
+		const secondArgs = reviewArgs(path);
 		const failedAgain = await invoke(api.tools.ledger_review, { ...secondArgs, close_findings: ids.slice(0, 3) }, secondCtx);
 		assert.ok(!failedAgain.isError, failedAgain.content[0].text);
 		assert.equal(JSON.parse(failedAgain.content[0].text).failed_reviews, 2);
@@ -124,7 +124,7 @@ test("ledger_review schema, claims, validation and finding history through retri
 		const third = await reviewStart(api, dir, path);
 		assert.deepEqual(third.pending_findings.map((f: { id: string }) => f.id), [ids[3]]);
 		const thirdCtx = createFakeContext(dir, "reviewer-session");
-		const thirdResult = await invoke(api.tools.ledger_review, { ...reviewArgs(path, "reviewer-session"), close_findings: [ids[3]] }, thirdCtx);
+		const thirdResult = await invoke(api.tools.ledger_review, { ...reviewArgs(path), close_findings: [ids[3]] }, thirdCtx);
 		assert.ok(!thirdResult.isError, thirdResult.content[0].text);
 		const done = await itemAt(path);
 		assert.equal(done.status, "done"); assert.equal(done.failed_reviews, 2);
@@ -140,9 +140,9 @@ test("ledger_review empty pass and each severity independently fail", async () =
 		const { dir, path, cleanup } = await setupRepo(fixture);
 		try {
 			const api = createFakeApi(); featureLedger(api); await initialWork(api, dir, path);
-			const brief = await reviewStart(api, dir, path);
+			await reviewStart(api, dir, path);
 			const reviewerCtx = createFakeContext(dir, "reviewer-session");
-			const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path, "reviewer-session"), ...(severity ? { new_findings: [finding(severity)] } : {}) }, reviewerCtx);
+			const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path), ...(severity ? { new_findings: [finding(severity)] } : {}) }, reviewerCtx);
 			assert.ok(!result.isError, result.content[0].text);
 			assert.equal(JSON.parse(result.content[0].text).status, severity ? "in-progress" : "done", String(severity));
 		} finally { await cleanup(); }
@@ -159,14 +159,14 @@ test("tracked ledger commit contains all ledger edits but preserves unrelated st
 			assert.equal((await exec("git", ["commit", "-m", "Track ledger"], ledgerRepo.dir)).code, 0);
 			const api = createFakeApi(); featureLedger(api); await initialWork(api, workspace.dir, path);
 			await change(path, item => { item.goal = "Pre-existing ledger edit"; });
-			const brief = await reviewStart(api, workspace.dir, path);
+			await reviewStart(api, workspace.dir, path);
 			await writeFile(join(ledgerRepo.dir, "README.md"), "staged unrelated\n");
 			assert.equal((await exec("git", ["add", "README.md"], ledgerRepo.dir)).code, 0);
 			await writeFile(join(ledgerRepo.dir, "README.md"), "unstaged unrelated\n");
 			// The project's own commit convention is what the supplied message says, not a generated one.
 			const message = "fix(feature-ledger): review alpha round 0";
 			const reviewerCtx = createFakeContext(workspace.dir, "reviewer-session");
-			const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path, "reviewer-session"), commit_message: message }, reviewerCtx);
+			const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path), commit_message: message }, reviewerCtx);
 			assert.ok(!result.isError, result.content[0].text);
 			const output = JSON.parse(result.content[0].text);
 			assert.match(output.ledger_commit, /^[a-f0-9]{40}$/);
@@ -188,12 +188,12 @@ test("review submit requires a non-empty commit message and records it verbatim"
 		assert.equal((await exec("git", ["add", "-f", "plan/ledger.yaml"], repo.dir)).code, 0);
 		assert.equal((await exec("git", ["commit", "-m", "Track"], repo.dir)).code, 0);
 		const api = createFakeApi(); featureLedger(api); await initialWork(api, repo.dir, repo.path);
-		const brief = await reviewStart(api, repo.dir, repo.path);
+		await reviewStart(api, repo.dir, repo.path);
 		let gitCalls = 0;
 		api.exec = async (command, args, cwd) => { if (command === "git") gitCalls++; return exec(command, args, cwd); };
 		for (const [value, expected] of [[undefined, /commit_message: missing/], ["", /commit_message: missing/], ["   ", /commit_message: must be a non-empty string/]] as const) {
 			gitCalls = 0;
-			const params = value === undefined ? { ...reviewArgs(repo.path, "reviewer-session"), commit_message: undefined } : { ...reviewArgs(repo.path, "reviewer-session"), commit_message: value };
+			const params = value === undefined ? { ...reviewArgs(repo.path), commit_message: undefined } : { ...reviewArgs(repo.path), commit_message: value };
 			const result = await callUnvalidated(api, "ledger_review", repo.dir, params);
 			assert.ok(result.isError, String(value));
 			assert.match(result.content[0].text, expected);
@@ -202,7 +202,7 @@ test("review submit requires a non-empty commit message and records it verbatim"
 		}
 		const message = "Review alpha round 0: left one finding open";
 		const reviewerCtx = createFakeContext(repo.dir, "reviewer-session");
-		const result = await invoke(api.tools.ledger_review, { ...reviewArgs(repo.path, "reviewer-session"), commit_message: message, new_findings: [finding("nit")] }, reviewerCtx);
+		const result = await invoke(api.tools.ledger_review, { ...reviewArgs(repo.path), commit_message: message, new_findings: [finding("nit")] }, reviewerCtx);
 		assert.ok(!result.isError, result.content[0].text);
 		assert.match(JSON.parse(result.content[0].text).ledger_commit, /^[a-f0-9]{40}$/);
 		assert.equal((await exec("git", ["log", "-1", "--format=%s"], repo.dir)).stdout.trim(), message);
@@ -217,10 +217,10 @@ test("untracked, ignored and outside-repository ledgers are written without a co
 		try {
 			if (path !== repo.path) await writeFile(path, await readFile(repo.path, "utf8"));
 			const api = createFakeApi(); featureLedger(api); await initialWork(api, repo.dir, path);
-			const brief = await reviewStart(api, repo.dir, path);
+			await reviewStart(api, repo.dir, path);
 			const before = (await exec("git", ["rev-parse", "HEAD"], repo.dir)).stdout;
 			const reviewerCtx = createFakeContext(repo.dir, "reviewer-session");
-			const result = await invoke(api.tools.ledger_review, reviewArgs(path, "reviewer-session"), reviewerCtx);
+			const result = await invoke(api.tools.ledger_review, reviewArgs(path), reviewerCtx);
 			assert.ok(!result.isError, result.content[0].text);
 			assert.equal(JSON.parse(result.content[0].text).ledger_commit, null, kind);
 			assert.equal((await exec("git", ["rev-parse", "HEAD"], repo.dir)).stdout, before);
@@ -245,11 +245,11 @@ test("review partial failures report written ledger and uncertain or known commi
 				return exec(command, args, cwd);
 			};
 			featureLedger(api); await initialWork(api, repo.dir, repo.path);
-			const brief = await reviewStart(api, repo.dir, repo.path);
+			await reviewStart(api, repo.dir, repo.path);
 			const before = (await exec("git", ["rev-parse", "HEAD"], repo.dir)).stdout.trim();
 			injecting = true;
 			const reviewerCtx = createFakeContext(repo.dir, "reviewer-session");
-			const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path, "reviewer-session"), reviewerCtx);
+			const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path), reviewerCtx);
 			assert.ok(result.isError);
 			assert.match(result.content[0].text, /review ledger was written/);
 			assert.match(result.content[0].text, /a commit may have been created/);
@@ -268,7 +268,7 @@ test("review failed write does not attempt commit and reports possible partial w
 		assert.equal((await exec("git", ["add", "-f", "plan/ledger.yaml"], repo.dir)).code, 0);
 		assert.equal((await exec("git", ["commit", "-m", "Track"], repo.dir)).code, 0);
 		const api = createFakeApi(); featureLedger(api); await initialWork(api, repo.dir, repo.path);
-		const brief = await reviewStart(api, repo.dir, repo.path);
+		await reviewStart(api, repo.dir, repo.path);
 		const ledger = parseLedger(await readFile(repo.path, "utf8")).ledger!;
 		let commits = 0;
 		const faultExec = async (command: string, args: string[], cwd: string) => {
@@ -288,7 +288,7 @@ test("empty updates do not pass an open finding, and reviewer claim contains ove
 	const repo = await setupRepo(fixture);
 	try {
 		const api = createFakeApi(); featureLedger(api);
-		const start = await call(api, "ledger_work", repo.dir, { action: "start", id: "alpha", path: repo.path });
+		await call(api, "ledger_work", repo.dir, { action: "start", id: "alpha", path: repo.path });
 		await writeFile(join(repo.dir, "code.txt"), "x".repeat(50000));
 		const verify = await call(api, "ledger_work", repo.dir, { action: "verify", id: "alpha", path: repo.path });
 		assert.ok(!verify.isError, verify.content[0].text);
@@ -299,7 +299,7 @@ test("empty updates do not pass an open finding, and reviewer claim contains ove
 		assert.equal(brief.cumulative_diff.implementation.truncated, true);
 		assert.equal((await readFile(brief.cumulative_diff.implementation.full_patch_path, "utf8")).includes("x".repeat(50000)), true);
 		const reviewerCtx = createFakeContext(repo.dir, "reviewer-session");
-		const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path, "reviewer-session"), reviewerCtx);
+		const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path), reviewerCtx);
 		assert.ok(!result.isError, result.content[0].text);
 		assert.equal(JSON.parse(result.content[0].text).status, "in-progress");
 		assert.equal((await itemAt(repo.path)).findings![0].id, "earlier");
@@ -365,10 +365,10 @@ test("a tracked ledger staged for deletion is still committed with its restored 
 		assert.equal((await exec("git", ["add", "-f", "plan/ledger.yaml"], repo.dir)).code, 0);
 		assert.equal((await exec("git", ["commit", "-m", "Track"], repo.dir)).code, 0);
 		const api = createFakeApi(); featureLedger(api); await initialWork(api, repo.dir, repo.path);
-		const brief = await reviewStart(api, repo.dir, repo.path);
+		await reviewStart(api, repo.dir, repo.path);
 		assert.equal((await exec("git", ["rm", "--cached", "plan/ledger.yaml"], repo.dir)).code, 0);
 		const reviewerCtx = createFakeContext(repo.dir, "reviewer-session");
-		const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path, "reviewer-session"), reviewerCtx);
+		const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path), reviewerCtx);
 		assert.ok(!result.isError, result.content[0].text);
 		assert.match(JSON.parse(result.content[0].text).ledger_commit, /^[a-f0-9]{40}$/);
 		assert.match((await exec("git", ["show", "HEAD:plan/ledger.yaml"], repo.dir)).stdout, /status: done/);
@@ -387,9 +387,9 @@ test("tracked ledger in an unborn independent repository is committed alone", as
 		await writeFile(join(other, "unrelated"), "staged\n");
 		assert.equal((await exec("git", ["add", "ledger.yaml", "unrelated"], other)).code, 0);
 		const api = createFakeApi(); featureLedger(api); await initialWork(api, workspace.dir, path);
-		const brief = await reviewStart(api, workspace.dir, path);
+		await reviewStart(api, workspace.dir, path);
 		const reviewerCtx = createFakeContext(workspace.dir, "reviewer-session");
-		const result = await invoke(api.tools.ledger_review, reviewArgs(path, "reviewer-session"), reviewerCtx);
+		const result = await invoke(api.tools.ledger_review, reviewArgs(path), reviewerCtx);
 		assert.ok(!result.isError, result.content[0].text);
 		assert.match(JSON.parse(result.content[0].text).ledger_commit, /^[a-f0-9]{40}$/);
 		assert.equal((await exec("git", ["ls-tree", "--name-only", "HEAD"], other)).stdout.trim(), "ledger.yaml");
@@ -409,12 +409,12 @@ test("review preflight failures leave the claim intact; post-write pre-commit fa
 				return exec(command, args, cwd);
 			};
 			featureLedger(api); await initialWork(api, repo.dir, repo.path);
-			const brief = await reviewStart(api, repo.dir, repo.path);
+			await reviewStart(api, repo.dir, repo.path);
 			const before = await readFile(repo.path, "utf8");
 			const head = (await exec("git", ["rev-parse", "HEAD"], repo.dir)).stdout;
 			injecting = true;
 			const reviewerCtx = createFakeContext(repo.dir, "reviewer-session");
-			const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path, "reviewer-session"), reviewerCtx);
+			const result = await invoke(api.tools.ledger_review, reviewArgs(repo.path), reviewerCtx);
 			assert.ok(result.isError);
 			assert.match(result.content[0].text, new RegExp(`injected ${stage} failure`));
 			if (stage === "ls-files") assert.equal(await readFile(repo.path, "utf8"), before);
@@ -432,8 +432,8 @@ test("ledger_review shape errors: hard failures show Pi's line, late failures sh
 	try {
 		const api = createFakeApi(); featureLedger(api);
 		await initialWork(api, dir, path);
-		const brief = await reviewStart(api, dir, path);
-		const args = reviewArgs(path, "reviewer-session");
+		await reviewStart(api, dir, path);
+		const args = reviewArgs(path);
 		const reviewerCtx = createFakeContext(dir, "reviewer-session");
 		const before = await readFile(path, "utf8");
 		// Hard failure: unparseable text where objects belong stays with Pi's validator, which echoes the arguments.
@@ -473,9 +473,9 @@ async function reviewedFindings(newFindings: unknown, extra: (ids: string[]) => 
 	const { dir, path, cleanup } = await setupRepo(fixture);
 	try {
 		const api = createFakeApi(); featureLedger(api); await initialWork(api, dir, path);
-		const brief = await reviewStart(api, dir, path);
+		await reviewStart(api, dir, path);
 		const reviewerCtx = createFakeContext(dir, "reviewer-session");
-		const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path, "reviewer-session"), new_findings: newFindings, ...extra([]) }, reviewerCtx);
+		const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path), new_findings: newFindings, ...extra([]) }, reviewerCtx);
 		assert.ok(!result.isError, result.content[0].text);
 		const item = await itemAt(path);
 		return { failed: item.failed_reviews, findings: item.findings!.map(({ details, rationale, severity, required_checks, status }) => ({ details, rationale, severity, required_checks, status })) };
@@ -501,13 +501,13 @@ test("ledger_review close_findings as JSON text closes the correct IDs", async (
 	const { dir, path, cleanup } = await setupRepo(fixture);
 	try {
 		const api = createFakeApi(); featureLedger(api); await initialWork(api, dir, path);
-		const first = await reviewStart(api, dir, path);
+		await reviewStart(api, dir, path);
 		const reviewerCtx = createFakeContext(dir, "reviewer-session");
-		const failed = JSON.parse((await invoke(api.tools.ledger_review, { ...reviewArgs(path, "reviewer-session"), new_findings: [finding("minor"), finding("major")] }, reviewerCtx)).content[0].text);
+		const failed = JSON.parse((await invoke(api.tools.ledger_review, { ...reviewArgs(path), new_findings: [finding("minor"), finding("major")] }, reviewerCtx)).content[0].text);
 		const ids = failed.open_findings.map((f: { id: string }) => f.id);
 		await fix(api, dir, path);
-		const second = await reviewStart(api, dir, path);
-		const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path, "reviewer-session"), close_findings: JSON.stringify([ids[0]]) }, reviewerCtx);
+		await reviewStart(api, dir, path);
+		const result = await invoke(api.tools.ledger_review, { ...reviewArgs(path), close_findings: JSON.stringify([ids[0]]) }, reviewerCtx);
 		assert.ok(!result.isError, result.content[0].text);
 		const statuses = Object.fromEntries((await itemAt(path)).findings!.map(f => [f.id, f.status]));
 		assert.deepEqual(statuses, { [ids[0]]: "closed", [ids[1]]: "open" });
@@ -518,8 +518,8 @@ test("ledger_review garbage new_findings text and \"[1]\" fail with Pi's line, k
 	const { dir, path, cleanup } = await setupRepo(fixture);
 	try {
 		const api = createFakeApi(); featureLedger(api); await initialWork(api, dir, path);
-		const brief = await reviewStart(api, dir, path);
-		const args = reviewArgs(path, "reviewer-session");
+		await reviewStart(api, dir, path);
+		const args = reviewArgs(path);
 		for (const bad of ["[not json", "[1]"]) {
 			const before = await readFile(path, "utf8");
 			await assert.rejects(call(api, "ledger_review", dir, { ...args, new_findings: bad }), (error: Error) =>
