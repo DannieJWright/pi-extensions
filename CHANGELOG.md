@@ -34,6 +34,13 @@ entries below are marked **Breaking**.
    declared as peerDependencies. Do this: make sure the host provides them.
 6. **Scheduled for removal at the next minor release.** The legacy config name
    `provider-prompt-rules.jsonc`. Do this: rename it to `provider-rules.jsonc`.
+7. **The `capture_*` and `ledger_*` tools are now deferred.** Before: these tools were declared to the
+   model at session start and available for direct use. Now: they use `exposure: "deferred"`, so they
+   are not declared unless explicitly activated. Do this: add the required tool names to your
+   permissions config (e.g., `capture_server`, `capture_run`, `capture_check`, `ledger_get_feature`,
+   etc.) and ensure `tool_search` is enabled, or activate them in `defaultTools`. The example
+   permissions file at `configs/permissions.example.src.jsonc` now classifies these tools for deferred
+   availability.
 
 ### Added
 
@@ -58,6 +65,13 @@ entries below are marked **Breaking**.
 
 ### Changed
 
+- **Breaking:** **The `capture_*` and `ledger_*` tools are now deferred.** Before: these tools were
+  declared to the model at session start and available for direct use. Now: they use `exposure:
+  "deferred"`, so they are not declared unless explicitly activated by `tool_search` or configured in
+  `defaultTools`. Consumers relying on direct availability should add the required tool names to their
+  permissions config (e.g., `capture_server`, `capture_run`, `capture_check`, `ledger_get_feature`,
+  etc.) and ensure `tool_search` is enabled. The example permissions file at
+  `configs/permissions.example.src.jsonc` now classifies these tools for deferred availability.
 - **The permission examples classify the `capture_*` and `orchestrate_*` tools.** The common fragment
   allows the three `orchestrate_*` tools in every mode, because they only read a config. The `capture_*`
   tools launch a browser and write capture evidence, so Plan (and Plan (local)) denies them, Build (and

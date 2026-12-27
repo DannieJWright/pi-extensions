@@ -280,6 +280,7 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_get_feature",
 		label: "Ledger feature",
+		exposure: "deferred",
 		description: `Returns details about a specific ledger item. Use when you need complete 
 		details about a specific feature in the ledger. Do not use for listing features or 
 		selecting next items (use ledger_orchestrate instead).`,
@@ -297,6 +298,7 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_orchestrate",
 		label: "Ledger orchestration",
+		exposure: "deferred",
 		description: `Ledger orchestraion tools to lists ledger items in file order or selects the 
 		next eligible item. Use when orchestrating ledger work to find what to work on next. Do not 
 		use for reading full feature details (use ledger_get_feature instead).`,
@@ -310,6 +312,7 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_release_claim",
 		label: "Ledger release claim",
+		exposure: "deferred",
 		description: `Releases a stopped run's claim by item id, clearing the assignment without changing 
 		status or other fields. Use only as the orchestrator after establishing that a run has stopped. 
 		Do not use for active runs or when the orchestrator has not confirmed the run stopped.`,
@@ -324,6 +327,7 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_check",
 		label: "Ledger check",
+		exposure: "deferred",
 		description: `Validates a ledger file and reports parse problems and duplicate ids. Use before 
 		starting work on a ledger item to ensure the ledger is valid. Do not use for reading feature 
 		details or orchestrating work (use ledger_get_feature or ledger_orchestrate instead).`,
@@ -337,6 +341,7 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_work",
 		label: "Ledger work",
+		exposure: "deferred",
 		description: `Manages worker flow for ledger items: start (claim item), verify (run validation scripts), 
 		submit (commit changes). Use when working on a ledger item as a worker. Do not use for orchestrating 
 		work selection (use ledger_orchestrate) or for review tasks (use ledger_review).`,
@@ -350,6 +355,7 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_review",
 		label: "Ledger review",
+		exposure: "deferred",
 		description: `Manages reviewer flow for ledger items: start (claim review item) and submit (close findings, add new findings). 
 		Use when reviewing a ledger item. Do not use for worker tasks (use ledger_work) or for orchestrating 
 		work selection (use ledger_orchestrate).`,
