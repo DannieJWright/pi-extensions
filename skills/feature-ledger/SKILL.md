@@ -1,6 +1,6 @@
 ---
 name: feature-ledger
-description: "Track, implement, and optionally review features in a ledger. Use when asked to inspect a feature ledger, turn a plan into a ledger, work a ledger item, or orchestrate ledger work. Always invoke for work related to a ledger file. Do not use for ordinary task lists or code review unrelated to a feature ledger. Orchestration requires a direct user request."
+description: "Track, implement, and optionally review features in a ledger. Use when asked to inspect a feature ledger, turn a plan into a ledger, work a ledger item, orchestrate ledger work, or 'use the orchestrator workflow'. Always invoke for work related to a ledger file. Do not use for ordinary task lists or code review unrelated to a feature ledger. Orchestration requires a direct user request."
 ---
 
 # Feature Ledger
@@ -41,6 +41,10 @@ The failed-review limit governs starting work only. An item already claimed befo
 A finding `id` is generated as `finding-<uuid>` and cannot repeat an `id` already on the item. An `id` written by hand is accepted unchanged, so an authored slug in an example stays valid. Duplicate finding `id`s are checked per item within its own findings list.
 
 A reviewer supplies the commit message for a review submission. It is required and non-empty; write it following the commit rules in `references/implementation-flow.md`.
+
+## Deferred tools
+
+The ledger_* tools are deferred. You need to look them up when starting work on a ledger item using the `tool_search` tool.
 
 ## Safety and unavailable tools
 
