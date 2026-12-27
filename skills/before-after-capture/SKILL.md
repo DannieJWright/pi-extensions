@@ -43,6 +43,10 @@ steps:
   - screenshot: {name: full}
 ```
 
+## Deferred tools
+
+The before-after-capture tools are deferred. You need to lookup the tools when starting work for capture work using `tool_search`.
+
 ## Capture and check
 
 1. Write the spec before implementation. Call `capture_run` with the spec and `phase: before` against the pre-change build. Set `build` when a label is needed.
