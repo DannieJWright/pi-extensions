@@ -42,10 +42,6 @@ A finding `id` is generated as `finding-<uuid>` and cannot repeat an `id` alread
 
 A reviewer supplies the commit message for a review submission. It is required and non-empty; write it following the commit rules in `references/implementation-flow.md`.
 
-## Deferred tools
-
-The ledger_* tools are deferred. You need to look them up when starting work on a ledger item using the `tool_search` tool.
-
 ## Safety and unavailable tools
 
 Claims tie a run to the calling session and fence stale sequential runs; they are not access-control secrets. Ledger writes are last-writer-wins: parallel writers and parallel work in a shared workspace are unsupported. For a stopped run, only the orchestrator may release the claim, by item id, after it establishes that the run stopped; otherwise stop and report. Never retry blindly after an uncertain commit or ledger write.
