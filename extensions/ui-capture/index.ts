@@ -18,7 +18,7 @@ export default function uiCapture(pi: ExtensionAPI): void {
 	const service = new CaptureService();
 	pi.on("session_start", async () => {
 		pi.registerTool({
-			name: "capture_server", label: "Capture server", executionMode: "sequential",
+			name: "capture_server", label: "Capture server", executionMode: "sequential", exposure: "deferred",
 			description: `Starts, stops, inspects or reads logs from the capture server. Use when managing 
 			the capture server lifecycle or debugging capture issues. Do not use for running captures or 
 			recording checks (use capture_run or capture_check instead).`,
@@ -29,7 +29,7 @@ export default function uiCapture(pi: ExtensionAPI): void {
 			},
 		});
 		pi.registerTool({
-			name: "capture_run", label: "Capture run", executionMode: "sequential",
+			name: "capture_run", label: "Capture run", executionMode: "sequential", exposure: "deferred",
 			description: `Captures a before or after phase and returns screenshots and diff inline. 
 			Use when you need visual evidence of a UI change. Do not use for managing the server or 
 			recording checks (use capture_server or capture_check instead).`,
@@ -43,7 +43,7 @@ export default function uiCapture(pi: ExtensionAPI): void {
 			},
 		});
 		pi.registerTool({
-			name: "capture_check", label: "Capture check", executionMode: "sequential",
+			name: "capture_check", label: "Capture check", executionMode: "sequential", exposure: "deferred",
 			description: `Records a pair check for current successful evidence. Use when you have 
 			completed before/after captures and need to record the verification results. 
 			Do not use for running captures or managing the server (use capture_run or capture_server instead).`,
