@@ -1,34 +1,59 @@
 // Reject JSON numbers that JSON.parse/JSON.stringify would change, including in nested values.
 export class JsonRoundtripError extends Error {}
 
+/** A syntax error from JSON text, named by file; still a SyntaxError so callers that skip malformed files keep working. */
+export class JsonSyntaxError extends SyntaxError {}
+
+const decimalPattern = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+const numberToken = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+
+/** Canonical form of a JSON number: sign, significant digits and a decimal exponent. */
 function decimalParts(text: string): string {
-	const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text)!;
-	let digits = `${match[2]}${match[3] ?? ""}`.replace(/^0+/, "");
+	const [, sign, whole, fraction = "", exponent = "0"] = decimalPattern.exec(text)!;
+	const digits = `${whole}${fraction}`.replace(/^0+/, "");
 	if (!digits) return "0";
-	let exponent = BigInt(match[4] ?? "0") - BigInt((match[3] ?? "").length);
-	const trailing = /0+$/.exec(digits)?.[0].length ?? 0;
-	if (trailing) { digits = digits.slice(0, -trailing); exponent += BigInt(trailing); }
-	return `${match[1]}${digits}e${exponent}`;
+	const significant = digits.replace(/0+$/, "");
+	const shift = BigInt(exponent) - BigInt(fraction.length) + BigInt(digits.length - significant.length);
+	return `${sign}${significant}e${shift}`;
 }
 
-/** Parse JSON text with `JSON.parse`, rejecting numbers that cannot round-trip. It does not strip comments: callers strip JSONC first with `lib/jsonc`. `offsetSpace` only labels error offsets as relative to that stripped text. */
+function parseJsonText(text: string, file: string): unknown {
+	try {
+		// Retain the recursive parse so excessive nesting fails during preflight.
+		return JSON.parse(text, (_key, value) => value);
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+		throw new JsonSyntaxError(`${file}: not valid JSON (${error.message})`);
+	}
+}
+
+/** Index after the string that opens at `start`. JSON.parse already validated it; escaped quotes are not terminators. */
+function endOfString(text: string, start: number): number {
+	let i = start + 1;
+	while (text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+	return i + 1;
+}
+
+function isNumberStart(char: string): boolean {
+	return char === "-" || (char >= "0" && char <= "9");
+}
+
+function assertPreservable(raw: string, file: string, offset: number, offsetSpace: string): void {
+	const value = Number(raw);
+	if (!Object.is(value, -0) && Number.isFinite(value) && decimalParts(raw) === decimalParts(JSON.stringify(value))) return;
+	const where = offsetSpace === "stripped JSONC" ? " in stripped JSONC" : "";
+	throw new JsonRoundtripError(`${file}: number ${raw} at offset ${offset}${where} cannot be preserved by JSON serialization; edit it before generating`);
+}
+
+/** Parse JSON text with `JSON.parse`, rejecting numbers that cannot round-trip. Malformed text throws a `JsonSyntaxError` naming the file. It does not strip comments: callers strip JSONC first with `lib/jsonc`. `offsetSpace` only labels error offsets as relative to that stripped text. */
 export function parseRoundtripJson(text: string, file: string, offsetSpace: "JSON" | "stripped JSONC" = "JSON"): unknown {
-	// Retain the recursive parse so excessive nesting fails during preflight.
-	const parsed: unknown = JSON.parse(text, (_key, value) => value);
-	const number = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+	const parsed = parseJsonText(text, file);
 	for (let i = 0; i < text.length;) {
-		if (text[i] === '"') {
-			// JSON.parse already validated the string; escaped quotes are not terminators.
-			for (i++; text[i] !== '"'; i++) if (text[i] === "\\") i++;
-			i++;
-		} else if (text[i] === "-" || (text[i] >= "0" && text[i] <= "9")) {
-			number.lastIndex = i;
-			const raw = number.exec(text)![0];
-			const value = Number(raw);
-			if (Object.is(value, -0) || !Number.isFinite(value) || decimalParts(raw) !== decimalParts(JSON.stringify(value))) {
-				throw new JsonRoundtripError(`${file}: number ${raw} at offset ${i}${offsetSpace === "stripped JSONC" ? " in stripped JSONC" : ""} cannot be preserved by JSON serialization; edit it before generating`);
-			}
-			i = number.lastIndex;
+		if (text[i] === '"') i = endOfString(text, i);
+		else if (isNumberStart(text[i])) {
+			numberToken.lastIndex = i;
+			assertPreservable(numberToken.exec(text)![0], file, i, offsetSpace);
+			i = numberToken.lastIndex;
 		} else i++;
 	}
 	return parsed;

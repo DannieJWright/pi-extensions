@@ -15,10 +15,9 @@ import {
 	scoreProviderRows,
 	type ComplexityQuerySignals,
 	type ProviderQuerySignals,
-	type ScoredComplexityRow,
 	type ScoredModelRow,
 } from "./score.ts";
-import { modelPath, resolveComplexityRow, resolveProviderRow, type ResolvedRow } from "./resolve.ts";
+import { modelPath, resolveComplexityRow, resolveProviderRow } from "./resolve.ts";
 
 const WORKSPACE = "<workspace>/.agents/agent-orchestration.yaml";
 

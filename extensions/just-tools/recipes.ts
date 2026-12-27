@@ -47,31 +47,60 @@ export function parseRecipeFilter(text: string, source: string): Config {
 	return data as Config;
 }
 
+// Validates a recipe's raw JSON structure. Throws if unsupported.
+function validateRecipeStructure(raw: unknown, path: string): asserts raw is { private: boolean; parameters: unknown[]; doc?: unknown } {
+	if (!isObject(raw) || typeof raw.private !== "boolean" || !Array.isArray(raw.parameters)) {
+		throw new Error(`Unsupported just JSON for recipe ${path}`);
+	}
+}
+
+// Validates a parameter's metadata. Throws if unsupported.
+function validateParamMetadata(param: unknown, path: string): asserts param is RecipeParameter {
+	if (!isObject(param) || typeof param.name !== "string") {
+		throw new Error(`Unsupported parameter metadata in recipe ${path}`);
+	}
+	if (param.kind !== "singular" && param.kind !== "star" && param.kind !== "plus") {
+		throw new Error(`Unsupported parameter metadata in recipe ${path}`);
+	}
+	if (typeof param.flag !== "boolean") {
+		throw new Error(`Unsupported parameter metadata in recipe ${path}`);
+	}
+}
+
+// Validates a module's structure. Throws if unsupported.
+function validateModuleStructure(module: unknown): asserts module is { recipes: Record<string, unknown>; modules: Record<string, unknown> } {
+	if (!isObject(module) || !isObject(module.recipes) || !isObject(module.modules)) {
+		throw new Error("Unsupported just JSON: missing recipes or modules");
+	}
+}
+
+// Checks if a child module should be skipped (private modules are not recursed into).
+function shouldSkipModule(child: unknown): boolean {
+	return isObject(child) && child.private === true;
+}
+
+// Extracts the doc field from a raw recipe, defaulting to null.
+function extractDoc(raw: { doc?: unknown }): string | null {
+	return typeof raw.doc === "string" ? raw.doc : null;
+}
+
 /** `just --summary` supplies visibility, including private parent modules. */
 export function collectRecipes(data: unknown, publicNames: Set<string>): Recipe[] {
 	const recipes: Recipe[] = [];
 	function visit(module: unknown, prefix: string[]): void {
-		if (!isObject(module) || !isObject(module.recipes) || !isObject(module.modules)) {
-			throw new Error("Unsupported just JSON: missing recipes or modules");
-		}
+		validateModuleStructure(module);
 		for (const [name, raw] of Object.entries(module.recipes)) {
-			if (!isObject(raw) || typeof raw.private !== "boolean" || !Array.isArray(raw.parameters)) {
-				throw new Error(`Unsupported just JSON for recipe ${[...prefix, name].join("::")}`);
-			}
 			const path = [...prefix, name].join("::");
+			validateRecipeStructure(raw, path);
 			if (raw.private || !publicNames.has(path)) continue;
 			const parameters = raw.parameters.map((param): RecipeParameter => {
-				if (!isObject(param) || typeof param.name !== "string" ||
-					(param.kind !== "singular" && param.kind !== "star" && param.kind !== "plus") ||
-					typeof param.flag !== "boolean") {
-					throw new Error(`Unsupported parameter metadata in recipe ${path}`);
-				}
-				return param as unknown as RecipeParameter;
+				validateParamMetadata(param, path);
+				return param;
 			});
-			recipes.push({ name, path, doc: typeof raw.doc === "string" ? raw.doc : null, parameters });
+			recipes.push({ name, path, doc: extractDoc(raw), parameters });
 		}
 		for (const [name, child] of Object.entries(module.modules)) {
-			if (isObject(child) && child.private === true) continue;
+			if (shouldSkipModule(child)) continue;
 			visit(child, [...prefix, name]);
 		}
 	}

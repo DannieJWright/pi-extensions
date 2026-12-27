@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureParent } from "./paths.ts";
-import { addablePaths, isAddableEntry, isAddableStatus, parsePorcelain, resolveRepoRoot } from "./git.ts";
-import { startWork, submitWork } from "./lifecycle.ts";
+import { addablePaths, isAddableEntry, isAddableStatus, parsePorcelain, resolveRepoRoot, workTreeFingerprint } from "./git.ts";
+import { startWork, submitWork, verifyWork } from "./lifecycle.ts";
 import { exec, setupRepo } from "./test-harness.ts";
 import { FIXTURE, itemOpts, rejected, resolvedUnexpectedly } from "./test-fixtures.ts";
 
@@ -108,7 +108,7 @@ test("a device entry is skipped and a deletion next to it is staged", async () =
 		isDirectory: () => false,
 	});
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		await ensureParent(join(dir, "src/a.ts"));
 		await writeFile(join(dir, "src/a.ts"), "changed\n");
 		// A tracked file removed in the working tree has no inode, so it is kept by its status letter.
@@ -120,8 +120,11 @@ test("a device entry is skipped and a deletion next to it is staged", async () =
 			if (command === "git" && args[0] === "add") addArgs.push(args);
 			return exec(command, args, cwd);
 		};
-		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", claimToken: started.item.assignment!.claim_token, commitMessage: "feat: alpha", summary: "Did the thing.", limitations: [], exec: recordingExec, logDir: dir, stat: fakeStat }));
-		assert.ok(!result.rejected);
+		// Verify must succeed to establish a fresh pass, using the same exec that submit will use
+		await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", exec: recordingExec }));
+		const result = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", commitMessage: "feat: alpha", summary: "Did the thing.", limitations: [], exec: recordingExec, logDir: dir, stat: fakeStat }));
+		// Submit no longer returns rejected; check the result is not an error
+		assert.ok(result.commit, "submit did not produce a commit");
 		// Both surviving paths are staged with literal pathspecs, in status order.
 		assert.deepEqual(addArgs[0], ["add", "-A", "--", ":(literal)README.md", ":(literal)src/a.ts"]);
 		// files.out still comes from the commit diff, so the skipped device is not in it.
@@ -135,12 +138,13 @@ test("a tree with only a device entry reports no changes", async () => {
 	const { dir, branch, path, cleanup } = await setupRepo(FIXTURE);
 	const fakeStat = async () => ({ isFile: () => false, isSymbolicLink: () => false, isDirectory: () => false });
 	try {
-		const started = await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
+		await startWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker" }));
 		const noiseOnly = async (command: string, args: string[], cwd: string) => {
 			if (command === "git" && args[0] === "status") return { code: 0, stdout: "?? .pi-dotfile", stderr: "" };
 			return exec(command, args, cwd);
 		};
-		const error = await submitWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", claimToken: started.item.assignment!.claim_token, commitMessage: "x", summary: "y", limitations: [], exec: noiseOnly, logDir: dir, stat: fakeStat })).then(resolvedUnexpectedly, rejected);
+		// Verify checks for implementation changes and reports none for a device-only tree
+		const error = await verifyWork(itemOpts(dir, path, "alpha", { branch, agentId: "worker", exec: noiseOnly, logDir: dir, stat: fakeStat })).then(resolvedUnexpectedly, rejected);
 		assert.match(error.message, /no implementation changes/);
 	} finally {
 		await cleanup();
@@ -161,4 +165,95 @@ test("resolveRepoRoot reads the repository from the workspace, and gives nothing
 			assert.equal(await resolveRepoRoot(draft, exec), "");
 		} finally { await rm(draft, { recursive: true }); }
 	} finally { await cleanup(); }
+});
+
+// Fingerprint tests: the function's contract is that the fingerprint changes on every working-tree
+// change a submit could commit, stays stable otherwise, and excludes the ledger file. Each test uses
+// a temporary git repository so the checks never touch real state.
+
+async function withFingerprintRepo(fn: (dir: string, path: string) => Promise<void>): Promise<void> {
+	const { dir, path, cleanup } = await setupRepo(FIXTURE);
+	try { await fn(dir, path); } finally { await cleanup(); }
+}
+
+test("the fingerprint is stable on an unchanged tree", async () => {
+	await withFingerprintRepo(async (dir, path) => {
+		const first = await workTreeFingerprint(dir, path, exec);
+		assert.equal(first, await workTreeFingerprint(dir, path, exec));
+	});
+});
+
+test("the fingerprint changes when a tracked file's content changes", async () => {
+	await withFingerprintRepo(async (dir, path) => {
+		const base = await workTreeFingerprint(dir, path, exec);
+		await writeFile(join(dir, "README.md"), "changed\n");
+		assert.notEqual(await workTreeFingerprint(dir, path, exec), base);
+	});
+});
+
+test("the fingerprint changes when a new untracked file is added", async () => {
+	await withFingerprintRepo(async (dir, path) => {
+		const base = await workTreeFingerprint(dir, path, exec);
+		await writeFile(join(dir, "extra.txt"), "x\n");
+		assert.notEqual(await workTreeFingerprint(dir, path, exec), base);
+	});
+});
+
+test("the fingerprint changes when a tracked file is deleted", async () => {
+	await withFingerprintRepo(async (dir, path) => {
+		const base = await workTreeFingerprint(dir, path, exec);
+		await rm(join(dir, "README.md"));
+		assert.notEqual(await workTreeFingerprint(dir, path, exec), base);
+	});
+});
+
+test("the fingerprint changes when a file is renamed", async () => {
+	await withFingerprintRepo(async (dir, path) => {
+		const base = await workTreeFingerprint(dir, path, exec);
+		await exec("git", ["mv", "README.md", "README2.md"], dir);
+		assert.notEqual(await workTreeFingerprint(dir, path, exec), base);
+	});
+});
+
+test("the fingerprint changes when a change is staged", async () => {
+	await withFingerprintRepo(async (dir, path) => {
+		await writeFile(join(dir, "README.md"), "changed\n");
+		const unstaged = await workTreeFingerprint(dir, path, exec);
+		await exec("git", ["add", "README.md"], dir);
+		const staged = await workTreeFingerprint(dir, path, exec);
+		assert.notEqual(staged, unstaged);
+	});
+});
+
+test("the fingerprint changes when HEAD changes", async () => {
+	await withFingerprintRepo(async (dir, path) => {
+		const base = await workTreeFingerprint(dir, path, exec);
+		await writeFile(join(dir, "README.md"), "committed\n");
+		await exec("git", ["add", "-A"], dir);
+		await exec("git", ["commit", "-q", "-m", "new commit"], dir);
+		assert.notEqual(await workTreeFingerprint(dir, path, exec), base);
+	});
+});
+
+test("the fingerprint does not change when only the ledger file changes", async () => {
+	// Custom repository: the ledger is not gitignored, so it appears in porcelain status and the
+	// exclusion logic is actually exercised. The fixture repository ignores plan/, which would hide
+	// the ledger from status and pass this test without testing the exclusion at all.
+	const dir = await mkdtemp(join(tmpdir(), "feature-ledger-fp-"));
+	try {
+		await exec("git", ["init", "-q"], dir);
+		await exec("git", ["config", "user.email", "ledger-test@localhost"], dir);
+		await exec("git", ["config", "user.name", "Ledger Test"], dir);
+		await writeFile(join(dir, "README.md"), "seed\n");
+		const ledgerPath = join(dir, "ledger.yaml");
+		await writeFile(ledgerPath, "features: []\n");
+		await exec("git", ["add", "-A"], dir);
+		await exec("git", ["commit", "-q", "-m", "seed"], dir);
+		const base = await workTreeFingerprint(dir, ledgerPath, exec);
+		await writeFile(ledgerPath, "features:\n  - id: x\n");
+		// The ledger is tracked, so a change to it shows up in porcelain status.
+		const status = await exec("git", ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"], dir);
+		assert.ok(status.stdout.includes("ledger.yaml"));
+		assert.equal(await workTreeFingerprint(dir, ledgerPath, exec), base);
+	} finally { await rm(dir, { recursive: true }); }
 });

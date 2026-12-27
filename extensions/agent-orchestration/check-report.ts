@@ -47,7 +47,7 @@ export interface CheckResponse {
 
 /** Unique names in sorted order. */
 function sortedNames(names: readonly string[]): string[] {
-	return [...new Set(names)].sort();
+	return [...new Set(names)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /** Tag entries as written. A non-string element contributes nothing: element types belong to the tool schema, not to an inventory read. */
@@ -69,11 +69,8 @@ function reportCheckDefaults(values: Record<string, unknown>): CheckDefaultsRepo
 	};
 }
 
-/** Build the check response from a gate result. Roles come from every `agents` block under a complexity, tags from every tag list at either level plus each complexity's own, and names from the merged keys, all deduplicated by exact string. */
-export function buildCheckResponse(gate: GateResult): CheckResponse {
-	const values = gate.merged.values;
-	const providersBlock = entryIn(values, "providers") ?? {};
-	const complexitiesBlock = entryIn(values, "complexities") ?? {};
+/** Role names and tag values gathered from the complexities block and the providers block (with each provider's models). */
+function collectRolesAndTags(providersBlock: Record<string, unknown>, complexitiesBlock: Record<string, unknown>): { roleNames: string[]; tagValues: string[] } {
 	const roleNames: string[] = [];
 	const tagValues: string[] = [];
 	for (const entry of Object.values(complexitiesBlock)) {
@@ -88,6 +85,15 @@ export function buildCheckResponse(gate: GateResult): CheckResponse {
 			if (isObject(model)) tagValues.push(...tagEntries(model));
 		}
 	}
+	return { roleNames, tagValues };
+}
+
+/** Build the check response from a gate result. Roles come from every `agents` block under a complexity, tags from every tag list at either level plus each complexity's own, and names from the merged keys, all deduplicated by exact string. */
+export function buildCheckResponse(gate: GateResult): CheckResponse {
+	const values = gate.merged.values;
+	const providersBlock = entryIn(values, "providers") ?? {};
+	const complexitiesBlock = entryIn(values, "complexities") ?? {};
+	const { roleNames, tagValues } = collectRolesAndTags(providersBlock, complexitiesBlock);
 	return {
 		ok: gate.ok,
 		sources: gate.sources.map((source) => ({ ...source })),

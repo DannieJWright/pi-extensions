@@ -11,6 +11,9 @@ const answers = { type: "object", properties: {
 	preserved: { type: "array", items: { type: "string" } }, measurements: { type: "array", items: { type: "string" } }, note: { type: "string" },
 }, required: ["visible", "conditions_match", "only_difference_is_the_feature", "same_target", "preserved", "measurements", "note"], additionalProperties: false };
 
+// Longest text of an evidence response that capture_run returns inline; the rest is in sidecar.json.
+const MAX_INLINE_RESPONSE_CHARACTERS = 24000;
+
 export default function uiCapture(pi: ExtensionAPI): void {
 	const service = new CaptureService();
 	pi.on("session_start", async () => {
@@ -31,7 +34,7 @@ export default function uiCapture(pi: ExtensionAPI): void {
 				try {
 					const { images, ...data } = await service.run(ctx.cwd, args.spec, args.phase, args.build, signal, args.packageDirectory);
 					const text = JSON.stringify({ image_paths: images.map(image => image.path), ...data }, null, 2);
-					return { content: [{ type: "text", text: text.length > 24000 ? `${text.slice(0, 24000)}\n[Output truncated; full evidence is in sidecar.json.]` : text }, ...images.map(image => ({ type: "image" as const, data: image.data, mimeType: "image/png" }))], details: data, isError: !data.ok };
+					return { content: [{ type: "text", text: text.length > MAX_INLINE_RESPONSE_CHARACTERS ? `${text.slice(0, MAX_INLINE_RESPONSE_CHARACTERS)}\n[Output truncated; full evidence is in sidecar.json.]` : text }, ...images.map(image => ({ type: "image" as const, data: image.data, mimeType: "image/png" }))], details: data, isError: !data.ok };
 				} catch (error) { return toolError("capture_run", error); }
 			},
 		});

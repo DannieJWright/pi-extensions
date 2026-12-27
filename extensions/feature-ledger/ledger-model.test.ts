@@ -83,7 +83,7 @@ test("nested review findings, assignment, and numeric-looking commit hashes roun
 	item.status = "review";
 	item.review = true;
 	item.failed_reviews = 2;
-	item.assignment = { id: "alpha-2-reviewer", role: "reviewer", agent_id: "agent 'A'", claim_token: "123" };
+	item.assignment = { id: "alpha-2-reviewer", role: "reviewer", agent_id: "agent 'A'" };
 	const finding: Finding = { id: "finding-1", status: "open", severity: "nit", details: "Line 1\n\nLine 2: 'quoted' \\\n", rationale: "Keep  spaces and 'apostrophes'.", first_found_iteration: 1, required_checks: ["check: one, two", "true", "123"] };
 	item.findings = [finding, { ...finding, id: "finding-2", status: "closed", severity: "major", required_checks: [] }];
 	item.commits.submissions = ["1234567", "00ab123"];
@@ -100,14 +100,14 @@ test("checker rejects invalid review configuration, finding fields, assignments,
 	assert.match(checkLedger(itemLedger([]).replace("  branch: feature-x", "  max_failed_reviews: -1\n  branch: feature-x")).join("\n"), /ledger.max_failed_reviews/);
 	const text = itemLedger([
 		"      review: true", "      failed_reviews: 1", "      assignment:",
-		"        id: alpha-0-reviewer", "        role: reviewer", "        agent_id: ''", "        claim_token: ''",
+		"        id: alpha-0-reviewer", "        role: reviewer", "        agent_id: ''",
 		"      findings:", "        - id: duplicate", "          status: open", "          details: ''", "          rationale: ''",
 		"          severity: critical", "          first_found_iteration: 2", "          required_checks: [ok, '']",
 		"        - id: duplicate", "          status: closed", "          details: Detail", "          rationale: Reason",
 		"          severity: minor", "          first_found_iteration: 0", "          required_checks: []",
 	]).replace("status: todo", "status: done");
 	const problems = checkLedger(text).join("\n");
-	for (const needle of ["assignment.id", "assignment.agent_id", "assignment.claim_token", "assignment.role", "findings[0].details", "findings[0].rationale", "findings[0].severity", "findings[0].first_found_iteration", "findings[0].required_checks", "cannot be open", "findings[1].id"]) assert.ok(problems.includes(needle), `${needle}: ${problems}`);
+	for (const needle of ["assignment.id", "assignment.agent_id", "assignment.role", "findings[0].details", "findings[0].rationale", "findings[0].severity", "findings[0].first_found_iteration", "findings[0].required_checks", "cannot be open", "findings[1].id"]) assert.ok(problems.includes(needle), `${needle}: ${problems}`);
 	assert.match(checkLedger(itemLedger(["      review: false"]).replace("status: todo", "status: review")).join("\n"), /review requires review enabled/);
 	assert.match(checkLedger(itemLedger(["      assignment: []"])).join("\n"), /assignment.*mapping/);
 	assert.match(checkLedger(itemLedger(["      findings: invalid"])).join("\n"), /findings.*list/);
@@ -389,7 +389,7 @@ test("an empty limitations list is accepted while a blank entry inside it is ref
 	assert.deepEqual(checkLedger(itemLedger([])), []);
 	const api = createFakeApi();
 	featureLedger(api);
-	const example = { action: "submit", id: "alpha", agent_id: "worker", claim_token: "t", commit_message: "m", summary: "s" };
+	const example = { action: "submit", id: "alpha", commit_message: "m", summary: "s" };
 	// The added guard rejects an empty entry but still accepts a whitespace-only one, which is why the
 	// shared rule decides at call time.
 	const schema = compile(api.tools.ledger_work.parameters);
@@ -398,8 +398,8 @@ test("an empty limitations list is accepted while a blank entry inside it is ref
 	const { dir, path, cleanup } = await setupRepo(FIXTURE);
 	try {
 		const ctx = createFakeContext(dir);
-		const started = JSON.parse((await invoke(api.tools.ledger_work, { action: "start", id: "alpha", agent_id: "worker", path }, ctx)).content[0].text);
-		const args = { ...example, claim_token: started.item.assignment.claim_token, commit_message: "feat: alpha", summary: "Done.", path };
+		await invoke(api.tools.ledger_work, { action: "start", id: "alpha", path }, ctx);
+		const args = { ...example, commit_message: "feat: alpha", summary: "Done.", path };
 		const before = await readFile(path, "utf8");
 		const refused = await invoke(api.tools.ledger_work, { ...args, limitations: [" "] }, ctx);
 		assert.ok(refused.isError);
@@ -615,4 +615,61 @@ test("a value under an unknown key is lost on write, which is why the gate repor
 	const written = serializeLedger(parsed.ledger!);
 	assert.ok(!written.includes("sumary"), written);
 	assert.equal(parseLedger(written).ledger!.features[0].summary, "");
+});
+
+test("the gate accepts a claim made of id, role, and agent_id, with no claim token", () => {
+	const claim = ["      assignment:", "        id: alpha-0-worker", "        role: worker", "        agent_id: session-1"];
+	assert.deepEqual(checkLedger(itemLedger(claim).replace("status: todo", "status: in-progress")), []);
+	// A leftover claim_token inside the claim is not part of the model: it is neither required nor reported.
+	assert.deepEqual(checkLedger(itemLedger([...claim, "        claim_token: leftover"]).replace("status: todo", "status: in-progress")), []);
+	// Each required key is still required.
+	for (const key of ["id", "agent_id"]) {
+		const without = claim.filter((line) => !line.trim().startsWith(`${key}:`));
+		assert.match(checkLedger(itemLedger(without).replace("status: todo", "status: in-progress")).join("\n"), new RegExp(`assignment.${key}`), key);
+	}
+});
+
+test("the gate accepts a worker verified pass and refuses it on a reviewer, in a bad shape, or with blank fields", () => {
+	const workerClaim = ["      assignment:", "        id: alpha-0-worker", "        role: worker", "        agent_id: session-1"];
+	const inProgress = (fields: string[]) => itemLedger([...workerClaim, ...fields]).replace("status: todo", "status: in-progress");
+	// A worker claim with a valid pass.
+	assert.deepEqual(checkLedger(inProgress(["        verified:", "          head: abc123", "          fingerprint: def456"])), []);
+	// A reviewer claim never carries the pass.
+	const reviewerClaim = ["      review: true", "      assignment:", "        id: alpha-0-reviewer", "        role: reviewer", "        agent_id: session-1"];
+	assert.deepEqual(checkLedger(itemLedger([...reviewerClaim, "        verified:", "          head: abc123", "          fingerprint: def456"]).replace("status: todo", "status: review")), [
+		"features[0] (alpha): assignment.verified is only allowed on a worker assignment",
+	]);
+	// The pass must be a mapping.
+	for (const lines of [["        verified: abc123"], ["        verified: [abc123, def456]"], ["        verified: 42"], ["        verified: true"], ["        verified:"]]) {
+		assert.deepEqual(checkLedger(inProgress(lines)), ["features[0] (alpha): assignment.verified must be a mapping"], JSON.stringify(lines));
+	}
+	// Both fields must be present and non-blank.
+	for (const [lines, expected] of [
+		[["        verified:", "          fingerprint: def456"], ["features[0] (alpha): assignment.verified.head must be a non-empty string"]],
+		[["        verified:", "          head: ''", "          fingerprint: def456"], ["features[0] (alpha): assignment.verified.head must be a non-empty string"]],
+		[["        verified:", "          head: abc123"], ["features[0] (alpha): assignment.verified.fingerprint must be a non-empty string"]],
+		[["        verified:", "          head: abc123", "          fingerprint: ''"], ["features[0] (alpha): assignment.verified.fingerprint must be a non-empty string"]],
+		[["        verified:", "          head: ''", "          fingerprint: ''"], ["features[0] (alpha): assignment.verified.head must be a non-empty string", "features[0] (alpha): assignment.verified.fingerprint must be a non-empty string"]],
+	]) {
+		assert.deepEqual(checkLedger(inProgress(lines)), expected, JSON.stringify(lines));
+	}
+});
+
+test("a worker verified pass round-trips through serialize and parse", () => {
+	const text = itemLedger([
+		"      assignment:",
+		"        id: alpha-0-worker",
+		"        role: worker",
+		"        agent_id: session-1",
+		"        verified:",
+		"          head: abc123",
+		"          fingerprint: def456",
+	]).replace("status: todo", "status: in-progress");
+	const parsed = parseLedger(text);
+	assert.deepEqual(parsed.problems, []);
+	const written = serializeLedger(parsed.ledger!);
+	assert.ok(written.includes("verified:"), written);
+	assert.ok(written.includes("head: abc123"), written);
+	assert.ok(written.includes("fingerprint: def456"), written);
+	assert.deepEqual(parseLedger(written).ledger, parsed.ledger);
 });

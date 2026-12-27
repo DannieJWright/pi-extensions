@@ -30,6 +30,7 @@ export async function withEnv<T>(overrides: Record<string, string | undefined>, 
 
 /** Declare a stand-in home root under dir seeded with fixture content, so a prompt-assembly group never reads the real user home. */
 export function standInHomeRoot(dir: string, contents: Record<string, string> = {}): string {
+	// The empty default is intentional: a caller that only needs an empty stand-in root passes no contents.
 	const root = path.join(dir, "home-root");
 	fs.mkdirSync(root, { recursive: true });
 	for (const [relative, text] of Object.entries(contents)) {

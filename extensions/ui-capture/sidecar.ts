@@ -130,13 +130,20 @@ function validateAnswers(value: unknown): asserts value is PairAnswers {
 export class PairNotCurrentError extends Error {}
 const missingImageAsUndefined = (error: unknown): undefined => { if (errorCode(error) === "ENOENT") return undefined; throw error; };
 
-export async function validateCurrentPair(sidecar: Sidecar, dir: ArtifactDirectory, spec: CaptureSpec): Promise<Sidecar> {
-	const before = sidecar.phases.before, after = sidecar.phases.after;
-	if (!before || !after || before.status !== "success" || after.status !== "success" || !before.complete || !after.complete || !before.images.length || !after.images.length) throw new PairNotCurrentError("pair requires two successful complete phases");
-	if (before.spec_hash !== spec.hash || after.spec_hash !== spec.hash || !conditionsMatch(before, after)) throw new PairNotCurrentError("current spec or phase conditions do not match");
-	for (const phase of [before, after]) for (const image of phase.images) {
+function isSuccessfulCompletePhase(phase: PhaseEvidence | undefined): phase is PhaseEvidence {
+	return !!phase && phase.status === "success" && !!phase.complete && phase.images.length > 0;
+}
+async function assertPhaseImagesCurrent(phase: PhaseEvidence, dir: ArtifactDirectory): Promise<void> {
+	for (const image of phase.images) {
 		if (image.evidence_id !== phase.evidence_id || await imageDigest(dir, image.path).catch(missingImageAsUndefined) !== image.sha256) throw new PairNotCurrentError(`stale image: ${image.path}`);
 	}
+}
+
+export async function validateCurrentPair(sidecar: Sidecar, dir: ArtifactDirectory, spec: CaptureSpec): Promise<Sidecar> {
+	const before = sidecar.phases.before, after = sidecar.phases.after;
+	if (!isSuccessfulCompletePhase(before) || !isSuccessfulCompletePhase(after)) throw new PairNotCurrentError("pair requires two successful complete phases");
+	if (before.spec_hash !== spec.hash || after.spec_hash !== spec.hash || !conditionsMatch(before, after)) throw new PairNotCurrentError("current spec or phase conditions do not match");
+	for (const phase of [before, after]) await assertPhaseImagesCurrent(phase, dir);
 	return sidecar;
 }
 

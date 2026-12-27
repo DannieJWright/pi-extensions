@@ -36,6 +36,7 @@ export type ToolDefinition = {
 // Runs a tool the way Pi does: prepareArguments (when present), then validateToolArguments
 // (coercion on, Pi's exact error text), then execute with the validated arguments. A
 // validation failure rejects with Pi's Error unchanged and execute is never called.
+// Async so a validation failure rejects the returned Promise, as Pi's own tool call does.
 export async function invoke(tool: ToolDefinition, params: Record<string, unknown>, ctx: FakeContext): Promise<ToolResult> {
 	const prepared = tool.prepareArguments ? tool.prepareArguments(params) : params;
 	const validated = validateToolCall(tool, { type: "toolCall", id: "test", name: tool.name, arguments: prepared as Record<string, unknown> }) as Record<string, unknown>;
@@ -48,8 +49,18 @@ export interface FakeApi {
 	tools: Record<string, ToolDefinition>;
 }
 
+// Fixed and non-empty: the harness never reads a real session, so session-scoped claim tests
+// use this constant and the explicit IDs passed to createFakeContext.
+export const TEST_SESSION_ID = "test-session";
+
+// Same method name Pi exposes on the real tool context: ctx.sessionManager.getSessionId().
+export interface FakeSessionManager {
+	getSessionId(): string;
+}
+
 export interface FakeContext {
 	cwd: string;
+	sessionManager: FakeSessionManager;
 }
 
 export async function exec(command: string, args: string[], cwdOrOptions: string | { cwd?: string }): Promise<ExecResult> {
@@ -98,8 +109,8 @@ export function createFakeApi(): FakeApi {
 	return api;
 }
 
-export function createFakeContext(cwd: string): FakeContext {
-	return { cwd };
+export function createFakeContext(cwd: string, sessionId: string = TEST_SESSION_ID): FakeContext {
+	return { cwd, sessionManager: { getSessionId: () => sessionId } };
 }
 
 // A temporary git repository with a ledger at the resolved default path, mirroring the

@@ -6,28 +6,44 @@ import { parseJsonc } from "../../../lib/jsonc.ts";
 
 export type TrustedCommand = { command: string; argv: string[]; shell: boolean };
 
+// The state of one parseCommand scan: the words finished so far, the word being read, and the quoting mode.
+type CommandScan = { argv: string[]; word: string; started: boolean; quote: string; escaped: boolean; shell: boolean };
+const SHELL_METACHARACTERS = /[;&|<>$`()*?\[\]{}~#]/;
+
+function appendToWord(scan: CommandScan, ch: string): void {
+	scan.word += ch;
+	scan.started = true;
+}
+function scanQuoted(scan: CommandScan, ch: string): void {
+	if (ch === scan.quote) { scan.quote = ""; return; }
+	if (scan.quote === '"' && /[$`]/.test(ch)) scan.shell = true;
+	appendToWord(scan, ch);
+}
+function scanUnquoted(scan: CommandScan, ch: string): void {
+	if (ch === "'" || ch === '"') { scan.quote = ch; scan.started = true; return; }
+	if (/\s/.test(ch)) {
+		if (scan.started) { scan.argv.push(scan.word); scan.word = ""; scan.started = false; }
+		return;
+	}
+	if (SHELL_METACHARACTERS.test(ch)) scan.shell = true;
+	appendToWord(scan, ch);
+}
+function scanCharacter(scan: CommandScan, ch: string): void {
+	if (scan.escaped) { appendToWord(scan, ch); scan.escaped = false; }
+	else if (ch === "\\" && scan.quote !== "'") { scan.escaped = true; scan.started = true; }
+	else if (scan.quote) scanQuoted(scan, ch);
+	else scanUnquoted(scan, ch);
+}
+
 // Parse quotes even for allowlisted shell commands, so malformed input never runs.
 export function parseCommand(command: string): TrustedCommand {
 	if (!command.trim() || /[\0\r\n]/.test(command)) throw new Error("malformed command");
-	const argv: string[] = [];
-	let word = "", started = false, quote = "", escaped = false, shell = false;
-	for (const ch of command) {
-		if (escaped) { word += ch; started = true; escaped = false; continue; }
-		if (ch === "\\" && quote !== "'") { escaped = true; started = true; continue; }
-		if (quote) {
-			if (ch === quote) { quote = ""; continue; }
-			if (quote === '"' && /[$`]/.test(ch)) shell = true;
-			word += ch; started = true; continue;
-		}
-		if (ch === "'" || ch === '"') { quote = ch; started = true; continue; }
-		if (/\s/.test(ch)) { if (started) { argv.push(word); word = ""; started = false; } continue; }
-		if (/[;&|<>$`()*?\[\]{}~#]/.test(ch)) shell = true;
-		word += ch; started = true;
-	}
-	if (quote || escaped) throw new Error("malformed command: unclosed quote or escape");
-	if (started) argv.push(word);
-	if (!argv.length || !argv[0]) throw new Error("malformed command: missing executable");
-	return { command, argv, shell };
+	const scan: CommandScan = { argv: [], word: "", started: false, quote: "", escaped: false, shell: false };
+	for (const ch of command) scanCharacter(scan, ch);
+	if (scan.quote || scan.escaped) throw new Error("malformed command: unclosed quote or escape");
+	if (scan.started) scan.argv.push(scan.word);
+	if (!scan.argv.length || !scan.argv[0]) throw new Error("malformed command: missing executable");
+	return { command, argv: scan.argv, shell: scan.shell };
 }
 
 function matches(pattern: string, value: string): boolean {

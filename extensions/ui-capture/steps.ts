@@ -20,6 +20,9 @@ class CheckFailure extends Error {
 	constructor(message: string, expected: unknown, actual: unknown) { super(message); this.expected = expected; this.actual = actual; }
 }
 const tolerance = 0.5;
+// A press with until_stable samples the value every STABLE_POLL_MS and gives up when it has not settled after STABLE_TIMEOUT_MS.
+const STABLE_TIMEOUT_MS = 2000;
+const STABLE_POLL_MS = 50;
 const observational = new Set<StepVerb>(["read", "measure", "assert", "wait_for", "goto"]);
 const navigationError = (error: unknown) => /execution context was destroyed|navigation|cannot find context/i.test(String(error));
 function selector(value: unknown): string {
@@ -164,8 +167,8 @@ async function execute(driver: CaptureDriver, step: Step): Promise<unknown> {
 		for (let i = 0; i < Number(options.max); i++) {
 			await driver.perform("press", step.target, step);
 			const start = driver.now(); let previous = await read(), settled = false;
-			while (driver.now() - start < 2000) {
-				await driver.wait(50); if (driver.now() - start > 2000) break;
+			while (driver.now() - start < STABLE_TIMEOUT_MS) {
+				await driver.wait(STABLE_POLL_MS); if (driver.now() - start > STABLE_TIMEOUT_MS) break;
 				const current = await read();
 				if (current === previous) { settled = true; break; }
 				previous = current;

@@ -1,7 +1,7 @@
 // Feature ledger lifecycle: the orchestration reads and the write steps (start, submit, release).
 // The tools in index.ts call these; the logic is kept here so it is testable without a Pi session.
 
-import { randomInt, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { lstat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { errorMessage } from "../../lib/errors.ts";
 import { isObject } from "../../lib/objects.ts";
 import {
 	type EntryStat, type GitContext, type PatchBudget, type DiffView, PATCH_BUDGET_BYTES,
-	addablePaths, gitResult, latestDiff, ledgerRepoPath, parsePorcelain, resolveRepoRoot, trackedLedger, workDiff,
+	addablePaths, gitResult, latestDiff, ledgerRepoPath, parsePorcelain, resolveRepoRoot, trackedLedger, workDiff, workTreeFingerprint,
 } from "./git.ts";
 import {
 	type Assignment, type Finding, type ItemStatus, type Ledger, type LedgerItem,
@@ -19,6 +19,17 @@ import { ensureParent, isInside, prefixFromRoot } from "./paths.ts";
 
 // The tool-owned states are the model statuses without review; see STATUSES in model.ts.
 export type LedgerState = Exclude<ItemStatus, "review">;
+
+// The read views show whether a verify pass exists and the HEAD it is for, never the fingerprint: the
+// fingerprint is what submit compares against and a reader has no use for it. Assignment is the only
+// field a read view returns that can carry verified, so the view narrows it to head only.
+export type AssignmentView = Omit<Assignment, "verified"> & { verified?: { head: string } };
+
+export function readAssignment(assignment: Assignment | undefined): AssignmentView | undefined {
+	if (!assignment) return undefined;
+	const { verified, ...rest } = assignment;
+	return verified ? { ...rest, verified: { head: verified.head } } : rest;
+}
 
 // Orchestration reads are read-only. Order is file order; nothing here writes the ledger.
 // branch is only present when the file has it. It is an author-written label, not a git read.
@@ -42,7 +53,7 @@ export function orchestrateList(ledger: Ledger) {
 			id: item.id, status: item.status, short_goal: requireShortGoal(item),
 			workspace: itemWorkspace(ledger, item), commits: item.commits,
 			...(item.route ? { route: item.route } : {}),
-			assignment: item.assignment ?? null,
+			assignment: readAssignment(item.assignment) ?? null,
 			failed_reviews: item.failed_reviews ?? 0,
 			config: effectiveReviewConfig(ledger, item),
 			capped: isReviewCapped(ledger, item),
@@ -63,27 +74,39 @@ export function orchestrateNext(ledger: Ledger) {
 	const { items } = orchestrateList(ledger);
 	const assigned = items.filter((item) => item.assignment !== null);
 	const capped = items.filter((item) => item.capped);
-	const inFlight = items.some((item) => item.status === "review" || item.status === "in-progress" || item.assignment !== null);
-	const next = items.find((item) => item.status === "review" && !item.assignment)
-		?? items.find((item) => item.status === "in-progress" && !item.assignment && !item.capped)
-		?? (!inFlight ? items.find((item) => item.status === "todo" && !item.assignment) : undefined);
+	const next = selectNextItem(items);
 	const selected = next ? { ...next, acceptance_criteria: [...findItem(ledger, next.id, "").acceptance_criteria] } : null;
-	const status: LedgerState = items.length === 0 || items.every((item) => item.status === "todo") ? "todo"
-		: items.every((item) => item.status === "done") ? "done" : "in-progress";
-	return { next: selected, status, assigned, capped };
+	return { next: selected, status: rootStatus(items), assigned, capped };
+}
+
+type ListedItem = ReturnType<typeof orchestrateList>["items"][number];
+
+// Review first, then an eligible unassigned in-progress item, then a todo item only when nothing is in flight.
+function selectNextItem(items: ListedItem[]): ListedItem | undefined {
+	const inFlight = items.some((item) => item.status === "review" || item.status === "in-progress" || item.assignment !== null);
+	return items.find((item) => item.status === "review" && !item.assignment)
+		?? items.find((item) => item.status === "in-progress" && !item.assignment && !item.capped)
+		?? (inFlight ? undefined : items.find((item) => item.status === "todo" && !item.assignment));
+}
+
+// The root status: todo when nothing is started, done when everything is done, otherwise in-progress.
+function rootStatus(items: ListedItem[]): LedgerState {
+	if (items.length === 0 || items.every((item) => item.status === "todo")) return "todo";
+	return items.every((item) => item.status === "done") ? "done" : "in-progress";
 }
 
 
 // The caller has already run the shared gate on the file, so an invalid model never reaches here.
-// The item is matched on exact agent_id and claim_token. role is checked only when given: release
-// accepts either role's claim, while a submit step names the role it acts for.
-function assertClaim(item: LedgerItem, claim: { agentId: string; claimToken: string; role?: Assignment["role"] }): void {
+// The item is matched on exact agent_id, which holds the claiming session ID. role is checked when given.
+// Returns the matched assignment so a caller can narrow the optional field without a second check.
+function assertClaim(item: LedgerItem, claim: { agentId: string; role?: Assignment["role"] }): Assignment {
 	const { assignment } = item;
-	if (blankValue(claim.agentId) || blankValue(claim.claimToken) || !assignment
+	if (blankValue(claim.agentId) || !assignment
 		|| (claim.role !== undefined && assignment.role !== claim.role)
-		|| assignment.agent_id !== claim.agentId || assignment.claim_token !== claim.claimToken) {
-		throw new Error(`item ${item.id} has no matching ${claim.role ? `${claim.role} claim` : "claim"} (agent_id and claim_token required)`);
+		|| assignment.agent_id !== claim.agentId) {
+		throw new Error(`item ${item.id} has no matching ${claim.role ? `${claim.role} claim` : "claim"} for this session`);
 	}
+	return assignment;
 }
 
 // The one raw ledger write. A step whose caller wraps the failure itself calls this directly.
@@ -102,10 +125,11 @@ async function writeLedger(ledgerPath: string, ledger: Ledger, failure: string):
 	}
 }
 
-// Release changes nothing but the matching claim: exact item id, agent_id and claim_token, status unchanged.
-export async function releaseClaim(opts: Pick<ItemContext, "ledger" | "ledgerPath" | "id"> & { agentId: string; claimToken: string }): Promise<LedgerItem> {
+// Release clears the item's assignment by id alone: no identity match. The orchestrator calls this
+// only after it has established that the run stopped. Status and every other field stay.
+export async function releaseClaim(opts: Pick<ItemContext, "ledger" | "ledgerPath" | "id">): Promise<LedgerItem> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	assertClaim(item, opts);
+	if (!item.assignment) throw new Error(`item ${item.id} has no assignment to release`);
 	delete item.assignment;
 	await writeLedger(opts.ledgerPath, opts.ledger, `release could not write the ledger; ${opts.ledgerPath} may be partially written. Inspect before retrying`);
 	return item;
@@ -124,13 +148,12 @@ export interface ItemContext extends GitContext {
 	id: string;
 }
 
-export type SubmitResult =
-	| { rejected: true; script: string; exit: number; logPath: string; lastOutput: string }
-	| { rejected: false; commit: string; filesOut: string[]; outOfRepo: string[] };
+export type SubmitResult = { commit: string; filesOut: string[]; outOfRepo: string[] };
 
 // What startWork and startReview return: the claimed item and everything the delegate needs to start.
+// item.assignment is the read view (head only, no fingerprint), the same narrowing every read view applies.
 export interface StartResult {
-	item: LedgerItem;
+	item: Omit<LedgerItem, "assignment"> & { assignment?: AssignmentView };
 	config: { enabled: boolean; max_failed_reviews: number; validation_scripts: string[] };
 	pending_findings: Finding[];
 	workspace: string;
@@ -153,15 +176,10 @@ function requireWorkerStartEligibility(ledger: Ledger, item: LedgerItem): void {
 	}
 }
 
-export function generateClaimToken(): string {
-	return `claim-${randomInt(36 ** 6).toString(36).padStart(6, "0")}`;
-}
-
 // What the claim-start steps and the tool entry points take besides the item context.
 export interface StartOptions extends ItemContext {
 	agentId: string;
 	artifactDir?: string;
-	newClaimToken?: () => string;
 }
 
 // The review settings a delegate sees, with the validation scripts the item or the ledger names.
@@ -184,14 +202,15 @@ async function claimStart(opts: StartOptions, item: LedgerItem, role: Assignment
 		item.status = "in-progress";
 		item.commits = { ...item.commits, start: base, expected: head };
 	}
-	item.assignment = { id: `${item.id}-${item.failed_reviews ?? 0}-${role}`, role, agent_id: opts.agentId, claim_token: (opts.newClaimToken ?? generateClaimToken)() };
+	item.assignment = { id: `${item.id}-${item.failed_reviews ?? 0}-${role}`, role, agent_id: opts.agentId };
 	await writeLedger(opts.ledgerPath, opts.ledger, `${role} start could not write the claim; ledger write may be partial, inspect ${opts.ledgerPath} before retrying`);
-	return { item, config: reviewConfigFor(opts.ledger, item), pending_findings: (item.findings ?? []).filter((finding) => finding.status === "open"), workspace: opts.workspace, cumulative_diff, latest_diff };
+	return { item: { ...item, assignment: readAssignment(item.assignment) }, config: reviewConfigFor(opts.ledger, item), pending_findings: (item.findings ?? []).filter((finding) => finding.status === "open"), workspace: opts.workspace, cumulative_diff, latest_diff };
 }
 
+// Async so a refusal rejects the returned Promise instead of throwing, as the tool caller expects.
 export async function startWork(opts: StartOptions): Promise<StartResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("session ID must be a non-empty string");
 	if (item.status !== "todo" && item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker start requires todo or in-progress`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerStartEligibility(opts.ledger, item);
@@ -207,7 +226,6 @@ export async function startWork(opts: StartOptions): Promise<StartResult> {
 
 export interface WorkSubmission extends ItemContext {
 	agentId: string;
-	claimToken: string;
 	commitMessage: string;
 	summary: string;
 	limitations: string[];
@@ -216,12 +234,10 @@ export interface WorkSubmission extends ItemContext {
 	stat?: EntryStat;
 }
 
-type RejectedSubmit = Extract<SubmitResult, { rejected: true }>;
-
 // The claim, message and recorded commits a submission needs; returns the base and expected HEAD.
 function requireWorkSubmission(opts: WorkSubmission, item: LedgerItem): { start: string; expected: string } {
 	if (item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker submit requires in-progress`);
-	assertClaim(item, { agentId: opts.agentId, claimToken: opts.claimToken, role: "worker" });
+	assertClaim(item, { agentId: opts.agentId, role: "worker" });
 	if (blankValue(opts.commitMessage) || blankValue(opts.summary)) throw new Error("commit_message and summary must be non-empty strings");
 	if (opts.emptyCommit && (item.failed_reviews ?? 0) === 0) throw new Error("an empty commit is allowed only for a review-fix iteration");
 	requireWorkerBranch(opts, item);
@@ -237,7 +253,7 @@ async function requireHeadAt(opts: ItemContext, expected: string): Promise<void>
 }
 
 // paths are the files to commit; stagePaths are the subset that still needs `git add`.
-async function readWorkPaths(opts: WorkSubmission): Promise<{ paths: string[]; stagePaths: string[] }> {
+async function readWorkPaths(opts: ItemContext & { stat?: EntryStat }): Promise<{ paths: string[]; stagePaths: string[] }> {
 	const status = await gitResult(opts, ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"]);
 	const ledgerPath = ledgerRepoPath(opts);
 	const entries = parsePorcelain(status);
@@ -248,17 +264,31 @@ async function readWorkPaths(opts: WorkSubmission): Promise<{ paths: string[]; s
 	return { paths, stagePaths };
 }
 
-// Runs each validation script in order and stops at the first failure.
-async function runValidationScripts(opts: WorkSubmission, item: LedgerItem): Promise<RejectedSubmit | null> {
-	for (const script of item.validation_scripts ?? opts.ledger.validation_scripts) {
+// Runs each validation script in order and stops at the first failure. On a pass it returns the scripts
+// that ran and, when writePassLog is set (verify asks for it), the path of a log holding every script's
+// full output; submit leaves that flag off so its behavior stays as it was. On a failure the log holds
+// the failing script only, exactly as before.
+type ValidationRun =
+	| { rejected: true; script: string; exit: number; logPath: string; lastOutput: string }
+	| { rejected: false; logPath: string; scripts: string[] };
+
+async function runValidationScripts(opts: ItemContext & { logDir?: string }, item: LedgerItem, writePassLog = false): Promise<ValidationRun> {
+	const scripts = item.validation_scripts ?? opts.ledger.validation_scripts;
+	const collected: string[] = [];
+	for (const script of scripts) {
 		const result = await opts.exec("sh", ["-c", script], opts.workspace);
-		if (result.code === 0) continue;
 		const output = `${result.stdout}${result.stderr}`;
-		const logPath = join(opts.logDir ?? tmpdir(), `ledger-${opts.id}-${randomUUID()}.log`);
-		await writeFile(logPath, `$ ${script}\n${output}`);
-		return { rejected: true, script, exit: result.code, logPath, lastOutput: output.split("\n").filter(Boolean).slice(-20).join("\n") };
+		if (result.code !== 0) {
+			const logPath = join(opts.logDir ?? tmpdir(), `ledger-${opts.id}-${randomUUID()}.log`);
+			await writeFile(logPath, `$ ${script}\n${output}`);
+			return { rejected: true, script, exit: result.code, logPath, lastOutput: output.split("\n").filter(Boolean).slice(-20).join("\n") };
+		}
+		collected.push(`$ ${script}\n${output}`);
 	}
-	return null;
+	if (!writePassLog) return { rejected: false, logPath: "", scripts };
+	const logPath = join(opts.logDir ?? tmpdir(), `ledger-${opts.id}-${randomUUID()}.log`);
+	await writeFile(logPath, collected.join(""));
+	return { rejected: false, logPath, scripts };
 }
 
 async function stageWorkPaths(opts: WorkSubmission, stagePaths: string[]): Promise<void> {
@@ -311,7 +341,7 @@ async function commitWork(opts: WorkSubmission, item: LedgerItem, start: string,
 		const { filesOut, outOfRepo } = await readSubmittedFiles(opts, start, end);
 		recordSubmission(opts, item, filesOut, end);
 		await writeLedgerFile(opts.ledgerPath, opts.ledger);
-		return { rejected: false, commit: end, filesOut, outOfRepo };
+		return { commit: end, filesOut, outOfRepo };
 	} catch (error) {
 		throw new Error(`worker submission ${end ? `created commit ${end}` : "may have created a commit (commit result or HEAD is uncertain)"}; ledger update may be incomplete. Do not retry blindly; inspect HEAD, index, and ${opts.ledgerPath} and reconcile the claim and history: ${errorMessage(error)}`, { cause: error });
 	}
@@ -321,24 +351,61 @@ export async function submitWork(opts: WorkSubmission): Promise<SubmitResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	const { start, expected } = requireWorkSubmission(opts, item);
 	await requireHeadAt(opts, expected);
-	if (!opts.emptyCommit && (await readWorkPaths(opts)).paths.length === 0) throw new Error("the working tree has no implementation changes (ledger metadata alone is not work)");
-	const rejected = await runValidationScripts(opts, item);
-	if (rejected) return rejected;
+	const assignment = item.assignment!;
+	if (!assignment.verified) throw new Error(`item ${item.id} has no verify pass; run ledger_work verify first`);
+	const head = (await gitResult(opts, ["rev-parse", "HEAD"])).trim();
+	const fingerprint = await workTreeFingerprint(opts.workspace, opts.ledgerPath, opts.exec);
+	if (head !== assignment.verified.head || fingerprint !== assignment.verified.fingerprint) throw new Error(`item ${item.id} has a stale verify pass; run ledger_work verify again`);
+	const { paths, stagePaths } = await readWorkPaths(opts);
+	if (!opts.emptyCommit && paths.length === 0) throw new Error("the working tree has no implementation changes (ledger metadata alone is not work)");
+	if (!opts.emptyCommit && stagePaths.length) await stageWorkPaths(opts, stagePaths);
+	return commitWork(opts, item, start, paths);
+}
+
+// The worker verify step: check the claim, branch and expected HEAD, apply the real-changes rule, run
+// the validation scripts, and on a pass record a fingerprint in the assignment. On a failure it clears
+// any earlier pass and keeps the claim. It does not commit.
+export interface VerifyOptions extends ItemContext {
+	agentId: string;
+	logDir?: string;
+}
+
+export type VerifyResult =
+	| { rejected: true; script: string; exit: number; logPath: string; lastOutput: string }
+	| { rejected: false; head: string; scripts: string[]; logPath: string };
+
+export async function verifyWork(opts: VerifyOptions): Promise<VerifyResult> {
+	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
+	if (item.status !== "in-progress") throw new Error(`item ${item.id} is ${item.status}; worker verify requires in-progress`);
+	const assignment = assertClaim(item, { agentId: opts.agentId, role: "worker" });
+	requireWorkerBranch(opts, item);
+	const { expected } = item.commits;
+	if (!expected) throw new Error(`item ${item.id} lacks the expected HEAD`);
+	await requireHeadAt(opts, expected);
+	const { paths } = await readWorkPaths(opts);
+	if (paths.length === 0 && (item.failed_reviews ?? 0) === 0) throw new Error("the working tree has no implementation changes (ledger metadata alone is not work)");
+	const run = await runValidationScripts(opts, item, true);
+	if (run.rejected) {
+		delete assignment.verified;
+		await writeLedger(opts.ledgerPath, opts.ledger, `verify could not write the ledger; ${opts.ledgerPath} may be partially written, inspect before retrying`);
+		return run;
+	}
 	await requireHeadAt(opts, expected);
 	const branch = (await gitResult(opts, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
 	if (branch !== opts.branch) throw new Error(`branch changed during validation (${opts.branch} to ${branch}); inspect before recovery`);
-	const { paths, stagePaths } = await readWorkPaths(opts);
-	if (!opts.emptyCommit && paths.length === 0) throw new Error("validation left no implementation changes to commit");
-	if (!opts.emptyCommit && stagePaths.length) await stageWorkPaths(opts, stagePaths);
-	return commitWork(opts, item, start, paths);
+	const fingerprint = await workTreeFingerprint(opts.workspace, opts.ledgerPath, opts.exec);
+	assignment.verified = { head: expected, fingerprint };
+	await writeLedger(opts.ledgerPath, opts.ledger, `verify could not write the ledger; ${opts.ledgerPath} may be partially written, inspect before retrying`);
+	return { rejected: false, head: expected, scripts: run.scripts, logPath: run.logPath };
 }
 
 export type NewFinding = Pick<Finding, (typeof NEW_FINDING_FIELDS)[number]>;
 
 // A review claim uses the same workspace and diff context as a worker claim.
+// Async so a refusal rejects the returned Promise instead of throwing, as the tool caller expects.
 export async function startReview(opts: StartOptions): Promise<StartResult> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
-	if (blankValue(opts.agentId)) throw new Error("agent_id: must be a non-empty string");
+	if (blankValue(opts.agentId)) throw new Error("session ID must be a non-empty string");
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer start requires review`);
 	if (item.assignment) throw new Error(`item ${item.id} is already assigned to ${item.assignment.agent_id}`);
 	requireWorkerBranch(opts, item);
@@ -370,14 +437,13 @@ function requireReviewFindings(findings: Finding[], closeFindings: string[], new
 
 export async function submitReview(opts: ItemContext & {
 	agentId: string;
-	claimToken: string;
 	commitMessage: string;
 	closeFindings: string[];
 	newFindings: NewFinding[];
 }): Promise<{ status: ItemStatus; failed_reviews: number; open_findings: Finding[]; ledger_commit: string | null; ledger_commit_note: string }> {
 	const item = findItem(opts.ledger, opts.id, opts.ledgerPath);
 	if (item.status !== "review") throw new Error(`item ${item.id} is ${item.status}; reviewer submit requires review`);
-	assertClaim(item, { agentId: opts.agentId, claimToken: opts.claimToken, role: "reviewer" });
+	assertClaim(item, { agentId: opts.agentId, role: "reviewer" });
 	// The supplied message is used unchanged so the project's commit conventions apply. Checked here,
 	// before the first Git call, so a rejected submission does not inspect or write the repository.
 	if (blankValue(opts.commitMessage)) throw new Error("commit_message must be a non-empty string");

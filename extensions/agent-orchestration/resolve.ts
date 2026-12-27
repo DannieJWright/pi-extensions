@@ -144,10 +144,34 @@ function assembleRow(identity: ResolvedIdentity | null, layers: readonly FillLay
 	return row;
 }
 
-/** Resolve one providers-tool result. A row reports the candidate it earned its score on, ahead of any name the caller wrote; a half-given identity is completed from the best-scoring model, the provider's `defaults.model`, or the provider where the model id appears, else both stay null with a not-found note. */
-export function resolveProviderRow(merged: MergedConfig, signals: ProviderQuerySignals, candidates: readonly ScoredModelRow[]): ResolvedRow {
+/** The identity a row gets from the names the caller wrote, with a note when nothing is found. This is the fallback for a row nothing was scored on. */
+function identityFromNames(merged: MergedConfig, signals: ProviderQuerySignals): { identity: ResolvedIdentity | null; note: string } {
 	const providersBlock = entryIn(merged.values, "providers");
 	const providerKey = signals.provider ? resolveKey(providersBlock, signals.provider) : undefined;
+	if (providerKey !== undefined && signals.model) {
+		const modelKey = resolveKey(entryIn(entryIn(providersBlock, providerKey), MODELS_SEGMENT), signals.model);
+		if (modelKey === undefined) return { identity: null, note: `identity not found: ${signals.model} is not defined under providers.${providerKey}.${MODELS_SEGMENT}` };
+		return { identity: { provider: providerKey, model: modelKey, source_layer: modelPath(providerKey, modelKey) }, note: "" };
+	}
+	if (providerKey !== undefined) {
+		const path = `providers.${providerKey}.${DEFAULTS_SEGMENT}`;
+		const identity = identityFromModelObject(entryIn(entryIn(providersBlock, providerKey), DEFAULTS_SEGMENT) ?? {}, path);
+		return { identity, note: identity === null ? `identity not found: ${path} has no model rows to score and no ${MODEL_FIELD}` : "" };
+	}
+	if (signals.model) {
+		for (const key of Object.keys(providersBlock ?? {})) {
+			const modelKey = resolveKey(entryIn(entryIn(providersBlock, key), MODELS_SEGMENT), signals.model);
+			if (modelKey !== undefined) return { identity: { provider: key, model: modelKey, source_layer: modelPath(key, modelKey) }, note: "" };
+		}
+		return { identity: null, note: `identity not found: model id ${signals.model} does not appear under any provider` };
+	}
+	// Nothing named: the top-level default chain keeps precedence over any candidate, as in resolveComplexityRow.
+	const identity = identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
+	return { identity, note: identity === null ? "identity not found: no name was given and no default supplies a provider and model" : "" };
+}
+
+/** Resolve one providers-tool result. A row reports the candidate it earned its score on, ahead of any name the caller wrote; a half-given identity is completed from the best-scoring model, the provider's `defaults.model`, or the provider where the model id appears, else both stay null with a not-found note. */
+export function resolveProviderRow(merged: MergedConfig, signals: ProviderQuerySignals, candidates: readonly ScoredModelRow[]): ResolvedRow {
 	let identity: ResolvedIdentity | null = null;
 	let note = "";
 
@@ -158,30 +182,7 @@ export function resolveProviderRow(merged: MergedConfig, signals: ProviderQueryS
 		const chosen = bestCandidate(candidates);
 		if (chosen !== undefined) identity = candidateIdentity(chosen);
 	}
-
-	if (identity === null) {
-		if (providerKey !== undefined && signals.model) {
-			const modelKey = resolveKey(entryIn(entryIn(providersBlock, providerKey), MODELS_SEGMENT), signals.model);
-			if (modelKey === undefined) note = `identity not found: ${signals.model} is not defined under providers.${providerKey}.${MODELS_SEGMENT}`;
-			else identity = { provider: providerKey, model: modelKey, source_layer: modelPath(providerKey, modelKey) };
-		} else if (providerKey !== undefined) {
-			const path = `providers.${providerKey}.${DEFAULTS_SEGMENT}`;
-			identity = identityFromModelObject(entryIn(entryIn(providersBlock, providerKey), DEFAULTS_SEGMENT) ?? {}, path);
-			if (identity === null) note = `identity not found: ${path} has no model rows to score and no ${MODEL_FIELD}`;
-		} else if (signals.model) {
-			for (const key of Object.keys(providersBlock ?? {})) {
-				const modelKey = resolveKey(entryIn(entryIn(providersBlock, key), MODELS_SEGMENT), signals.model);
-				if (modelKey === undefined) continue;
-				identity = { provider: key, model: modelKey, source_layer: modelPath(key, modelKey) };
-				break;
-			}
-			if (identity === null) note = `identity not found: model id ${signals.model} does not appear under any provider`;
-		} else {
-			// Nothing named: the top-level default chain keeps precedence over any candidate, as in resolveComplexityRow.
-			identity = identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
-			if (identity === null) note = "identity not found: no name was given and no default supplies a provider and model";
-		}
-	}
+	if (identity === null) ({ identity, note } = identityFromNames(merged, signals));
 
 	return assembleRow(identity, [overrideLayer(signals), ...lowerLayers(merged, identity)], note === "" ? [] : [note]);
 }
@@ -209,6 +210,13 @@ function unresolvedComplexityRow(merged: MergedConfig, signals: ComplexityQueryS
 	return { ...assembleRow(null, [overrideLayer(signals), ...lowerLayers(merged, null)], [note]), complexity };
 }
 
+/** The identity of a complexity row: the role entry first, then the complexity's defaults, then the top-level default chain. */
+function complexityIdentity(merged: MergedConfig, role: RoleMatch, defaultsBlock: Record<string, unknown> | undefined, defaultsPath: string): ResolvedIdentity | null {
+	return (role.entry ? identityFromModelObject(role.entry, role.path) : null)
+		?? identityFromModelObject(defaultsBlock ?? {}, defaultsPath)
+		?? identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
+}
+
 /** Resolve one complexities-tool result. Identity comes from the role entry, else the complexity's defaults, else the top-level default chain. The role never scores: it selects the entry inside the matched complexity. */
 export function resolveComplexityRow(merged: MergedConfig, signals: ComplexityQuerySignals, candidates: readonly ScoredComplexityRow[]): ResolvedRow {
 	const name = selectComplexityName(merged, signals, candidates);
@@ -221,9 +229,7 @@ export function resolveComplexityRow(merged: MergedConfig, signals: ComplexityQu
 	const defaultsPath = `${entryPath}.${DEFAULTS_SEGMENT}`;
 	const defaultsBlock = entryIn(entryBlock, DEFAULTS_SEGMENT);
 	const role = findRoleEntry(entryIn(entryBlock, AGENTS_SEGMENT), entryPath, signals.role);
-	const identity = (role.entry ? identityFromModelObject(role.entry, role.path) : null)
-		?? identityFromModelObject(defaultsBlock ?? {}, defaultsPath)
-		?? identityFromModelObject(entryIn(merged.values, DEFAULTS_SEGMENT) ?? {}, DEFAULTS_SEGMENT);
+	const identity = complexityIdentity(merged, role, defaultsBlock, defaultsPath);
 	const notes = identity === null ? [`identity not found: neither ${role.path || `the role ${signals.role}`} nor ${defaultsPath} nor the top-level default supplies a provider and model`] : [];
 
 	// Role entries and a complexity's own defaults sit above the model row they point at, which is why an unknown role falls through to those defaults.

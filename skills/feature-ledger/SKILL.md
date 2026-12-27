@@ -44,6 +44,6 @@ A reviewer supplies the commit message for a review submission. It is required a
 
 ## Safety and unavailable tools
 
-Claims fence stale sequential submissions; they are not access-control secrets or locks. Ledger writes are last-writer-wins: parallel writers and parallel work in a shared workspace are unsupported. For a stopped run, a parent may release only after establishing that run has stopped, using its current identity and token; otherwise stop and report. Never retry blindly after an uncertain commit or ledger write.
+Claims tie a run to the calling session and fence stale sequential runs; they are not access-control secrets. Ledger writes are last-writer-wins: parallel writers and parallel work in a shared workspace are unsupported. For a stopped run, only the orchestrator may release the claim, by item id, after it establishes that the run stopped; otherwise stop and report. Never retry blindly after an uncertain commit or ledger write.
 
 If a required ledger or delegation tool is unavailable, stop and report which tool and role are missing; do not substitute a repository-specific script. Bundled pi-subagents worker/reviewer tool access and reviewer write permission are an external dependency being addressed on a separate branch; this skill does not configure overrides. The `ui-worker` is an external dependency: the working project must define it with the capture tools and the feature-ledger tools.

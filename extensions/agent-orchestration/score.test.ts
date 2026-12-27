@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type ParsedDocument, type SourceRoot } from "./load.ts";
-import { mergeDocuments, type MergedConfig } from "./merge.ts";
+import { mergeDocuments } from "./merge.ts";
 import { effectiveScoring } from "./validate.ts";
 import {
 	scoreComplexityRows,

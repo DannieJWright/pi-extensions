@@ -5,7 +5,7 @@ import { errorCode, errorMessage } from "../../lib/errors.ts";
 import { redactUrl } from "./shared/redact.ts";
 import { inspectDom } from "./dom.ts";
 import { publishArtifact, type ArtifactDirectory } from "./artifacts/artifacts.ts";
-import { parseViewport, readySpec, safeComponent, type CaptureSpec, type ServerSpec, type Step, type StepVerb } from "./shared/spec.ts";
+import { DEFAULT_READY_TIMEOUT_SECONDS, MILLISECONDS_PER_SECOND, parseViewport, readySpec, safeComponent, type CaptureSpec, type ServerSpec, type Step, type StepVerb } from "./shared/spec.ts";
 import type { Box, CaptureDriver, ElementSnapshot } from "./steps.ts";
 import type { ShotEvidence } from "./diff.ts";
 import { combineCleanupErrors, errorText } from "./errors.ts";
@@ -99,7 +99,7 @@ export class PlaywrightDriver implements CaptureDriver {
 	async open(): Promise<void> {
 		const entry = (this.spec.conditions.entry ?? "/") as string;
 		const ready = readySpec(this.spec.server);
-		const timeout = (typeof ready.timeout === "number" && ready.timeout > 0 ? ready.timeout : 60) * 1000;
+		const timeout = (typeof ready.timeout === "number" && ready.timeout > 0 ? ready.timeout : DEFAULT_READY_TIMEOUT_SECONDS) * MILLISECONDS_PER_SECOND;
 		const navigate = async () => {
 			await this.page.goto(new URL(entry, this.baseUrl).href, { waitUntil: "load", timeout });
 			if (ready.selector !== undefined) {
@@ -133,6 +133,7 @@ export class PlaywrightDriver implements CaptureDriver {
 			case "focus": return locator.focus();
 			case "scroll_to": return locator.scrollIntoViewIfNeeded();
 			case "wait_for": return locator.waitFor({ state: "visible" });
+			default: throw new Error(`unknown step verb: ${String(verb)}`);
 		}
 	}
 	// Bounds are integer CSS pixels relative to the screenshot's top-left. Device scale is fixed to 1.

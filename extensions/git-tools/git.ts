@@ -5,8 +5,22 @@ import { stripVTControlCharacters } from "node:util";
 import { errorMessage } from "../../lib/errors.ts";
 import { toolError } from "../../lib/tool-reply.ts";
 
-export const OUTPUT_LIMIT = 64 * 1024;
+const BYTES_PER_KIB = 1024;
+// Default cap on the Git output a call captures: 64 KiB.
+export const OUTPUT_LIMIT = 64 * BYTES_PER_KIB;
+// Default time a Git call may run before it is stopped: 10 seconds.
 export const TIMEOUT_MS = 10_000;
+// Longest accepted dir or path string, in characters; also sizes the worktree guidance cap below.
+const PATH_MAX_LENGTH = 4096;
+// Most path strings one call may pass.
+const PATHS_MAX_COUNT = 100;
+// Longest accepted ref name, in characters.
+const REF_MAX_LENGTH = 256;
+// Log entries returned when the caller gives no limit, and the most a caller may ask for.
+const LOG_DEFAULT_LIMIT = 20;
+const LOG_MAX_LIMIT = 100;
+// Length of the "worktree " prefix that starts a porcelain record.
+const WORKTREE_PREFIX = "worktree ";
 type Kind = "diff" | "status" | "log" | "show";
 type Input = Record<string, unknown>;
 // What report() needs to build its header: the caller's working directory, the resolved run directory, and the
@@ -37,31 +51,47 @@ function killGit(child: ChildProcess) {
 	child.stdout?.destroy(); child.stderr?.destroy();
 }
 
+const emptyResult = (error?: string): ProcessResult => ({ text: "", stdout: "", stderr: "", code: null, truncated: false, cancelled: false, timedOut: false, error });
+
+// The child process, or the spawn error message when it could not start.
+function spawnGit(args: string[], options: RunOptions): ChildProcess | string {
+	try { return spawn(options.executable ?? "git", [...GIT_FIXED_ARGS, ...args], { cwd: options.cwd, env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"], shell: false, detached: process.platform !== "win32" }); }
+	catch (error) { return errorMessage(error); }
+}
+
+// What a run has captured so far. `chunks` is the combined text, `size` counts every byte seen, including bytes past the limit.
+type Capture = { chunks: Buffer[]; size: number; truncated: boolean };
+
+// A data handler that keeps at most `limit` bytes into the combined text and `target`, and calls `onOverflow` once the limit is passed.
+function collector(capture: Capture, limit: number, target: Buffer[], onOverflow: () => void) {
+	return (chunk: Buffer) => {
+		const remaining = Math.max(0, limit - capture.size);
+		if (remaining) { const part = chunk.subarray(0, remaining); capture.chunks.push(part); target.push(part); }
+		capture.size += chunk.length;
+		if (capture.size > limit) { capture.truncated = true; onOverflow(); }
+	};
+}
+
 // onStdout, when given, receives each stdout chunk instead of stdout being collected or counted against outputLimit.
-export async function runGit(args: string[], options: RunOptions, onStdout?: (chunk: Buffer) => void): Promise<ProcessResult> {
+export function runGit(args: string[], options: RunOptions, onStdout?: (chunk: Buffer) => void): Promise<ProcessResult> {
 	const limit = options.outputLimit ?? OUTPUT_LIMIT;
 	return new Promise((resolve) => {
-		let child: ChildProcess;
-		try { child = spawn(options.executable ?? "git", [...GIT_FIXED_ARGS, ...args], { cwd: options.cwd, env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"], shell: false, detached: process.platform !== "win32" }); }
-		catch (error) { resolve({ text: "", stdout: "", stderr: "", code: null, truncated: false, cancelled: false, timedOut: false, error: errorMessage(error) }); return; }
-		const chunks: Buffer[] = [], stdout: Buffer[] = [], stderr: Buffer[] = [];
-		let size = 0, truncated = false, cancelled = false, timedOut = false, settled = false;
+		const child = spawnGit(args, options);
+		if (typeof child === "string") { resolve(emptyResult(child)); return; }
+		const capture: Capture = { chunks: [], size: 0, truncated: false };
+		const stdout: Buffer[] = [], stderr: Buffer[] = [];
+		let cancelled = false, timedOut = false, settled = false;
 		let error: string | undefined;
 		const finish = (code: number | null) => {
 			if (settled) return;
 			settled = true; clearTimeout(timer); options.signal?.removeEventListener("abort", abort);
-			resolve({ text: cleanOutput(chunks), stdout: cleanOutput(stdout), stderr: cleanOutput(stderr), code, truncated, cancelled, timedOut, error });
+			resolve({ text: cleanOutput(capture.chunks), stdout: cleanOutput(stdout), stderr: cleanOutput(stderr), code, truncated: capture.truncated, cancelled, timedOut, error });
 		};
 		const stop = () => { killGit(child); finish(null); };
 		const abort = () => { cancelled = true; stop(); };
 		const timer = setTimeout(() => { timedOut = true; stop(); }, options.timeoutMs ?? TIMEOUT_MS);
 		options.signal?.addEventListener("abort", abort, { once: true });
-		const collect = (target: Buffer[]) => (chunk: Buffer) => {
-			const remaining = Math.max(0, limit - size);
-			if (remaining) { const part = chunk.subarray(0, remaining); chunks.push(part); target.push(part); }
-			size += chunk.length; if (size > limit) { truncated = true; stop(); }
-		};
-		child.stdout!.on("data", onStdout ?? collect(stdout)); child.stderr!.on("data", collect(stderr));
+		child.stdout!.on("data", onStdout ?? collector(capture, limit, stdout, stop)); child.stderr!.on("data", collector(capture, limit, stderr, stop));
 		child.on("error", (e) => { error = e.message; });
 		child.on("close", (code) => finish(code));
 		if (options.signal?.aborted) abort();
@@ -136,7 +166,7 @@ const WORKTREE_RECORD_LIMIT = 20;
 // The appended message states its own bound instead of OUTPUT_LIMIT: it lists at most WORKTREE_RECORD_LIMIT records,
 // and the note text itself is built outside the captured output. This cap comes from the same 4096-character path
 // limit validate() applies, so a caller outputLimit smaller than the note still gets the full guidance.
-const WORKTREE_GUIDANCE_LIMIT = WORKTREE_RECORD_LIMIT * 4096;
+const WORKTREE_GUIDANCE_LIMIT = WORKTREE_RECORD_LIMIT * PATH_MAX_LENGTH;
 
 // What counts as an entry, matching the observed porcelain format on Git 2.53.0: each record begins with a line starting "worktree ",
 // records are separated by a blank line, and later fields (HEAD, branch, detached) do not start one. Porcelain prints
@@ -147,7 +177,7 @@ function parseWorktreeRecords(text: string): string[] {
 	const flush = () => { if (current !== undefined) { records.push(current); current = undefined; } };
 	for (const line of text.split("\n")) {
 		if (!line) { flush(); continue; }
-		if (line.startsWith("worktree ")) { flush(); current = line.slice(9).trimEnd(); continue; }
+		if (line.startsWith(WORKTREE_PREFIX)) { flush(); current = line.slice(WORKTREE_PREFIX.length).trimEnd(); continue; }
 	}
 	flush();
 	return records.slice(0, WORKTREE_RECORD_LIMIT);
@@ -186,34 +216,51 @@ async function confirmBare(options: RunOptions) {
 	return !result.truncated && !failed(result) && result.stdout.trim() === "true";
 }
 
+const KIND_PARAMETERS: Record<Kind, string[]> = { diff: ["mode", "from", "to", "paths", "dir"], status: ["dir"], log: ["ref", "limit", "paths", "dir"], show: ["ref", "paths", "dir"] };
+const simplePathString = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= PATH_MAX_LENGTH && !value.includes("\0");
+
+// A ref name, checked as a simple commit, branch or tag name. Throws on anything else.
+function requireRef(value: unknown, name: string): string {
+	if (typeof value !== "string" || value.length > REF_MAX_LENGTH || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes("..") || value.endsWith(".") || value.includes("//")) throw new Error(`Invalid ${name}: use a simple commit, branch, or tag name`);
+	return value;
+}
+
+// The git arguments and refs for a diff. Throws when mode, from and to do not fit together.
+function diffArguments(input: Input): { args: string[]; refs: string[] } {
+	const mode = input.mode === undefined ? "unstaged" : input.mode;
+	if (!["unstaged", "staged", "range"].includes(mode as string)) throw new Error("mode must be unstaged, staged, or range");
+	const refs: string[] = [];
+	if (mode === "range") refs.push(requireRef(input.from, "from"), requireRef(input.to, "to"));
+	else if (input.from !== undefined || input.to !== undefined) throw new Error("from and to are only valid for range diffs");
+	return { args: ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(mode === "staged" ? ["--cached"] : [])], refs };
+}
+
+// The git arguments and refs for a log. Throws when ref or limit is invalid.
+function logArguments(input: Input): { args: string[]; refs: string[] } {
+	const refs = input.ref === undefined ? [] : [requireRef(input.ref, "ref")];
+	const limit = input.limit ?? LOG_DEFAULT_LIMIT;
+	if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > LOG_MAX_LIMIT) throw new Error(`limit must be an integer from 1 to ${LOG_MAX_LIMIT}`);
+	return { args: ["log", "--no-color", "--no-decorate", "--format=%H %s", `--max-count=${limit}`], refs };
+}
+
+// The git arguments and refs for the kind.
+function kindArguments(kind: Kind, input: Input): { args: string[]; refs: string[] } {
+	if (kind === "diff") return diffArguments(input);
+	if (kind === "log") return logArguments(input);
+	if (kind === "status") return { args: ["status", "--porcelain=v1", "--branch", "--untracked-files=all"], refs: [] };
+	return { args: ["show", "--no-ext-diff", "--no-textconv", "--no-color", "--format=fuller", "--first-parent", "-m"], refs: [requireRef(input.ref, "ref")] };
+}
+
 // validate() stays synchronous: it resolves dir against the caller's working directory but does not check that it exists or lies inside that directory, because that is a validation-stage rejection answered by the plain catch path before any header can be built. The existence, directory-type and containment checks belong in inspectGit (checkRunDirectory), which also builds the ReportScope report() needs.
 function validate(kind: Kind, input: Input, options: RunOptions): { dir: string; paths: string[]; refs: string[]; args: string[] } {
 	if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected an argument object");
-	const allowed = kind === "diff" ? ["mode", "from", "to", "paths", "dir"] : kind === "status" ? ["dir"] : kind === "log" ? ["ref", "limit", "paths", "dir"] : ["ref", "paths", "dir"];
+	const allowed = KIND_PARAMETERS[kind];
 	for (const key of Object.keys(input)) if (!allowed.includes(key)) throw new Error(`Unknown parameter: ${key}`);
 	// Through a tool call the schema maxLength answers first, so an over-long value never reaches this check; direct calls are rejected here with the same rule.
-	if (input.dir !== undefined && (typeof input.dir !== "string" || !input.dir || input.dir.length > 4096 || input.dir.includes("\0"))) throw new Error("dir must be a nonempty path string of at most 4096 characters");
+	if (input.dir !== undefined && !simplePathString(input.dir)) throw new Error(`dir must be a nonempty path string of at most ${PATH_MAX_LENGTH} characters`);
 	const paths = input.paths === undefined ? [] : input.paths;
-	if (!Array.isArray(paths) || paths.length > 100 || paths.some((p) => typeof p !== "string" || !p || p.length > 4096 || p.includes("\0"))) throw new Error("paths must be an array of at most 100 nonempty path strings");
-	const refs: string[] = [];
-	const ref = (value: unknown, name: string) => {
-		if (typeof value !== "string" || value.length > 256 || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes("..") || value.endsWith(".") || value.includes("//")) throw new Error(`Invalid ${name}: use a simple commit, branch, or tag name`);
-		refs.push(value);
-	};
-	let args: string[] = [];
-	if (kind === "diff") {
-		const mode = input.mode === undefined ? "unstaged" : input.mode;
-		if (!["unstaged", "staged", "range"].includes(mode as string)) throw new Error("mode must be unstaged, staged, or range");
-		if (mode === "range") { ref(input.from, "from"); ref(input.to, "to"); }
-		else if (input.from !== undefined || input.to !== undefined) throw new Error("from and to are only valid for range diffs");
-		args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(mode === "staged" ? ["--cached"] : [])];
-	} else if (kind === "status") args = ["status", "--porcelain=v1", "--branch", "--untracked-files=all"];
-	else if (kind === "log") {
-		if (input.ref !== undefined) ref(input.ref, "ref");
-		const limit = input.limit ?? 20;
-		if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 100) throw new Error("limit must be an integer from 1 to 100");
-		args = ["log", "--no-color", "--no-decorate", "--format=%H %s", `--max-count=${limit}`];
-	} else { ref(input.ref, "ref"); args = ["show", "--no-ext-diff", "--no-textconv", "--no-color", "--format=fuller", "--first-parent", "-m"]; }
+	if (!Array.isArray(paths) || paths.length > PATHS_MAX_COUNT || !paths.every(simplePathString)) throw new Error(`paths must be an array of at most ${PATHS_MAX_COUNT} nonempty path strings`);
+	const { args, refs } = kindArguments(kind, input);
 	return { dir: path.resolve(options.cwd, input.dir ?? "."), paths, refs, args };
 }
 
@@ -317,11 +364,22 @@ export async function inspectGit(kind: Kind, input: Input, options: RunOptions) 
 	} catch (error) { return toolError(`git_r_${kind}`, error); }
 }
 
+// One note per anomaly the run showed, in the order the caller reads them.
+function resultNotes(result: ProcessResult): string[] {
+	const notes: string[] = [];
+	if (result.truncated) notes.push("Output truncated at limit; process stopped.");
+	if (result.timedOut) notes.push("Git timed out; process stopped.");
+	if (result.cancelled) notes.push("Git cancelled; process stopped.");
+	if (result.error) notes.push(`Could not start Git: ${result.error}`);
+	if (!result.truncated && result.code !== 0 && !result.timedOut && !result.cancelled && !result.error) notes.push(`Git failed (exit ${result.code}).`);
+	return notes;
+}
+
 // The header names the run directory and the repository top level only when either differs from the caller's working directory, so the ordinary case keeps the plain label and byte-for-byte output.
 function report(result: ProcessResult, label: string, scope: ReportScope, extraNotes: string[] = []) {
 	const differs = scope.target !== scope.cwd || (scope.top !== undefined && scope.top !== scope.cwd);
 	const header = `${label}${differs ? ` (run directory ${scope.target}${scope.top ? `, repository ${scope.top}` : ""})` : ""}`;
 	// Anomaly notes come first, then the guidance for the dir parameter, in the order the caller acts on them.
-	const notes = [result.truncated && "Output truncated at limit; process stopped.", result.timedOut && "Git timed out; process stopped.", result.cancelled && "Git cancelled; process stopped.", result.error && `Could not start Git: ${result.error}`, !result.truncated && result.code !== 0 && !result.timedOut && !result.cancelled && !result.error && `Git failed (exit ${result.code}).`, ...extraNotes].filter(Boolean);
+	const notes = [...resultNotes(result), ...extraNotes];
 	return { content: [{ type: "text" as const, text: `${header}:\n${result.text}${notes.length ? `\n[${notes.join(" ")}]` : ""}` }], details: { exitCode: result.code, truncated: result.truncated, timedOut: result.timedOut, cancelled: result.cancelled }, isError: !!(result.error || result.timedOut || result.cancelled || (!result.truncated && result.code !== 0)) };
 }

@@ -113,6 +113,13 @@ function entriesFor(config: Config, model: ModelRef): { key: string; modelEntry?
 	return { key, modelEntry: config.modelOverrides[key], providerEntry: config.providers[model.provider] };
 }
 
+/** Where a rule's wording came from: this level's text, then the default, then the built-in. */
+function textSourceFor(config: Config, rule: RuleName, key: string, provider: string, modelEntry?: Entry, providerEntry?: Entry): string {
+	if (modelEntry?.text[rule] !== undefined) return `modelOverrides["${key}"].text`;
+	if (providerEntry?.text[rule] !== undefined) return `providers["${provider}"].text`;
+	return config.text[rule] !== undefined ? "text" : "built-in";
+}
+
 /** Deepest defined level wins: model override, then provider. */
 export function resolveRules(config: Config, model: ModelRef): ActiveRule[] {
 	const active: ActiveRule[] = [];
@@ -120,20 +127,12 @@ export function resolveRules(config: Config, model: ModelRef): ActiveRule[] {
 
 	for (const rule of Object.keys(RULES) as RuleName[]) {
 		const modelValue = modelEntry?.rules[rule];
-		const providerValue = providerEntry?.rules[rule];
-		const value = modelValue ?? providerValue;
+		const value = modelValue ?? providerEntry?.rules[rule];
 		if (!value) continue;
 
 		const source = modelValue !== undefined ? `modelOverrides["${key}"]` : `providers["${model.provider}"]`;
-
-		// Wording: this level's text, then the level that set the value, then the default, then the built-in.
-		const modelText = modelEntry?.text[rule];
-		const providerText = providerEntry?.text[rule];
-		const entryText = modelText ?? providerText;
-		const textSource = entryText !== undefined
-			? (modelText !== undefined ? `modelOverrides["${key}"].text` : `providers["${model.provider}"].text`)
-			: (config.text[rule] !== undefined ? "text" : "built-in");
-
+		const entryText = modelEntry?.text[rule] ?? providerEntry?.text[rule];
+		const textSource = textSourceFor(config, rule, key, model.provider, modelEntry, providerEntry);
 		active.push({ rule, source, text: entryText ?? defaultText(config, rule), textSource });
 	}
 
@@ -169,11 +168,15 @@ export function resolveRecovery(config: Config, model: ModelRef): ActiveRecovery
 		const defaultValue = config.recovery[field];
 		// An explicit null is a value (it means "leave the level unchanged"), so check for
 		// undefined rather than using ??.
-		const explicit = modelValue !== undefined ? modelValue : providerValue !== undefined ? providerValue : defaultValue;
+		const explicit = [modelValue, providerValue, defaultValue].find((value) => value !== undefined);
 		settings[field] = explicit !== undefined ? explicit : DEFAULT_RECOVERY[field];
-		if (modelValue !== undefined) sources[field] = `modelOverrides["${key}"].recovery.${field}`;
-		else if (providerValue !== undefined) sources[field] = `providers["${model.provider}"].recovery.${field}`;
-		else if (defaultValue !== undefined) sources[field] = `recovery.${field}`;
+		const sourceByLevel: [unknown, string][] = [
+			[modelValue, `modelOverrides["${key}"].recovery.${field}`],
+			[providerValue, `providers["${model.provider}"].recovery.${field}`],
+			[defaultValue, `recovery.${field}`],
+		];
+		const hit = sourceByLevel.find(([value]) => value !== undefined);
+		if (hit) sources[field] = hit[1];
 	};
 	for (const field of RECOVERY_FIELD_NAMES) resolveField(field);
 

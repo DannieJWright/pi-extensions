@@ -1,10 +1,12 @@
 import { resolve } from "node:path";
 import { errorMessage } from "../../../lib/errors.ts";
 import { createHash } from "node:crypto";
-import { canonicalJson, readySpec, substitutePort, type ServerSpec } from "../shared/spec.ts";
+import { canonicalJson, DEFAULT_READY_TIMEOUT_SECONDS, MAX_PORT, MILLISECONDS_PER_SECOND, readySpec, substitutePort, type ServerSpec } from "../shared/spec.ts";
 import { redactUrl } from "../shared/redact.ts";
 import { trustCommand, type TrustedCommand } from "../shared/trust.ts";
 
+// Readiness polling waits this long between probes, or less when the deadline is nearer.
+const READINESS_POLL_INTERVAL_MS = 100;
 export type Identity = { pid: number; start: string; boot: string; control?: { address: string; secret: string } };
 export type OwnedServer = { version: 1; key: string; configHash: string; identity: Identity; url: string; port: number; logPath: string; startedAt: number; keep: boolean; detached: boolean };
 export type Probe = { healthy: boolean; listener: boolean; pid?: number; owned?: boolean };
@@ -38,9 +40,9 @@ function readyUrl(base: string, server: ServerSpec): string {
 	return url.href;
 }
 function timeoutMs(server: ServerSpec): number {
-	const seconds = readySpec(server).timeout ?? 60;
+	const seconds = readySpec(server).timeout ?? DEFAULT_READY_TIMEOUT_SECONDS;
 	if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) throw new Error("server.ready.timeout must be positive seconds");
-	return seconds * 1000;
+	return seconds * MILLISECONDS_PER_SECOND;
 }
 function tailValue(tail: number): number {
 	if (!Number.isSafeInteger(tail) || tail < 1) throw new Error("tail must be a positive integer");
@@ -53,10 +55,20 @@ export function frameworkLockMessage(log: string): string | null {
 	const url = /https?:\/\/[^\s]+/.exec(log)?.[0] ?? "unknown";
 	return `Framework lock: PID ${pid}; URL ${redactUrl(url)}. No lock was removed.`;
 }
+function identityValid(identity: Identity | undefined): boolean {
+	return !!identity && Number.isSafeInteger(identity.pid) && identity.pid > 0 && typeof identity.start === "string" && !!identity.start && typeof identity.boot === "string" && !!identity.boot;
+}
+function portValid(port: number): boolean {
+	return Number.isInteger(port) && port > 0 && port <= MAX_PORT;
+}
+function recordMetadataValid(record: OwnedServer): boolean {
+	return typeof record.url === "string" && typeof record.logPath === "string" && Number.isFinite(record.startedAt) && typeof record.keep === "boolean" && typeof record.detached === "boolean";
+}
 function recordValid(value: unknown, key: string): value is OwnedServer {
 	if (!value || typeof value !== "object") return false;
 	const record = value as OwnedServer;
-	return record.version === 1 && record.key === key && typeof record.configHash === "string" && /^[a-f0-9]{64}$/.test(record.configHash) && !!record.identity && Number.isSafeInteger(record.identity.pid) && record.identity.pid > 0 && typeof record.identity.start === "string" && !!record.identity.start && typeof record.identity.boot === "string" && !!record.identity.boot && typeof record.url === "string" && Number.isInteger(record.port) && record.port > 0 && record.port < 65536 && typeof record.logPath === "string" && Number.isFinite(record.startedAt) && typeof record.keep === "boolean" && typeof record.detached === "boolean";
+	if (record.version !== 1 || record.key !== key || typeof record.configHash !== "string" || !/^[a-f0-9]{64}$/.test(record.configHash)) return false;
+	return identityValid(record.identity) && portValid(record.port) && recordMetadataValid(record);
 }
 export function assertOwnedRecord(value: unknown, key: string): asserts value is OwnedServer {
 	if (!recordValid(value, key)) throw new Error("Unverified ownership record; refusing server control");
@@ -88,7 +100,7 @@ export class CaptureServer {
 			const probe = await this.runtime.probe(url); checkCancellation();
 			if (probe.healthy) return { url: redactUrl(configured), alive: true, uptime: null, logs: null };
 			if (this.runtime.now() >= deadline) throw new Error(`External server is unavailable: ${redactUrl(configured)}`);
-			await this.runtime.sleep(Math.min(100, deadline - this.runtime.now()));
+			await this.runtime.sleep(Math.min(READINESS_POLL_INTERVAL_MS, deadline - this.runtime.now()));
 		}
 	}
 	async start(worktree: string, specPath: string, server: ServerSpec, onStarted?: (identity: Identity) => void, signal?: AbortSignal): Promise<ServerResult> {
@@ -103,7 +115,7 @@ export class CaptureServer {
 			if (old && old.configHash !== configHash) throw new Error("Server configuration changed; stop the recorded server first");
 			if (!old) this.runtime.assertLaunchSupported();
 			const port = server.port === "auto" ? (old?.port ?? await this.runtime.pickPort()) : server.port;
-			if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65535) throw new Error("server.port must be auto or a port number");
+			if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > MAX_PORT) throw new Error("server.port must be auto or a port number");
 			const expanded = substitutePort(server, port as number);
 			const start = trustCommand(expanded.start as string, this.allowedCommands);
 			if (server.stop !== undefined) {
@@ -155,8 +167,8 @@ export class CaptureServer {
 						onStarted?.(record.identity);
 						return { ...this.result(record, true, old ? previousLogs : log), ...(old ? { restarted: true } : {}) };
 					}
-					if (this.runtime.now() >= deadline) throw new Error(`Server readiness timed out after ${duration / 1000} seconds; URL ${redactUrl(url)}; log: ${log}`);
-					await this.runtime.sleep(Math.min(100, deadline - this.runtime.now()));
+					if (this.runtime.now() >= deadline) throw new Error(`Server readiness timed out after ${duration / MILLISECONDS_PER_SECOND} seconds; URL ${redactUrl(url)}; log: ${log}`);
+					await this.runtime.sleep(Math.min(READINESS_POLL_INTERVAL_MS, deadline - this.runtime.now()));
 				}
 			} catch (error) {
 				try { await this.runtime.stop(record.identity, detached); if (saved) await this.runtime.remove(key); }

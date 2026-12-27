@@ -284,14 +284,15 @@
         "tools+": ["git_r_diff", "git_r_status", "git_r_log", "git_r_show"],
         "subagentOnlyExtensions+": ["~/.pi/agent/git/github.com/DannieJWright/pi-extensions/extensions/git-tools/index.ts"]
       },
-      // Operator-supplied worker override: ledger_orchestrate, ledger_work, ledger_review, ledger_release_claim,
-      // ledger_check and mutationTools. ledger_get_feature is added for the sample.
+      // Operator-supplied worker override: ledger_orchestrate, ledger_work, ledger_review,
+      // ledger_check and mutationTools (ledger_work, ledger_review). ledger_get_feature is added
+      // for the sample. ledger_release_claim stays with the main session, so no subagent is granted it.
       // The provider uses ~ for portability; adjust paths for your installation.
       "ledgerTools": {
         "extends": ["gitTools"],
-        "tools+": ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review", "ledger_release_claim"],
+        "tools+": ["ledger_check", "ledger_get_feature", "ledger_orchestrate", "ledger_work", "ledger_review"],
         "subagentOnlyExtensions+": ["~/.pi/agent/git/github.com/DannieJWright/pi-extensions/extensions/feature-ledger/index.ts"],
-        "mutationTools+": ["ledger_work", "ledger_review", "ledger_release_claim"]
+        "mutationTools+": ["ledger_work", "ledger_review"]
       }
     },
     "agents": {
