@@ -280,7 +280,9 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_get_feature",
 		label: "Ledger feature",
-		description: `Read the full feature, assignment, findings, commits and effective review configuration. ${PATH_DESCRIPTION}`,
+		description: `Returns details about a specific ledger item. Use when you need complete 
+		details about a specific feature in the ledger. Do not use for listing features or 
+		selecting next items (use ledger_orchestrate instead).`,
 		parameters: GET_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(GET_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -295,7 +297,9 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_orchestrate",
 		label: "Ledger orchestration",
-		description: `Read-only. List in file order, or select the next eligible item (its result includes a copy of the item's acceptance_criteria). It never writes the ledger. Claims do not protect against concurrent writers. ${PATH_DESCRIPTION}`,
+		description: `Ledger orchestraion tools to lists ledger items in file order or selects the 
+		next eligible item. Use when orchestrating ledger work to find what to work on next. Do not 
+		use for reading full feature details (use ledger_get_feature instead).`,
 		parameters: ORCHESTRATE_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(ORCHESTRATE_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -306,7 +310,9 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_release_claim",
 		label: "Ledger release claim",
-		description: `Release a stopped run's claim by item id: it clears the item's assignment and changes nothing else (status and all other fields stay). Only the orchestrator (the parent session) calls this, after it has established that the run stopped. It writes the ledger file. ${PATH_DESCRIPTION} The ledger is validated first, as for the other ledger tools.`,
+		description: `Releases a stopped run's claim by item id, clearing the assignment without changing 
+		status or other fields. Use only as the orchestrator after establishing that a run has stopped. 
+		Do not use for active runs or when the orchestrator has not confirmed the run stopped.`,
 		parameters: RELEASE_CLAIM_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(RELEASE_CLAIM_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -318,7 +324,9 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_check",
 		label: "Ledger check",
-		description: "Validate a ledger file. Reports parse problems plus one line per duplicate id. Read-only: it never writes the ledger. Output is JSON { path, ok, problems, warnings }; ok is true when there are no problems, and isError is set only when problems exist. A warning does not make the check fail. The ledger path is resolved in order: an optional path argument, then PI_LEDGER_PATH, then plan/ledger.path in the session root, then plan/ledger.yaml. Any extension is accepted. It reports a workspace that does not exist or is not inside a git repository, and a goal that names a plan file that does not exist, as problems. A files.in entry that does not exist yet is a warning, not a problem: an author may name a file an earlier step will create. Plan references resolve against the session root.",
+		description: `Validates a ledger file and reports parse problems and duplicate ids. Use before 
+		starting work on a ledger item to ensure the ledger is valid. Do not use for reading feature 
+		details or orchestrating work (use ledger_get_feature or ledger_orchestrate instead).`,
 		parameters: CHECK_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(CHECK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -329,7 +337,9 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_work",
 		label: "Ledger work",
-		description: `Start, verify and submit worker work; the worker flow is start, then verify, then submit. Start claims a todo or eligible in-progress item for the calling session and returns full item, effective config, pending findings and implementation/ledger diff views; the failed-review limit blocks start only. Verify runs the validation scripts for a claimed in-progress item and, on a pass, records the pass in the assignment; on a failure it clears any earlier pass, keeps the claim and reports the failing script, exit code and log path. Submit requires the same session ID and a fresh verify pass (HEAD and working-tree fingerprint must match); it does not run validations. empty_commit is only for an explained review fix. Claims fence stale sequential runs, not concurrent writers. The four patch previews share one 4 KiB budget per response; each oversized view writes its full patch to an artifact, and once the allowance is used up the result gives files and stat with a note pointing at the artifacts. ${PATH_DESCRIPTION}`,
+		description: `Manages worker flow for ledger items: start (claim item), verify (run validation scripts), 
+		submit (commit changes). Use when working on a ledger item as a worker. Do not use for orchestrating 
+		work selection (use ledger_orchestrate) or for review tasks (use ledger_review).`,
 		parameters: WORK_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(WORK_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -340,7 +350,9 @@ export default function featureLedger(pi: LedgerHost): void {
 	pi.registerTool({
 		name: "ledger_review",
 		label: "Ledger review",
-		description: `Start or submit a reviewer claim. Start claims a review item for the calling session. Submit requires the same ID, path, and session ID plus a non-empty commit_message, which is used verbatim for the ledger commit. Submit closes finding IDs and adds findings; any open finding fails review. A tracked ledger is committed in its own repository in full, including pre-existing ledger edits, without other staged files. Untracked, ignored, or outside-repository ledgers are written without a commit. Claims fence stale sequential runs, not concurrent writers. ${PATH_DESCRIPTION}`,
+		description: `Manages reviewer flow for ledger items: start (claim review item) and submit (close findings, add new findings). 
+		Use when reviewing a ledger item. Do not use for worker tasks (use ledger_work) or for orchestrating 
+		work selection (use ledger_orchestrate).`,
 		parameters: REVIEW_PARAMS,
 		prepareArguments: (args) => prepareJsonArguments(REVIEW_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {

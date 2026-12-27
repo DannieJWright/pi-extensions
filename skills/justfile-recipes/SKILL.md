@@ -1,14 +1,10 @@
 ---
 name: justfile-recipes
 description: >
-  Writes or changes a project's justfile recipes in one consistent shape so `just --list` explains each
-  recipe and pass-through arguments reach the command a recipe guards. Use when you add or change
-  justfile recipes, combine several similar test recipes into one, review a justfile diff, or fix why
-  flags and pass-through arguments do not arrive. Triggers: "add a just recipe", "change the test
-  recipe", "combine the unit, integration and service test recipes", "make --force work as a flag",
-  "why do my pytest flags not reach pytest", "review my justfile". Do not use for running commands
-  through existing recipes, for shell scripts or Makefiles, or for a project whose justfile follows
-  different conventions.
+  Writes or changes a project's justfile recipes in one consistent shape. Use when you add or change
+  justfile recipes, or review a justfile. Triggers: "add a just recipe", "change the test
+  recipe", "review my justfile". Do not use for running commandsthrough existing recipes, for shell 
+  scripts or Makefiles, or for a project whose justfile follows different conventions.
 ---
 
 # Justfile Recipes

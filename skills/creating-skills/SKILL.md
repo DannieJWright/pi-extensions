@@ -1,11 +1,10 @@
 ---
 name: creating-skills
 description: >
-  Turns a prompt, workflow, or idea into a reusable AI agent skill — SKILL.md with
-  proper YAML frontmatter, parameterized configuration, subagent templates, and
-  progressive-disclosure resources. Use when the user says "create a skill",
-  "make a skill", "turn this prompt into a skill", "convert to skill",
-  "generalize this prompt", or "parameterize a workflow".
+  Turns a prompt, workflow, or idea into a reusable AI agent skill. Use when the user says "create a skill",
+  "make a skill", "turn this prompt into a skill", "convert to skill", "edit this skill",
+  "generalize this prompt", or "parameterize a workflow". Do not use for simple
+  file creation tasks, editing non-skill code files, or running validation without creating a skill.
 ---
 
 # Creating Skills
@@ -58,7 +57,7 @@ digraph workflow {
 
 ## Guardrails
 
-- CRITICAL: Do not emit a generated skill's frontmatter until its description states BOTH what the skill does AND when to use it (with concrete trigger phrases). See `resources/authoring-guide.md`.
+- CRITICAL: Do not emit a generated skill's frontmatter until its description states all THREE parts: what it does, when to invoke it, and when NOT to invoke it (each as one concise sentence). See `resources/authoring-guide.md`.
 - CRITICAL: Do not declare a skill done until every item in the `resources/testing-validation.md` verification checklist passes.
 - CRITICAL: Reference every bundled file by its path relative to the skill folder root (`resources/examples.md`, not `examples.md`). The harness gives the agent that root. See `resources/authoring-guide.md`.
 - Keep SKILL.md lean; move detailed documentation into resource files under `resources/` rather than inlining it (progressive disclosure).

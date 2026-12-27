@@ -19,7 +19,9 @@ export default function uiCapture(pi: ExtensionAPI): void {
 	pi.on("session_start", async () => {
 		pi.registerTool({
 			name: "capture_server", label: "Capture server", executionMode: "sequential",
-			description: "Start, stop, inspect or read logs from the capture server. External URL servers are never stopped.",
+			description: `Starts, stops, inspects or reads logs from the capture server. Use when managing 
+			the capture server lifecycle or debugging capture issues. Do not use for running captures or 
+			recording checks (use capture_run or capture_check instead).`,
 			parameters: schema<{ action: "start" | "stop" | "status" | "logs"; spec: string; tail?: number }>({ action: { type: "string", enum: ["start", "stop", "status", "logs"] }, spec, tail: { type: "integer", minimum: 1 } }, ["action", "spec"]),
 			async execute(_id, args, signal, _update, ctx) {
 				try { const data = await service.server(ctx.cwd, args.action, args.spec, args.tail, signal); return toolReply(JSON.stringify(data, null, 2), data); }
@@ -28,7 +30,9 @@ export default function uiCapture(pi: ExtensionAPI): void {
 		});
 		pi.registerTool({
 			name: "capture_run", label: "Capture run", executionMode: "sequential",
-			description: "Capture a before or after phase; returns the selected current screenshots and diff inline.",
+			description: `Captures a before or after phase and returns screenshots and diff inline. 
+			Use when you need visual evidence of a UI change. Do not use for managing the server or 
+			recording checks (use capture_server or capture_check instead).`,
 			parameters: schema<{ spec: string; phase: "before" | "after"; build?: string; packageDirectory?: string }>({ spec, phase: { type: "string", enum: ["before", "after"] }, build: { type: "string", description: "Optional build label" }, packageDirectory: { type: "string", minLength: 1, description: "Playwright package directory, relative to the Git root or absolute; defaults to server.cwd, then the Git root" } }, ["spec", "phase"]),
 			async execute(_id, args, signal, _update, ctx) {
 				try {
@@ -40,7 +44,9 @@ export default function uiCapture(pi: ExtensionAPI): void {
 		});
 		pi.registerTool({
 			name: "capture_check", label: "Capture check", executionMode: "sequential",
-			description: "Record a pair check only for current successful evidence. Force replaces an existing check for the same evidence.",
+			description: `Records a pair check for current successful evidence. Use when you have 
+			completed before/after captures and need to record the verification results. 
+			Do not use for running captures or managing the server (use capture_run or capture_server instead).`,
 			parameters: schema<{ spec: string; answers: unknown; force?: boolean }>({ spec, answers, force: { type: "boolean" } }, ["spec", "answers"]),
 			async execute(_id, args, _signal, _update, ctx) {
 				try { const data = await service.check(ctx.cwd, args.spec, args.answers, args.force); return toolReply(JSON.stringify(data.pair_check, null, 2), data.pair_check); }

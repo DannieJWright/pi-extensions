@@ -116,11 +116,9 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: PROVIDERS_TOOL,
 		label: "Agent orchestration providers",
-		description: `Tooling for agent-orchestration skill. Used to determine what LLMs and providers to use when spawning subagents. Each query scores its explicit 
-		name fields and its single-word tags, while labels are an identifier only. Rows at or above the scoring threshold are reported 
-		with a thinking level and parallel ceiling based on the query. Use it to choose what models to use when dispatching subagents. 
-		It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid. 
-		Always invoke the associated the associated agent-orchestration skill before using these tools`,
+		description: `Resolves provider and model selections for subagent dispatch by scoring query terms against 
+		the orchestration config. Use when the user mentions which provider or model to use for a subagent. Do not use 
+		for task lists unrelated to subagent selection.`,
 		parameters: PROVIDERS_PARAMS,
 		prepareArguments: (args) => requireStringLabels(PROVIDERS_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -139,7 +137,9 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: COMPLEXITIES_TOOL,
 		label: "Agent orchestration complexities",
-		description: `Resolve complexity entries for a set of queries against the merged agent-orchestration config: each query scores its explicit complexity name field and its single-word tags, since the label is an identifier only, and the entries at or above the threshold are reported through their role entry with the thinking level and parallel ceiling the fill order supplies. Use it to choose what to dispatch. It resolves only, never dispatches or tracks work, and refuses with the problem list when the config is invalid.`,
+		description: `Resolves complexity-based model selections for subagent dispatch. Use when the user describes 
+		the character of work (cost, size, thinking depth) for a subagent role. Do not use for plain delegation when 
+		the user already named the model (use orchestrate_providers), or for task lists unrelated to subagent selection.`,
 		parameters: COMPLEXITIES_PARAMS,
 		prepareArguments: (args) => requireStringLabels(COMPLEXITIES_PARAMS, args),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -160,7 +160,9 @@ export default function agentOrchestration(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: CHECK_TOOL,
 		label: "Agent orchestration check",
-		description: `Read the merged agent-orchestration config without scoring anything: which files were read from each root, the effective threshold, cap, weights and top-level defaults as they resolve, and the sorted unique inventory of provider and model names, complexity names, role entries and tags. Takes no arguments. Use it at the start of an orchestration when roles or tags are unknown, so the inventory comes from the config instead of being guessed. Reports problems as ok: false with the same lines the other tools would refuse with.`,
+		description: `Reads the merged agent-orchestration config to report available providers, models, complexities, 
+		roles, and tags without scoring. Use at the start of orchestration when roles or tags are unknown; use before 
+		orchestrate_providers and orchestrate_complexities. Do not use for scoring queries or when the config inventory is already known.`,
 		parameters: CHECK_PARAMS,
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
 			const gate = checkConfig(callContext(ctx));

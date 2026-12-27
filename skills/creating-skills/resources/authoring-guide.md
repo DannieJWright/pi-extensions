@@ -9,9 +9,8 @@ The YAML frontmatter is how the agent decides whether to load the skill — get 
 ```yaml
 ---
 name: your-skill-name          # kebab-case; MUST equal the folder name
-description: >                 # [What it does] + [When to use it] + [Key capabilities]
-  <One line on what it produces or accomplishes>. Use when <concrete trigger
-  phrases a user would actually say>, <another phrasing>, or mentions <file type / domain term>.
+description: >                 # [What it does] + [When to invoke it] + [When NOT to invoke it]
+  <One sentence on what it does at a high level>. Use when <trigger phrases and conditions>. Do not use for <specific topics that might trigger the description but shouldn't apply>.
 ---
 ```
 
@@ -21,10 +20,12 @@ description: >                 # [What it does] + [When to use it] + [Key capabi
 - Do not use reserved words — a skill whose name contains "claude" or "anthropic" is rejected.
 
 **`description` (required)**
-- MUST contain BOTH: what the skill does **and** when to use it (trigger conditions). Triggers-only descriptions under-trigger; workflow-only descriptions over-generalize.
-- Structure: `[What it does] + [When to use it] + [Key capabilities]`.
-- Include specific trigger phrases users would actually say; mention relevant file types or domain terms.
-- Under **1024 characters**. No XML angle brackets (`<` `>`) anywhere in the frontmatter (security restriction).
+- MUST contain THREE parts: what the skill does, when to invoke it, and when NOT to invoke it. Each part should be one concise sentence.
+- Structure: `[What it does] + [When to invoke it] + [When NOT to invoke it]`.
+  - **What it does**: high level, not every piece of functionality. One sentence.
+  - **When to invoke it**: phrases and conditions for when to invoke the skill/tool. Include specific trigger phrases users would actually say; mention relevant file types or domain terms.
+  - **When NOT to invoke it**: when to avoid this skill/tool. Keep it specific to topics that might be triggered by the description/when to invoke, but that case should not actually apply.
+- Under **1024 characters**. Aim for concise — one sentence per component. No XML angle brackets (`<` `>`) anywhere in the frontmatter (security restriction).
 - Quote a value that contains a colon followed by a space. A bare unquoted value with `": "` inside it reads as a nested mapping, so strict parsers refuse the whole frontmatter and the skill does not load. Write such a value as a double-quoted string, escaping any quote inside it; trigger phrases such as `Typical phrasings: "..."` are the usual cause.
 
 **Optional fields** — add only when they help:

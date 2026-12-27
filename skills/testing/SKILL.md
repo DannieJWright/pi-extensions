@@ -4,8 +4,9 @@ description: >
   Guides repository-aware test setup, structure, implementation, fixes, and reviews
   across unit, integration, service, and UI layers. Use when asked to "set up tests",
   "add tests", "write unit tests", "fix a failing test", "test an endpoint", "add
-  Playwright tests", "review test coverage", organize a test suite, or update tests after a component gains a control. Do not use for
-  generic debugging without a testing request or for dependency security audits.
+  Playwright tests", "review test coverage", organize a test suite, or update tests after 
+  a component gains a control. Do not use for generic debugging without a testing request 
+  or for dependency security audits.
 ---
 
 # Testing
