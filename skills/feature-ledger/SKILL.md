@@ -1,6 +1,6 @@
 ---
 name: feature-ledger
-description: "Track, implement, and optionally review features in a ledger. Use when asked to inspect a feature ledger, turn a plan into a ledger, work a ledger item, or orchestrate ledger work. Do not use for ordinary task lists or code review unrelated to a feature ledger. Orchestration requires a direct user request."
+description: "Track, implement, and optionally review features in a ledger. Use when asked to inspect a feature ledger, turn a plan into a ledger, work a ledger item, or orchestrate ledger work. Always invoke for work related to a ledger file. Do not use for ordinary task lists or code review unrelated to a feature ledger. Orchestration requires a direct user request."
 ---
 
 # Feature Ledger
