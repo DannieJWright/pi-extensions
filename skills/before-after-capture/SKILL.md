@@ -2,8 +2,8 @@
 name: before-after-capture
 description: >-
   Capture and verify a before/after image pair for a visible UI change. Use when
-  a task asks for screenshots or visual evidence of a change. Pin the conditions,
-  drive the changed state, and check the returned images.
+  a task asks for screenshots or visual evidence of a change for playwright changes. 
+  Do not use for non-UI changes, backend-only work, or when screenshots are not needed.
 ---
 
 # Before/after capture

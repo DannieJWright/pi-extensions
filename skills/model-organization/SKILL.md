@@ -7,8 +7,7 @@ description: >
   you review a diff that touches model definitions or the engines that consume them, or when you
   consolidate scattered model knowledge. Triggers: "where should this model live", "add a new entity
   type", "scattered enums or labels", "duplicated status lists", "review model changes", "per-model
-  modules". Do NOT use for general code review, test design (use the testing skill), or writing new
-  skills (use creating-skills).
+  modules". Do NOT use for test design (use the testing skill), or writing new skills (use creating-skills).
 ---
 
 # Model Organization

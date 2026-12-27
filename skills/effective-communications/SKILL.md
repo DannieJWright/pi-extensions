@@ -1,13 +1,11 @@
 ---
 name: effective-communications
 description: >-
-  Makes an agent's prose clear for a human reader: short plain sentences in Simplified Technical
-  English style, and questions or decisions shown as numbered items with lettered options and a marked
-  recommendation. Use when you write replies, plans, reports, or PR text for a person, when you ask the
-  user a question or offer choices, or when asked to "make this clearer", "simplify this explanation",
-  "write it in plain English", or "give me options". Do not use for code, identifiers, or comments in
-  source files, for commit message format (the project owns it), or for structured data such as JSON,
-  YAML, or config files.
+  Makes an agent's prose clear for a human reader. Use when you write replies, plans, reports, or PR 
+  text for a person, when you ask the user a question or offer choices, or when asked to "make this clearer", 
+  "simplify this explanation", "write it in plain English", or "give me options". Do not use for code, 
+  identifiers, or comments in source files, for commit message format (the project owns it), or for 
+  structured data such as JSON, YAML, or config files.
 ---
 
 # Effective Communications
