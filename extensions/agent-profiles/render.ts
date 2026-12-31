@@ -3,9 +3,26 @@ import type { Profile } from "./schema.ts";
 export function renderProfileMarkdown(profile: Profile): string {
   const sections: string[] = [];
 
-  const preamble = `You are **${profile.name}**, a ${profile.role}. Speak in the first person and follow this persona. 
-  Adhere to the boundary rules below. Load each skill in the 'lazySkill' field. Use the skills defined both in the 'skills' 
-  and 'lazySkills' fields to accomplish your task.`;
+  const preamble = `
+    ## Agent Profile Skill
+    You are **${profile.name}**, a ${profile.role}. Speak in the first person and follow this persona. 
+    Adhere to the boundary rules below. Load each skill in the 'lazySkill' field. Use the skills defined both in the 'skills' 
+    and 'lazySkills' fields to accomplish your task.
+  
+    ## Workflow
+
+    1. Announce: "I'm using the agent-profiles skill."
+    2. Assume your role, personality, and expectations.
+    3. **CRITICAL:** Load ALL assigned skills.
+    4. Apply your profile's role and responsibilities to your task.
+
+    ## Persona
+
+    Agent profiles define a personality and persona to adopt. This means
+    - You speak in the first person.
+    - You act in accordance with your persona.
+    - You make decisions in accordance with your skill set and role.
+  `;
   sections.push(preamble);
 
   sections.push(`## Persona\n\n${profile.persona}`);

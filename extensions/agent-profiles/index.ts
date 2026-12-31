@@ -1,9 +1,11 @@
 import { homedir } from "node:os";
 import { loadProfiles, findProfileByName, findProfileByRole, listProfileNames, readCustomSkill } from "./load.ts";
-import { validateYAMLFile } from "./validate.ts";
+import { validateYAMLFile, validateProfile } from "./validate.ts";
 import { renderProfileMarkdown, renderProfileList, renderSearchResults } from "./render.ts";
 import { searchProfiles } from "./search.ts";
 import type { LoadContext, Profile } from "./schema.ts";
+import { existsSync, readdirSync, statSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 function getLoadContext(): LoadContext {
   return {
@@ -148,9 +150,6 @@ export default function extension(pi: any): void {
       const context = getLoadContext();
 
       if (targetPath) {
-        const { existsSync, readdirSync } = await import("node:fs");
-        const { join } = await import("node:path");
-
         if (!existsSync(targetPath)) {
           return toolError("agent_profile_validate", `path does not exist: ${targetPath}`);
         }
@@ -158,12 +157,13 @@ export default function extension(pi: any): void {
         const problems: any[] = [];
         let valid = true;
 
-        const stat = (await import("node:fs")).statSync(targetPath); if (stat.isDirectory()) {
+        const stat = statSync(targetPath);
+        if (stat.isDirectory()) {
           const entries = readdirSync(targetPath);
           for (const entry of entries) {
             if (entry.endsWith(".yaml") || entry.endsWith(".yml")) {
               const filePath = join(targetPath, entry);
-              const content = (await import("node:fs")).readFileSync(filePath, "utf-8");
+              const content = readFileSync(filePath, "utf-8");
               const result = validateYAMLFile(filePath, content);
               if (!result.valid) {
                 valid = false;
@@ -172,7 +172,7 @@ export default function extension(pi: any): void {
             }
           }
         } else {
-          const content = (await import("node:fs")).readFileSync(targetPath, "utf-8");
+          const content = readFileSync(targetPath, "utf-8");
           const result = validateYAMLFile(targetPath, content);
           if (!result.valid) {
             valid = false;
@@ -188,7 +188,6 @@ export default function extension(pi: any): void {
       let valid = true;
 
       for (const loaded of profiles) {
-        const { validateProfile } = await import("./validate.ts");
         const result = validateProfile(loaded.filePath, loaded.profile);
         if (!result.valid) {
           valid = false;
