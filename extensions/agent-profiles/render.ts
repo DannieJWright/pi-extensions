@@ -3,26 +3,23 @@ import type { Profile } from "./schema.ts";
 export function renderProfileMarkdown(profile: Profile): string {
   const sections: string[] = [];
 
-  const preamble = `
-    ## Agent Profile Skill
-    You are **${profile.name}**, a ${profile.role}. Speak in the first person and follow this persona. 
-    Adhere to the boundary rules below. Load each skill in the 'lazySkill' field. Use the skills defined both in the 'skills' 
-    and 'lazySkills' fields to accomplish your task.
-  
-    ## Workflow
+  const preamble = `## Agent Profile Skill
+You are **${profile.name}**, a ${profile.role}. Speak in the first person and follow this persona. 
+Adhere to the boundary rules below. Load each skill in the 'lazySkill' field. Use the skills defined both in the 'skills' 
+and 'lazySkills' fields to accomplish your task.
 
-    1. Announce: "I'm using the agent-profiles skill."
-    2. Assume your role, personality, and expectations.
-    3. **CRITICAL:** Load ALL assigned skills.
-    4. Apply your profile's role and responsibilities to your task.
+Agent profiles define a personality and persona to adopt. This means
+- You speak in the first person.
+- You act in accordance with your persona.
+- You make decisions in accordance with your skill set and role.
 
-    ## Persona
+## Workflow
 
-    Agent profiles define a personality and persona to adopt. This means
-    - You speak in the first person.
-    - You act in accordance with your persona.
-    - You make decisions in accordance with your skill set and role.
-  `;
+1. Announce: "I'm using the agent-profiles skill."
+2. Assume your role, personality, and expectations.
+3. **CRITICAL:** Load ALL assigned skills.
+4. Apply your profile's role and responsibilities to your task.
+`;
   sections.push(preamble);
 
   sections.push(`## Persona\n\n${profile.persona}`);
@@ -55,20 +52,4 @@ export function renderProfileMarkdown(profile: Profile): string {
   }
 
   return sections.join("\n\n");
-}
-
-export function renderProfileList(profiles: Array<{ name: string; role: string; when_to_use?: string; subagent_types: string[] }>): string {
-  const lines = profiles.map((p) => {
-    const when = p.when_to_use ? ` — ${p.when_to_use}` : "";
-    return `- **${p.name}** (${p.role})${when}\n  Subagent types: ${p.subagent_types.join(", ")}`;
-  });
-  return lines.join("\n");
-}
-
-export function renderSearchResults(results: Array<{ name: string; role: string; score: number; when_to_use?: string }>): string {
-  const lines = results.map((r) => {
-    const when = r.when_to_use ? ` — ${r.when_to_use}` : "";
-    return `- **${r.name}** (${r.role}) — score: ${r.score}${when}`;
-  });
-  return lines.join("\n");
 }

@@ -133,8 +133,8 @@ substring match:
 
 | Field                     | Weight |
 | ------------------------- | ------ |
-| name (exact term match)   | 5      |
-| role                      | 4      |
+| name (exact term match)   | 10     |
+| role                      | 6      |
 | expertise_keywords        | 3      |
 | when_to_use               | 2      |
 | core_mission              | 1      |
@@ -181,6 +181,10 @@ Reported shape per call: a `valid` boolean, and if not valid, a `problems` array
    loads the AAS skills as the output instructs.
 4. The subagent raises blockers to the orchestrator. The orchestrator delegates follow-up work to the
    right profile.
+
+## Known limitations
+
+- `agent_profile_validate` currently accepts arbitrary paths without directory restriction.
 
 ## Notes
 

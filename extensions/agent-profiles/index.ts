@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { loadProfiles, findProfileByName, findProfileByRole, listProfileNames, readCustomSkill } from "./load.ts";
 import { validateYAMLFile, validateProfile } from "./validate.ts";
-import { renderProfileMarkdown, renderProfileList, renderSearchResults } from "./render.ts";
+import { renderProfileMarkdown } from "./render.ts";
 import { searchProfiles } from "./search.ts";
 import type { LoadContext, Profile } from "./schema.ts";
 import { existsSync, readdirSync, statSync, readFileSync } from "node:fs";

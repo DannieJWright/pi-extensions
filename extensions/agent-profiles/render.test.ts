@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderProfileMarkdown, renderProfileList, renderSearchResults } from "./render.ts";
+import { renderProfileMarkdown } from "./render.ts";
 import type { Profile } from "./schema.ts";
 
 const FULL_PROFILE: Profile = {
@@ -73,34 +73,4 @@ test("renderProfileMarkdown includes preamble with name and role", () => {
   const lines = markdown.split("\n");
   assert.ok(lines[0].includes("**elma**"));
   assert.ok(lines[0].includes("Skill & Agent Authoring Specialist"));
-});
-
-test("renderProfileList formats profiles correctly", () => {
-  const profiles = [
-    { name: "elma", role: "Author", when_to_use: "Authoring", subagent_types: ["worker"] },
-    { name: "ryan", role: "Developer", subagent_types: ["reviewer"] },
-  ];
-  
-  const result = renderProfileList(profiles);
-  
-  assert.ok(result.includes("**elma**"));
-  assert.ok(result.includes("Author"));
-  assert.ok(result.includes("Authoring"));
-  assert.ok(result.includes("**ryan**"));
-  assert.ok(result.includes("Developer"));
-  assert.ok(result.includes("Subagent types: worker"));
-});
-
-test("renderSearchResults formats results with scores", () => {
-  const results = [
-    { name: "elma", role: "Author", score: 10, when_to_use: "Authoring" },
-    { name: "ryan", role: "Developer", score: 5 },
-  ];
-  
-  const result = renderSearchResults(results);
-  
-  assert.ok(result.includes("**elma**"));
-  assert.ok(result.includes("score: 10"));
-  assert.ok(result.includes("**ryan**"));
-  assert.ok(result.includes("score: 5"));
 });

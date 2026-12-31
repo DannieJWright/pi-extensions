@@ -105,7 +105,7 @@ export function loadProfiles(context: LoadContext): LoadResult {
       const filePath = join(dir, entry.name);
       const result = loadProfileFile(filePath);
       
-      if ("skipped" in result || "reason" in result && !("profile" in result)) {
+      if ("reason" in result) {
         skipped.push(result as SkippedProfile);
         continue;
       }
