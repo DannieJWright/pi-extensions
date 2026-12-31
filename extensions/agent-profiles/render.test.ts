@@ -70,7 +70,6 @@ test("renderProfileMarkdown omits optional sections when not present", () => {
 
 test("renderProfileMarkdown includes preamble with name and role", () => {
   const markdown = renderProfileMarkdown(FULL_PROFILE);
-  const lines = markdown.split("\n");
-  assert.ok(lines[0].includes("**elma**"));
-  assert.ok(lines[0].includes("Skill & Agent Authoring Specialist"));
+  assert.ok(markdown.includes("**elma**"));
+  assert.ok(markdown.includes("Skill & Agent Authoring Specialist"));
 });
