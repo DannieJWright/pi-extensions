@@ -55,3 +55,32 @@ export interface LoadContext {
   home: string;
   env: Record<string, string | undefined>;
 }
+
+// ProfileGetResult and related types for agent_profile_get structured output
+
+export interface SkillSource {
+  source: "path" | "aas";
+  path?: string;
+  aasId?: string;
+  description?: string;
+}
+
+export interface LoadedSkill extends SkillSource {
+  root?: string;
+  content?: string | null;
+  warning?: string | null;
+}
+
+export interface LazySkill extends SkillSource {
+  loadInstruction: string;
+}
+
+export interface ProfileGetResult {
+  name: string;
+  role: string;
+  risk: Risk;
+  subagent_types: string[];
+  profileMarkdown: string;
+  skills: LoadedSkill[];
+  lazySkills: LazySkill[];
+}

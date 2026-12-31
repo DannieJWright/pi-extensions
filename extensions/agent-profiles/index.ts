@@ -1,9 +1,9 @@
 import { homedir } from "node:os";
 import { loadProfiles, findProfileByName, findProfileByRole, listProfileNames, readCustomSkill } from "./load.ts";
 import { validateYAMLFile, validateProfile } from "./validate.ts";
-import { renderProfileMarkdown } from "./render.ts";
+import { renderProfileMarkdown, renderProfileBlock, renderSkillBlock, renderLazySkillsBlock } from "./render.ts";
 import { searchProfiles } from "./search.ts";
-import type { LoadContext, Profile } from "./schema.ts";
+import type { LoadContext, Profile, ProfileGetResult, LoadedSkill, LazySkill } from "./schema.ts";
 import { existsSync, readdirSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -43,6 +43,49 @@ export default function extension(pi: any): void {
         includeContent: { type: "boolean", description: "Include full custom skill content (default: true)" },
       },
       additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        profile: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            role: { type: "string" },
+            risk: { type: "object" },
+            subagent_types: { type: "array", items: { type: "string" } },
+            content: { type: "string" },
+          },
+        },
+        skills: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              source: { type: "string" },
+              path: { type: "string" },
+              aasId: { type: "string" },
+              description: { type: "string" },
+              root: { type: "string" },
+              content: { type: "string" },
+              warning: { type: "string" },
+            },
+          },
+        },
+        lazySkills: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              source: { type: "string" },
+              path: { type: "string" },
+              aasId: { type: "string" },
+              description: { type: "string" },
+              loadInstruction: { type: "string" },
+            },
+          },
+        },
+      },
     },
     async execute(_toolCallId: string, params: any) {
       const { name, role, includeContent = true } = params;
@@ -206,39 +249,63 @@ export default function extension(pi: any): void {
 }
 
 function renderGetResponse(profile: Profile, includeContent: boolean, context: LoadContext): any {
-  const content = renderProfileMarkdown(profile);
-  
-  const skills: string[] = [];
-  const lazySkills: string[] = [];
+  // Build ProfileGetResult first (single source of truth)
+  const skills: LoadedSkill[] = [];
+  const lazySkills: LazySkill[] = [];
 
   for (const skill of profile.skills) {
     if ("aas" in skill) {
       const loadInstruction = `AAS/${skill.aas}: Load with mcp__aas_core__get_skill({ id: '${skill.aas}', includeContent: true })`;
-      lazySkills.push(loadInstruction);
+      lazySkills.push({
+        source: "aas",
+        aasId: skill.aas,
+        description: skill.description,
+        loadInstruction,
+      });
     } else if ("path" in skill) {
+      const sourceInfo = {
+        source: "path" as const,
+        path: skill.path,
+        description: skill.description,
+      };
+      
       if (includeContent) {
-        const { content: skillContent, warning } = readCustomSkill(skill, context);
-        if (warning) {
-          skills.push(warning);
-        } else if (skillContent) {
-          skills.push(skillContent);
-        }
+        const { content: skillContent, warning, root } = readCustomSkill(skill, context);
+        skills.push({
+          ...sourceInfo,
+          root,
+          content: skillContent,
+          warning,
+        });
       } else {
-        const desc = skill.description ? ` — ${skill.description}` : "";
-        lazySkills.push(`${skill.path}${desc}`);
+        lazySkills.push({
+          ...sourceInfo,
+          loadInstruction: `${skill.path}${skill.description ? ` — ${skill.description}` : ""}`,
+        });
       }
     }
   }
 
-  const result = {
+  const result: ProfileGetResult = {
     name: profile.name,
     role: profile.role,
     risk: profile.risk,
     subagent_types: profile.subagent_types,
-    content,
+    profileMarkdown: renderProfileMarkdown(profile),
     skills,
     lazySkills,
   };
 
-  return toolReply(JSON.stringify(result, null, 2));
+  // Derive content blocks from the result
+  const contentBlocks = [
+    renderProfileBlock(result),
+    ...skills.map(skill => renderSkillBlock(skill, includeContent)),
+    renderLazySkillsBlock(result),
+  ];
+
+  return {
+    content: contentBlocks,
+    structuredContent: result,
+    details: {},
+  };
 }

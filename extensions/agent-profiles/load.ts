@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { parse } from "yaml";
 import { validateProfile } from "./validate.ts";
 import type { ConfigFile, LoadContext, Profile, SkillEntry } from "./schema.ts";
@@ -134,7 +134,7 @@ export function findProfileByName(context: LoadContext, name: string): LoadedPro
 
 export function findProfileByRole(context: LoadContext, role: string): LoadedProfile | LoadedProfile[] | null {
   const { profiles } = loadProfiles(context);
-  const matches = profiles.filter((p) => sanitize(p.profile.role) == sanitize(role));
+  const matches = profiles.filter((p) => sanitize(p.profile.role) === sanitize(role));
   
   if (matches.length === 0) {
     return null;
@@ -150,7 +150,7 @@ export function listProfileNames(context: LoadContext): string[] {
   return profiles.map((p) => p.profile.name).sort();
 }
 
-export function readCustomSkill(skillEntry: SkillEntry, context: LoadContext): { content: string | null; warning: string | null } {
+export function readCustomSkill(skillEntry: SkillEntry, context: LoadContext): { content: string | null; warning: string | null; root?: string } {
   if (!("path" in skillEntry)) {
     return { content: null, warning: null };
   }
@@ -162,7 +162,8 @@ export function readCustomSkill(skillEntry: SkillEntry, context: LoadContext): {
       return { content: null, warning: `⚠️ Could not read ${skillEntry.path}: file not found` };
     }
     const content = readFileSync(expandedPath, "utf-8");
-    return { content, warning: null };
+    const root = dirname(expandedPath);
+    return { content, warning: null, root };
   } catch (error) {
     return { content: null, warning: `⚠️ Could not read ${skillEntry.path}: ${(error as Error).message}` };
   }

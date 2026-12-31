@@ -1,4 +1,4 @@
-import type { Profile } from "./schema.ts";
+import type { Profile, ProfileGetResult, LoadedSkill, LazySkill } from "./schema.ts";
 
 export function renderProfileMarkdown(profile: Profile): string {
   const sections: string[] = [];
@@ -52,4 +52,81 @@ Agent profiles define a personality and persona to adopt. This means
   }
 
   return sections.join("\n\n");
+}
+
+export function renderProfileBlock(result: ProfileGetResult): { type: "text"; text: string } {
+  return {
+    type: "text",
+    text: [
+      `# Agent Profile: ${result.name}`,
+      "",
+      `**Role:** ${result.role}`,
+      `**Risk:** ${result.risk.value} — ${result.risk.reason}`,
+      `**Subagent types:** ${result.subagent_types.join(", ")}`,
+      "",
+      result.profileMarkdown,
+    ].join("\n"),
+  };
+}
+
+export function renderSkillBlock(skill: LoadedSkill, includeContent: boolean): { type: "text"; text: string } {
+  const headerLines = [
+    "---",
+    `skill_source: ${skill.source}`,
+  ];
+  
+  if (skill.source === "path" && skill.path) {
+    headerLines.push(`skill_path: ${skill.path}`);
+    if (skill.root) {
+      headerLines.push(`skill_root: ${skill.root}`);
+    }
+  } else if (skill.source === "aas" && skill.aasId) {
+    headerLines.push(`skill_aas_id: ${skill.aasId}`);
+  }
+  
+  if (skill.description) {
+    headerLines.push(`skill_description: ${skill.description}`);
+  }
+  
+  headerLines.push("---", "");
+  
+  let text = headerLines.join("\n");
+  
+  if (includeContent) {
+    if (skill.warning) {
+      text += `\n${skill.warning}`;
+    } else if (skill.content) {
+      text += `\n${skill.content}`;
+    }
+  }
+  
+  return { type: "text", text };
+}
+
+export function renderLazySkillsBlock(result: ProfileGetResult): { type: "text"; text: string } {
+  const { lazySkills } = result;
+  
+  if (lazySkills.length === 0) {
+    return { type: "text", text: "## Lazy Skills\n\nNone.\n" };
+  }
+  
+  const lines = [
+    "## Lazy Skills",
+    "",
+    "These skills are not loaded inline. Use the load instructions below to fetch them.",
+    "",
+  ];
+  
+  for (const lazySkill of lazySkills) {
+    lines.push(`### ${lazySkill.source === "aas" ? `AAS/${lazySkill.aasId}` : lazySkill.path}`);
+    lines.push("");
+    if (lazySkill.description) {
+      lines.push(`**Description:** ${lazySkill.description}`);
+      lines.push("");
+    }
+    lines.push(`**Load instruction:** ${lazySkill.loadInstruction}`);
+    lines.push("");
+  }
+
+  return { type: "text", text: lines.join("\n") };
 }

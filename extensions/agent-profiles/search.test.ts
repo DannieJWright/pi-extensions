@@ -45,7 +45,7 @@ const PROFILE_NATHAN: Profile = {
 
 const ALL_PROFILES = [PROFILE_ELMA, PROFILE_RYAN, PROFILE_NATHAN];
 
-test("searchProfiles ranks by name exact match with weight 5", () => {
+test("searchProfiles ranks by name exact match", () => {
   const result = searchProfiles(ALL_PROFILES, "elma");
   
   assert.ok(result.results.length > 0);

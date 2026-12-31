@@ -89,7 +89,7 @@ All tools return JSON output. Errors are tool errors with a clear message, not t
 
 Input: `{ name?, role?, includeContent? }`. `name` and `role` are strings; `includeContent` is a
 boolean defaulting to `true`. Exactly one of `name` or `role` must be given; otherwise the call is a
-tool error. The match is exact and case-insensitive. A role that matches more than one profile is an
+tool error. The match is exact, case-insensitive, and whitespace-insensitive. A role that matches more than one profile is an
 error that lists the matching names. If nothing matches, the error lists the available names.
 
 Reported shape per call:

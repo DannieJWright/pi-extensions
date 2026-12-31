@@ -20,7 +20,7 @@ subagent_types: [worker, reviewer]
 skills:
   - aas: prompt-engineering
     description: Design and debug prompts
-  - path: /home/user/skills/creating/SKILL.md
+  - path: ~/skills/creating/SKILL.md
     description: The authoring workflow
 boundary_rules:
   - Does NOT write application or frontend code
@@ -114,16 +114,16 @@ test("agent_profile_get returns profile by name with full content", async () => 
     const result = await callTool("agent_profile_get", { name: "elma" }, context);
     assert.ok(!result.isError);
     
-    const data = JSON.parse(textOf(result));
+    const data = result.structuredContent;
     assert.equal(data.name, "elma");
     assert.equal(data.role, "Skill & Agent Authoring Specialist");
-    assert.ok(data.content.includes("Persona"));
-    assert.ok(data.content.includes("Core Mission"));
-    assert.ok(data.content.includes("Subagent Types"));
-    assert.ok(data.content.includes("worker, reviewer"));
+    assert.ok(data.profileMarkdown.includes("Persona"));
+    assert.ok(data.profileMarkdown.includes("Core Mission"));
+    assert.ok(data.profileMarkdown.includes("Subagent Types"));
+    assert.ok(data.profileMarkdown.includes("worker, reviewer"));
     assert.ok(Array.isArray(data.skills));
     assert.ok(Array.isArray(data.lazySkills));
-    assert.ok(data.lazySkills.some((s: string) => s.includes("prompt-engineering")));
+    assert.ok(data.lazySkills.some((s: any) => s.aasId === "prompt-engineering" || s.loadInstruction.includes("prompt-engineering")));
   } finally {
     await cleanup();
   }
@@ -136,7 +136,7 @@ test("agent_profile_get returns profile by role", async () => {
     const result = await callTool("agent_profile_get", { role: "Skill & Agent Authoring Specialist" }, context);
     assert.ok(!result.isError);
     
-    const data = JSON.parse(textOf(result));
+    const data = result.structuredContent;
     assert.equal(data.name, "elma");
   } finally {
     await cleanup();
@@ -150,28 +150,27 @@ test("agent_profile_get returns short form when includeContent is false", async 
     const result = await callTool("agent_profile_get", { name: "elma", includeContent: false }, context);
     assert.ok(!result.isError);
     
-    const data = JSON.parse(textOf(result));
-    assert.ok(data.content.includes("Subagent Types"));
+    const data = result.structuredContent;
+    assert.ok(data.profileMarkdown.includes("Subagent Types"));
     assert.ok(Array.isArray(data.skills));
     assert.equal(data.skills.length, 0);
-    assert.ok(data.lazySkills.some((s: string) => s.includes("/home/user/skills/creating/SKILL.md")));
+    assert.ok(data.lazySkills.some((s: any) => s.path === "~/skills/creating/SKILL.md" || s.loadInstruction.includes("~/skills/creating/SKILL.md")));
   } finally {
     await cleanup();
   }
 });
 
 test("agent_profile_get handles missing skill file with warning", async () => {
-  const profileWithMissingSkill = VALID_PROFILE_YAML.replace("/home/user/skills/creating/SKILL.md", "/nonexistent/skill/SKILL.md");
+  const profileWithMissingSkill = VALID_PROFILE_YAML.replace("~/skills/creating/SKILL.md", "/nonexistent/skill/SKILL.md");
   const { context, cleanup } = await createFixture("missing-skill", { "elma.yaml": profileWithMissingSkill });
   
   try {
     const result = await callTool("agent_profile_get", { name: "elma" }, context);
     assert.ok(!result.isError);
     
-    const data = JSON.parse(textOf(result));
+    const data = result.structuredContent;
     assert.ok(Array.isArray(data.skills));
-    assert.ok(data.skills.some((s: string) => s.includes("Could not read")));
-    assert.ok(data.skills.some((s: string) => s.includes("not found")));
+    assert.ok(data.skills.some((s: any) => s.warning && (s.warning.includes("Could not read") || s.warning.includes("not found"))));
   } finally {
     await cleanup();
   }
