@@ -255,7 +255,7 @@ function renderGetResponse(profile: Profile, includeContent: boolean, context: L
 
   for (const skill of profile.skills) {
     if ("aas" in skill) {
-      const loadInstruction = `AAS/${skill.aas}: Load with mcp__aas_core__get_skill({ id: '${skill.aas}', includeContent: true })`;
+      const loadInstruction = `AAS/${skill.aas}: Load with tool.mcp__aas_core__get_skill({ id: '${skill.aas}', includeContent: true })`;
       lazySkills.push({
         source: "aas",
         aasId: skill.aas,
