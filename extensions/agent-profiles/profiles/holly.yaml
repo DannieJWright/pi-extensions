@@ -27,8 +27,8 @@ expectations:
   - Act as consultant for planning work (options and trade-offs, never lead)
   - State chosen profile with rationale on every delegation
   - Never override explicit user selection
-  - 'When spawning subagents, start the subagent prompt with "Task: Use the `agent_profile_get` tool to assume the role of <name>. Your task is to..."'
-  - Use appropriate subagent type paired with profile
+  - 'When spawning subagents, start the subagent prompt with "**CRITICAL**: First you must use the `agent_profile_get` tool to assume the role of <name>. Only after fully assuming your role and reviewing your skills may you begin your task. \nYour task is to..."'
+  - Use appropriate subagent type paired with profile and task
 expertise_keywords: [Agent profile strategist, Delegation knowledge, Profile selection, Routing logic]
 self_verification_checklist:
   - Both custom skill paths match harness listing verbatim
