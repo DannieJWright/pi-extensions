@@ -95,6 +95,7 @@ test:
     run_group "agent-orchestration test" just -f "${justfile}" agent-orchestration test
     run_group "ui-capture test" just -f "${justfile}" ui-capture
     run_group "skills test" just -f "${justfile}" skills
+    run_group "agent-profiles test" just -f "${justfile}" agent-profiles
     run_group "test group coverage" node --test "{{ REPO }}/tests/test-group-coverage.test.ts"
     run_group "suite isolation" node --test "{{ REPO }}/tests/suite-isolation.test.ts"
 
@@ -378,5 +379,23 @@ skills skill="" *args="":
     fi
     cmd=(node --test)
     if [ ${#files[@]} -gt 0 ]; then cmd+=("${files[@]}"); fi
+    if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
+    if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi
+
+# Run agent-profiles tests. Pass Node options after `--` (for example `just agent-profiles -- --test-name-pattern=search`).
+[group('test')]
+agent-profiles *args="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    ext_dir="{{ REPO }}/extensions/agent-profiles"
+
+    # Drop the empty entry just supplies for an empty variadic default, and any literal --.
+    forwarded=()
+    for arg in "$@"; do
+        if [ -n "${arg}" ] && [ "${arg}" != "--" ]; then forwarded+=("${arg}"); fi
+    done
+
+    cmd=(node --test "${ext_dir}"/*.test.ts)
     if [ ${#forwarded[@]} -gt 0 ]; then cmd+=("${forwarded[@]}"); fi
     if [ ${#cmd[@]} -gt 0 ]; then "${cmd[@]}"; fi

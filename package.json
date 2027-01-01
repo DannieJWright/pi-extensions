@@ -22,8 +22,15 @@
       "extensions/git-tools/index.ts",
       "extensions/cwd-guard/index.ts",
       "extensions/ui-capture/index.ts",
-      "extensions/agent-orchestration/index.ts"
+      "extensions/agent-orchestration/index.ts",
+      "extensions/agent-profiles/index.ts"
+    ],
+    "prompts": [
+      "extensions/agent-profiles/prompts/hey.md"
     ]
+  },
+  "dependencies": {
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.5.2",

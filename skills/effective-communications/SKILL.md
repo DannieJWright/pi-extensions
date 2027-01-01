@@ -73,15 +73,17 @@ Good (the user can say "do 2"):
 
 CRITICAL: When you ask the user to choose, do not write the question as a prose paragraph.
 
-1. Number each question. Put its options under it as lowercase letters (`OPTION_LABELS`).
-2. Mark the best option with (`RECOMMENDATION_MARKER`). Choose it by weighing the complexity of the
+1. Do not ask more than 5 questions at once. Group questions into related batches.
+2. Number each question. Put its options under it as lowercase letters (`OPTION_LABELS`). Format
+   sub-items with newlines and indents (e.g., `    a. Option text`).
+3. Mark the best option with (`RECOMMENDATION_MARKER`). Choose it by weighing the complexity of the
    task against the benefits and drawbacks. Prefer generic, robust solutions over workarounds.
-3. Put one short line of reasoning on each option: what it is and what it costs.
-4. Tell the user: an unanswered question means the recommended pick, and they can override it or give
+4. Put one short line of reasoning on each option: what it is and what it costs.
+5. Tell the user: an unanswered question means the recommended pick, and they can override it or give
    their own answer. Short replies are fine, such as `1. a, 2. b` or `accept recs`.
-5. Do not nest a sub-question under another number. Give it its own number right after the original
+6. Do not nest a sub-question under another number. Give it its own number right after the original
    and name the question it relates to, for example "(Sub-question for #1)".
-6. This applies to every choice: planning, review, and follow-up.
+7. This applies to every choice: planning, review, and follow-up.
 
 ### Example
 

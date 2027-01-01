@@ -62,6 +62,12 @@ entries below are marked **Breaking**.
   in-progress item and, on a pass, records the pass in the assignment; on a failure it clears any
   earlier pass, keeps the claim, and reports the failing script, exit code and log path. The tool
   description now explains the worker flow: start, then verify, then submit.
+- The `agent-profiles` extension. Four read-only tools resolve agent profiles from YAML files:
+  `agent_profile_get` returns a full profile with its custom skill content; `agent_profile_list`
+  lists all profiles with roles and when-to-use hints; `agent_profile_search` returns ranked keyword
+  matches with scores; `agent_profile_validate` reports parse and schema problems for profile files.
+  All are read-only and never dispatch work. Human and CI reference:
+  `extensions/agent-profiles/README.md`.
 
 ### Changed
 
