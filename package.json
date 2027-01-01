@@ -26,7 +26,7 @@
       "extensions/agent-profiles/index.ts"
     ],
     "prompts": [
-      "extensions/agent-profiles/prompts/profile.md"
+      "extensions/agent-profiles/prompts/hey.md"
     ]
   },
   "dependencies": {
