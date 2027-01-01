@@ -24,6 +24,9 @@
       "extensions/ui-capture/index.ts",
       "extensions/agent-orchestration/index.ts",
       "extensions/agent-profiles/index.ts"
+    ],
+    "prompts": [
+      "extensions/agent-profiles/prompts/profile.md"
     ]
   },
   "dependencies": {
