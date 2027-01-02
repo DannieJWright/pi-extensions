@@ -121,6 +121,17 @@ entries below are marked **Breaking**.
     dropped the next time the file is written.
   - A present `commits` value must be a string; a numeric, boolean, or list-shaped commit value is
     refused instead of being coerced to text and failing later inside a git call.
+- **Consumer profile files with the same name as a loaded profile now deep merge instead of replacing it.**
+  Before: a later profile with the same name (case-insensitive) replaced the earlier profile entirely.
+  Now: it deep merges into the profile loaded so far, allowing consumers to add skills, remove items,
+  and clear fields without repeating the full profile. The merge rules are in
+  `extensions/agent-profiles/merge.ts` and documented in the README. Full-copy overrides (plain keys
+  only) still work and produce the same result as before. An override whose merged result fails
+  validation is skipped and reported, matching today's handling of invalid files.
+- **A profile without `risk` or `subagent_types` is now refused.** Before: these fields were optional
+  in `validateProfile`, although the README listed both as required and the renderer read both. Now:
+  both are required fields. All bundled profiles already have both fields. Consumer profiles missing
+  either field will be rejected by `agent_profile_validate` and will not load.
 - **A duplicate key inside a flow collection is refused.** A ledger or capture spec that contains such
   a collection newly fails.
 

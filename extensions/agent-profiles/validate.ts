@@ -1,9 +1,14 @@
 import { parse } from "yaml";
+import { FIELD_TABLE } from "./merge.ts";
 import type { ValidationResult, ValidationProblem } from "./schema.ts";
 
-const REQUIRED_FIELDS = ["name", "role", "persona", "core_mission", "skills", "boundary_rules", "expectations"] as const;
-const OPTIONAL_STRING_FIELDS = ["when_to_use", "content"] as const;
-const OPTIONAL_LIST_FIELDS = ["output_standards", "expertise_keywords", "self_verification_checklist"] as const;
+// Required fields whose shape the generic loop below checks (non-empty string or
+// list). risk and subagent_types are required too but have dedicated blocks that
+// check their inner shape, so they are excluded here.
+const GENERIC_REQUIRED_FIELDS = Object.keys(FIELD_TABLE).filter(
+  (field) => FIELD_TABLE[field].required && field !== "risk" && field !== "subagent_types"
+);
+const KNOWN_FIELDS = new Set(Object.keys(FIELD_TABLE));
 const RISK_VALUES = new Set(["none", "safe", "critical", "offensive"]);
 const AAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -16,15 +21,14 @@ export function validateProfile(filePath: string, profile: unknown): ValidationR
   }
 
   const obj = profile as Record<string, unknown>;
-  const knownFields = new Set([...REQUIRED_FIELDS, ...OPTIONAL_STRING_FIELDS, ...OPTIONAL_LIST_FIELDS, "risk", "subagent_types"]);
 
   for (const key of Object.keys(obj)) {
-    if (!knownFields.has(key)) {
+    if (!KNOWN_FIELDS.has(key)) {
       problems.push({ file: filePath, field: key, message: `unknown field ${key}` });
     }
   }
 
-  for (const field of REQUIRED_FIELDS) {
+  for (const field of GENERIC_REQUIRED_FIELDS) {
     if (!(field in obj)) {
       problems.push({ file: filePath, field, message: "required field missing" });
     } else {
@@ -39,7 +43,9 @@ export function validateProfile(filePath: string, profile: unknown): ValidationR
     }
   }
 
-  if ("risk" in obj) {
+  if (!("risk" in obj)) {
+    problems.push({ file: filePath, field: "risk", message: "required field missing" });
+  } else {
     const risk = obj.risk;
     if (typeof risk !== "object" || risk === null) {
       problems.push({ file: filePath, field: "risk", message: "risk must be an object" });
@@ -58,7 +64,9 @@ export function validateProfile(filePath: string, profile: unknown): ValidationR
     }
   }
 
-  if ("subagent_types" in obj) {
+  if (!("subagent_types" in obj)) {
+    problems.push({ file: filePath, field: "subagent_types", message: "required field missing" });
+  } else {
     const subagentTypes = obj.subagent_types;
     if (!Array.isArray(subagentTypes)) {
       problems.push({ file: filePath, field: "subagent_types", message: "subagent_types must be a list" });
@@ -69,18 +77,16 @@ export function validateProfile(filePath: string, profile: unknown): ValidationR
     }
   }
 
-  for (const field of OPTIONAL_STRING_FIELDS) {
-    if (field in obj) {
-      const value = obj[field];
+  // Optional string and list fields: when present, check their shape.
+  for (const field of Object.keys(FIELD_TABLE)) {
+    if (FIELD_TABLE[field].required || !(field in obj)) continue;
+    const value = obj[field];
+    const kind = FIELD_TABLE[field].kind;
+    if (kind === "string") {
       if (typeof value !== "string") {
         problems.push({ file: filePath, field, message: `${field} must be a string` });
       }
-    }
-  }
-
-  for (const field of OPTIONAL_LIST_FIELDS) {
-    if (field in obj) {
-      const value = obj[field];
+    } else if (kind === "string-list") {
       if (!Array.isArray(value)) {
         problems.push({ file: filePath, field, message: `${field} must be a list` });
       } else if (!value.every((item) => typeof item === "string" && item.trim() !== "")) {

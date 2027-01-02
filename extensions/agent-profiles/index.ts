@@ -1,11 +1,13 @@
 import { homedir } from "node:os";
-import { loadProfiles, findProfileByName, findProfileByRole, listProfileNames, readCustomSkill } from "./load.ts";
-import { validateYAMLFile, validateProfile } from "./validate.ts";
+import { loadProfiles, loadBundledProfiles, findProfileByName, findProfileByRole, listProfileNames, readCustomSkill } from "./load.ts";
+import { validateProfile } from "./validate.ts";
+import { mergeProfile, validateOverride } from "./merge.ts";
 import { renderProfileMarkdown, renderProfileBlock, renderSkillBlock, renderLazySkillsBlock } from "./render.ts";
 import { searchProfiles } from "./search.ts";
-import type { LoadContext, Profile, ProfileGetResult, LoadedSkill, LazySkill } from "./schema.ts";
+import type { LoadContext, Profile, ProfileGetResult, LoadedSkill, LazySkill, ValidationResult } from "./schema.ts";
 import { existsSync, readdirSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse } from "yaml";
 
 function getLoadContext(): LoadContext {
   return {
@@ -197,6 +199,14 @@ export default function extension(pi: any): void {
           return toolError("agent_profile_validate", `path does not exist: ${targetPath}`);
         }
 
+        // When a checked file's name matches a bundled profile, check it as an
+        // override against that bundled profile: partial check, then merged-result
+        // check. Otherwise check it as a new profile, as before.
+        const bundledByName = new Map<string, Profile>();
+        for (const loaded of loadBundledProfiles()) {
+          bundledByName.set(loaded.profile.name.toLowerCase(), loaded.profile);
+        }
+
         const problems: any[] = [];
         let valid = true;
 
@@ -206,8 +216,7 @@ export default function extension(pi: any): void {
           for (const entry of entries) {
             if (entry.endsWith(".yaml") || entry.endsWith(".yml")) {
               const filePath = join(targetPath, entry);
-              const content = readFileSync(filePath, "utf-8");
-              const result = validateYAMLFile(filePath, content);
+              const result = validateCheckedFile(filePath, bundledByName);
               if (!result.valid) {
                 valid = false;
                 problems.push(...result.problems);
@@ -215,8 +224,7 @@ export default function extension(pi: any): void {
             }
           }
         } else {
-          const content = readFileSync(targetPath, "utf-8");
-          const result = validateYAMLFile(targetPath, content);
+          const result = validateCheckedFile(targetPath, bundledByName);
           if (!result.valid) {
             valid = false;
             problems.push(...result.problems);
@@ -308,4 +316,35 @@ function renderGetResponse(profile: Profile, includeContent: boolean, context: L
     structuredContent: result,
     details: {},
   };
+}
+
+// Validate a checked file in agent_profile_validate's path branch. When the file's
+// name matches a bundled profile, check it as an override against that bundled
+// profile: partial check, then merged-result check. Otherwise check it as a new
+// profile, as before.
+function validateCheckedFile(filePath: string, bundledByName: Map<string, Profile>): ValidationResult {
+  let parsed: unknown;
+  try {
+    parsed = parse(readFileSync(filePath, "utf-8"));
+  } catch (error) {
+    return {
+      valid: false,
+      problems: [{ file: filePath, field: "yaml", message: `parse error: ${(error as Error).message}` }],
+    };
+  }
+
+  const name =
+    typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>).name
+      : undefined;
+  const bundled = typeof name === "string" ? bundledByName.get(name.toLowerCase()) : undefined;
+
+  if (bundled) {
+    const partial = validateOverride(filePath, parsed);
+    if (!partial.valid) return partial;
+    const merged = mergeProfile(bundled, parsed as Record<string, unknown>);
+    return validateProfile(filePath, merged);
+  }
+
+  return validateProfile(filePath, parsed);
 }

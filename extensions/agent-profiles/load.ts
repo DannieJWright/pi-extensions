@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, basename, dirname } from "node:path";
+import { join, dirname } from "node:path";
 import { parse } from "yaml";
 import { validateProfile } from "./validate.ts";
-import type { ConfigFile, LoadContext, Profile, SkillEntry } from "./schema.ts";
+import { mergeProfile, validateOverride } from "./merge.ts";
+import type { ConfigFile, LoadContext, Profile, SkillEntry, ValidationResult } from "./schema.ts";
 
 const BUNDLED_PROFILES_DIR = "profiles";
 const CONFIG_FILENAME = "agent-profiles.yaml";
@@ -10,7 +11,8 @@ const CONFIG_DIR = ".pi/agent";
 
 export interface LoadedProfile {
   profile: Profile;
-  filePath: string;
+  filePath: string; // last file that changed the profile
+  sources: string[]; // every file that contributed (bundled + overrides)
 }
 
 export interface SkippedProfile {
@@ -74,21 +76,47 @@ function isYamlFile(fileName: string): boolean {
   return fileName.endsWith(".yaml") || fileName.endsWith(".yml");
 }
 
-function loadProfileFile(filePath: string): LoadedProfile | SkippedProfile {
-  try {
-    const content = readFileSync(filePath, "utf-8");
-    const parsed = parse(content);
-    const validation = validateProfile(filePath, parsed);
-    
-    if (!validation.valid) {
-      const reasons = validation.problems.map((p) => p.message).join("; ");
-      return { filePath, reason: `invalid: ${reasons}` };
-    }
+function joinReasons(problems: ValidationResult["problems"]): string {
+  return problems.map((p) => p.message).join("; ");
+}
 
-    return { profile: parsed as Profile, filePath };
+// Parse a YAML file, returning either the parsed value or a parse error.
+function parseProfileFile(filePath: string): { parsed: unknown } | { error: string } {
+  try {
+    return { parsed: parse(readFileSync(filePath, "utf-8")) };
   } catch (error) {
-    return { filePath, reason: `parse error: ${(error as Error).message}` };
+    return { error: (error as Error).message };
   }
+}
+
+// Override detection: a file is an override when its name is a string and
+// matches a profile loaded from an earlier directory (case-insensitive).
+function overrideName(parsed: unknown): string | null {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const name = (parsed as Record<string, unknown>).name;
+  return typeof name === "string" ? name : null;
+}
+
+// Load only the bundled profiles directory, validating each file. Used by
+// agent_profile_validate's path branch to check overrides against bundled
+// profiles.
+export function loadBundledProfiles(): LoadedProfile[] {
+  const bundledDir = join(import.meta.dirname, BUNDLED_PROFILES_DIR);
+  if (!existsSync(bundledDir)) return [];
+
+  const loaded: LoadedProfile[] = [];
+  const entries = readdirSync(bundledDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile() || !isYamlFile(entry.name)) continue;
+    const filePath = join(bundledDir, entry.name);
+    const parsed = parseProfileFile(filePath);
+    if ("error" in parsed) continue;
+    const validation = validateProfile(filePath, parsed.parsed);
+    if (validation.valid) {
+      loaded.push({ profile: parsed.parsed as Profile, filePath, sources: [filePath] });
+    }
+  }
+  return loaded;
 }
 
 export function loadProfiles(context: LoadContext): LoadResult {
@@ -103,16 +131,50 @@ export function loadProfiles(context: LoadContext): LoadResult {
         continue;
       }
       const filePath = join(dir, entry.name);
-      const result = loadProfileFile(filePath);
-      
-      if ("reason" in result) {
-        skipped.push(result as SkippedProfile);
+      const parsed = parseProfileFile(filePath);
+      if ("error" in parsed) {
+        skipped.push({ filePath, reason: `parse error: ${parsed.error}` });
         continue;
       }
 
-      const loaded = result as LoadedProfile;
-      const nameLower = loaded.profile.name.toLowerCase();
-      profilesBy.set(nameLower, loaded);
+      const name = overrideName(parsed.parsed);
+      const nameLower = name ? name.toLowerCase() : null;
+      const existing = nameLower ? profilesBy.get(nameLower) : undefined;
+
+      if (existing) {
+        // Override: partial check, merge into the result so far, then full
+        // validateProfile on the merged result. On any failure, skip the
+        // override and keep the profile as it was before this file.
+        const partial = validateOverride(filePath, parsed.parsed);
+        if (!partial.valid) {
+          skipped.push({ filePath, reason: `invalid: ${joinReasons(partial.problems)}` });
+          continue;
+        }
+        const merged = mergeProfile(existing.profile, parsed.parsed as Record<string, unknown>);
+        const check = validateProfile(filePath, merged);
+        if (!check.valid) {
+          skipped.push({ filePath, reason: `invalid merged result: ${joinReasons(check.problems)}` });
+          continue;
+        }
+        profilesBy.set(nameLower!, {
+          profile: merged,
+          filePath,
+          sources: [...existing.sources, filePath],
+        });
+        continue;
+      }
+
+      // New profile: full validation as before.
+      const validation = validateProfile(filePath, parsed.parsed);
+      if (!validation.valid) {
+        skipped.push({ filePath, reason: `invalid: ${joinReasons(validation.problems)}` });
+        continue;
+      }
+      profilesBy.set(nameLower!, {
+        profile: parsed.parsed as Profile,
+        filePath,
+        sources: [filePath],
+      });
     }
   }
 

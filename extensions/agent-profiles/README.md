@@ -11,9 +11,10 @@ subagents. Profiles are paired with subagent types but are not subagent types th
 
 Logic is split by responsibility into modules that are testable without a Pi session: `index.ts`
 registers the four tools; `schema.ts` holds the profile types and field validation; `load.ts` finds
-the profile directories, reads YAML with the `yaml` package, and merges overrides; `render.ts` builds
-the Markdown output; `search.ts` scores keyword matches; `validate.ts` turns validation rules into a
-problem list. Sample profiles for Elma and Ryan ship in `profiles/`.
+the profile directories, reads YAML with the `yaml` package, and applies deep-merge overrides; `merge.ts`
+owns the field table and merge logic; `render.ts` builds the Markdown output; `search.ts` scores
+keyword matches; `validate.ts` turns validation rules into a problem list. Sample profiles for Elma,
+Holly, and Ryan ship in `profiles/`.
 
 ## Profile schema
 
@@ -59,6 +60,56 @@ Rules for skill entries:
 2. `description` is optional on both kinds.
 3. A `path` must be absolute (starts with `/`) or start with `~/`.
 
+### Override merge rules
+
+Consumer profile files that share a `name` with an already-loaded profile deep merge into it. The
+field table below defines the allowed operations per field. Suffixes on a key change the operation:
+
+- Plain key (`key`): replace the value.
+- Suffix `+` (`key+`): append to the value.
+- Suffix `-` (`key-`): remove items from the value (lists only).
+
+Within one override file, plain keys apply first, then `key+`, then `key-`. A `key+` or `key-`
+without a plain `key` starts from the current value.
+
+| Field | Type | `key` | `key+` | `key-` |
+| --- | --- | --- | --- | --- |
+| `name` | string | must match base (identity); `null` refused | refused | refused |
+| `role` | string | replace or clear | refused | refused |
+| `persona` | string | replace or clear | append | refused |
+| `core_mission` | string | replace or clear | append | refused |
+| `when_to_use` | string | replace or clear | append | refused |
+| `content` | string | replace or clear | append | refused |
+| `risk` | mapping | deep merge or clear | refused | refused |
+| `subagent_types` | list of strings | replace or clear | append | remove |
+| `skills` | list of skill entries | replace or clear | append | remove |
+| `boundary_rules` | list of strings | replace or clear | append | remove |
+| `expectations` | list of strings | replace or clear | append | remove |
+| `output_standards` | list of strings | replace or clear | append | remove |
+| `expertise_keywords` | list of strings | replace or clear | append | remove |
+| `self_verification_checklist` | list of strings | replace or clear | append | remove |
+
+**Strings:** `key+` joins the base text and the new text with one blank line (`"\n\n"`). If the base
+value is absent, `key+` sets the value. `key-` on a string is refused.
+
+**`risk`:** deep merges field by field. Omitted inner fields keep their base value. Inside `risk`,
+`value` and `reason` follow the string rules (`reason: x` replaces, `reason+: x` appends). No special
+case for `value+`; appending to `value` yields a value outside the allowed set and the merged-result
+check refuses it.
+
+**Lists:** plain strings are removed by exact match. Skill entries are removed by identity: an entry
+with `aas: <id>` removes the base entry with the same `aas`, and an entry with `path: <p>` removes
+the base entry with the same `path`. The `description` is ignored when matching. A `key-` item that
+matches nothing is ignored.
+
+**Clearing with `null`:** YAML writes null as `null`, `~`, or an empty value (`key:`). All three
+parse to null and clear the field. Only the plain key clears; `key+: null` and `key-: null` are
+refused by the partial check. Clearing follows the apply order: `key: null` runs first, then `key+`
+and `key-` run on the cleared (empty) value. Clearing inside `risk` works the same: `risk: { reason:
+null }` clears only `reason`; `risk: null` clears the whole mapping. Clearing an optional field
+removes it from the rendered profile. Clearing a required field fails the merged-result validation,
+so the override file is skipped.
+
 ## Loading and overrides
 
 1. The bundled directory is `extensions/agent-profiles/profiles/`, resolved relative to the module
@@ -72,8 +123,8 @@ Rules for skill entries:
 
    `~/` is expanded in these directory paths to read them.
 3. Directories load in order: bundled first, then each `profile_dirs` entry. A later profile with
-   the same name (case-insensitive) replaces an earlier one. `agent_profile_validate` reports each
-   replacement as a warning, not as a duplicate error.
+   the same `name` (case-insensitive) as a profile loaded from an earlier directory deep merges into
+   it instead of replacing it. The merge rules are in [merge.ts](merge.ts) and summarized below.
 4. The extension reads `*.yaml` and `*.yml` files. It does not search subdirectories.
 5. Profiles load fresh on each tool call. The data is small, and fresh loads mean edits appear
    without a restart.
@@ -153,7 +204,8 @@ Checks:
 1. Each file parses with the `yaml` package. Parse errors are reported with the file name.
 2. The top level is a mapping.
 3. Required fields are present and are non-empty strings or lists: `name`, `role`, `persona`,
-   `core_mission`, `skills`, `boundary_rules`, `expectations`.
+   `core_mission`, `skills`, `boundary_rules`, `expectations`. `risk` and `subagent_types` are also
+   required (see items 4 and 5).
 4. `risk` is an object with `value` (one of `none`, `safe`, `critical`, `offensive`) and `reason`
    (non-empty string).
 5. `subagent_types` is a non-empty list of strings.
@@ -165,6 +217,11 @@ Checks:
 9. A `path` value is absolute or starts with `~/`. The extension does not expand it or check that it
    exists.
 10. Unknown top-level keys are warnings, not errors.
+
+When `path` points to a file whose `name` matches a bundled profile, the file is checked as an
+override against that bundled profile: a partial check (known fields, allowed suffixes, value types,
+null rules) followed by a merged-result check (full `validateProfile` on the merged profile). When
+the `name` does not match any bundled profile, the file is checked as a new profile, as before.
 
 Not checked (by decision): that boundary handoff targets exist in the roster, the lowercase rule for
 names, and that skill files exist.

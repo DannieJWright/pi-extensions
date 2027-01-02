@@ -322,3 +322,39 @@ test("agent_profile_validate returns error for non-existent path", async () => {
     await cleanup();
   }
 });
+
+test("agent_profile_validate path on override file checks against bundled profile (l)", async () => {
+  // Fixture elma.yaml has name matching bundled elma, so it should be checked as an override
+  const { context, cleanup } = await createFixture("validate-override-path", { "elma.yaml": VALID_PROFILE_YAML });
+  
+  try {
+    const targetPath = join(context.cwd, "profiles", "elma.yaml");
+    const result = await callTool("agent_profile_validate", { path: targetPath }, context);
+    assert.ok(!result.isError);
+    
+    const data = JSON.parse(textOf(result));
+    // VALID_PROFILE_YAML is a full-copy override with valid fields, so merged result should be valid
+    assert.equal(data.valid, true);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("agent_profile_validate path on override with invalid merged result reports problems (l)", async () => {
+  // Override that clears a required field (persona: null) -> merged result invalid -> problems reported
+  const invalidOverride = VALID_PROFILE_YAML.replace("persona: You are a skill and agent authoring specialist.", "persona: null");
+  const { context, cleanup } = await createFixture("validate-override-invalid", { "elma.yaml": invalidOverride });
+  
+  try {
+    const targetPath = join(context.cwd, "profiles", "elma.yaml");
+    const result = await callTool("agent_profile_validate", { path: targetPath }, context);
+    assert.ok(!result.isError);
+    
+    const data = JSON.parse(textOf(result));
+    assert.equal(data.valid, false);
+    assert.ok(data.problems.length > 0);
+    assert.ok(data.problems.some((p: any) => p.field === "persona"));
+  } finally {
+    await cleanup();
+  }
+});
